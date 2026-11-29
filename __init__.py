@@ -18,6 +18,7 @@ import os
 os.environ.setdefault("KORNIA_INSTALLATION_MODE", "skip")
 os.environ.setdefault("KORNIA_AUTOINSTALL", "0")
 
+from . import image_gallery as _image_gallery
 from .nodes.ma_power_lora import MAPowerLoraLoader
 from .nodes.llm_style_filter import MALLMStyleFilter
 

@@ -8,6 +8,38 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.10
+
+**Smoother canvas**
+
+- Removed both full-canvas blur effects (drag-and-drop mask, gallery name bar), so panning and zooming no longer stutter
+- Nodes no longer re-check their layout every 600 ms; correction only happens when something actually changed (resize, toggle, workflow load)
+
+**Lighter, faster previews**
+
+- List rows, the edit dialog and the hover preview now use small cached thumbnails (72 / 272 / 320 px) from the plugin's own cache instead of full-size images
+- Hover preview is more reliable: scrolling the list no longer closes it, and switching rows no longer leaks it onto a neighbour
+
+**List scrolling no longer repaints the canvas**
+
+- Scrolling and reflow inside the panel stay inside the panel
+
+**New "Base models" page**
+
+- Click the M icon in the top bar: **Base models / LoRA models / Settings**. The base-model page lists every checkpoint and diffusion_model, with folders, sorting and search; it focuses the search box on open and remembers your last folder
+- The info dialog mirrors the LoRA one: preview on the left; file name, location (one click reveals the file in Explorer), a Civitai model-page button, and an editable note on the right
+- The title shows the Civitai model name (e.g. "MOSS Image"), falling back to the file name when no metadata has been downloaded yet
+- Metadata downloads work with this plugin alone; if Lora Manager is installed, changes are pushed to it immediately so names, previews and notes match in both UIs
+- Bulk "download info" only fetches what is really missing; files whose hash Civitai does not know (local quantized/merged builds) are flagged and skipped instead of retried forever
+
+**Settings page**
+
+- New "enable gallery" toggle; turn it off to fall back to ComfyUI's native LoRA picker
+
+**Small extras**
+
+- The LoRA row context menu now has "Fetch this one" under "Fetch info": with several rows selected it fetches only the right-clicked LoRA's metadata and preview
+
 ### 1.0.9
 
 - The LoRA edit dialog now shows a preview thumbnail and supports click/drag image upload or replacement
@@ -93,6 +125,7 @@ Right-click any row to:
 | Group selection | Move the selected rows into a new folder (original positions cleared) |
 | Extra group | Copy the selected rows into a new folder, originals untouched |
 | Fetch info | Batch-fetch Civitai metadata for the selection |
+| Fetch this one | With multiple rows selected, fetch only the right-clicked row |
 | Colors | Per-row color settings |
 | Delete | Remove the row |
 
@@ -105,9 +138,19 @@ Trigger words and preview images are resolved by SHA256 against Civitai and save
 - keep **not found** items in their own category instead of polluting the fill results
 - pause automatically when Civitai rate-limits the requests
 
+### Base models page
+
+The M icon in the node title bar opens a small menu: **Base models / LoRA models / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
+
+- grid of previews, folders, sorting, and a search box that is focused as soon as the page opens
+- remembers the folder you were in when you come back
+- an info dialog like the LoRA one: preview, file name, location (click to reveal the file in Explorer), a Civitai model-page button, and an editable note
+- the title is the Civitai model name once metadata is downloaded, otherwise the file name
+- "Download info" works standalone; with Lora Manager installed the result is pushed to it right away, so both UIs agree
+
 ### Lora Manager integration (optional)
 
-When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words. Without Lora Manager the loader falls back to its own crawl and still works standalone.
+When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
 
 ### Colors
 
@@ -147,7 +190,8 @@ Requirements: ComfyUI with its bundled `torch`, `numpy` and `Pillow`. `opencv-py
 2. Click **Add** to append LoRAs, or drag presets/favorites from the sidebar.
 3. Click a row to toggle loading; adjust weight and note inline.
 4. Right-click a row for batch operations.
-5. Optionally connect the trigger-word output to a text encoder.
+5. To manage base models, click the **M** icon in the node title bar → **Base models** (browse, download info, edit notes).
+6. Optionally connect the trigger-word output to a text encoder.
 
 ## Node reference
 

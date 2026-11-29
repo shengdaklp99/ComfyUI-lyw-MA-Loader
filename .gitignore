@@ -11,6 +11,10 @@ venv/
 userdata/
 savedata/
 
+# 微型缩略图仓库（本机缓存，不进版本库）
+wst/
+wst_config.json
+
 # Editor backups / old JS copies
 *.bak
 *.bak_*

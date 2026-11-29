@@ -9,12 +9,13 @@ import comfy.lora
 from server import PromptServer
 from aiohttp import web
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 import hashlib
 import urllib.request
 import urllib.error
 import urllib.parse
 import io
+import base64
 import re
 import shutil
 import tempfile
@@ -23,6 +24,7 @@ import asyncio
 import functools
 import math
 import stat
+import subprocess
 import sqlite3
 import importlib.util
 from datetime import datetime, timezone
@@ -1567,23 +1569,95 @@ async def get_lora_images(request):
         print(f"获取LoRA图片列表时出错: {e}")
         return web.json_response({})
 
+_WST_MODULE = None
+
+
+def _wst_store():
+    """和画廊共用同一个微型缩略图仓库目录（wst_store.py）。
+
+    必须拿到同一个模块实例：index 缓存在模块级全局里，两个实例会把
+    index_thumb.json 互相覆盖（表现为缩略图还在、索引条目却莫名丢了）。
+    """
+    global _WST_MODULE
+    if _WST_MODULE is not None:
+        return _WST_MODULE
+    import sys
+    module = sys.modules.get("wst_store")
+    if module is None:
+        try:
+            import wst_store as module
+        except Exception:
+            import importlib.util
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "wst_store.py")
+            spec = importlib.util.spec_from_file_location("lyw_wst_store", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        sys.modules["wst_store"] = module
+    _WST_MODULE = module
+    return module
+
+
 def _thumb_cache_dir():
-    d = os.path.join(MagicUtils.USER_DIR, "thumb_cache")
-    os.makedirs(d, exist_ok=True)
-    return d
+    return _wst_store().root()
+
+
+def _thumb_cache_file(img_path, width):
+    store = _wst_store()
+    # namespace 用 "thumb"（与 image_gallery.py 一致），width 也统一成 200：
+    # 同一个模型、同一张预览图，画廊和这里只存一份 webp，谁先生成谁被另一边直接复用。
+    return store.path_for("thumb", store.thumb_key(img_path, width))
+
+
+_VIDEO_PREVIEW_SUFFIXES = (".mp4", ".webm", ".mov", ".mkv")
+
+
+def _video_first_frame(video_path):
+    """视频预览取首帧（LoRA Manager 有不少模型预览是 .mp4，PIL 打不开）。
+
+    ffmpeg 优先用 imageio_ffmpeg 自带的那份，取不到就放弃（前端显示 No Image）。
+    """
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+    try:
+        proc = subprocess.run(
+            [exe, "-nostdin", "-loglevel", "error", "-i", str(video_path),
+             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25,
+        )
+        if not proc.stdout:
+            return None
+        im = Image.open(io.BytesIO(proc.stdout))
+        im.load()
+        return im
+    except Exception:
+        return None
+
+
+def _open_preview_image(img_path):
+    """打开预览素材：普通图片走 PIL，视频（.mp4 等）抽首帧；都不行返回 None。"""
+    try:
+        im = Image.open(img_path)
+        im.load()
+        return im
+    except Exception:
+        pass
+    if os.path.splitext(str(img_path))[1].lower() in _VIDEO_PREVIEW_SUFFIXES:
+        return _video_first_frame(img_path)
+    return None
 
 
 def _build_thumbnail(img_path, width):
     """Generate (or reuse) a cached WebP thumbnail for img_path. Returns (bytes, etag)."""
     try:
-        st = os.stat(img_path)
+        os.stat(img_path)
     except OSError:
         return None, None
-    mtime = int(st.st_mtime)
-    key = hashlib.md5(f"{img_path}|{mtime}|{width}|v2".encode("utf-8")).hexdigest()
-    cache_dir = _thumb_cache_dir()
-    cache_file = os.path.join(cache_dir, key + ".webp")
-    etag = '"' + key + '"'
+    store = _wst_store()
+    cache_file = _thumb_cache_file(img_path, width)
+    etag = '"' + os.path.basename(cache_file)[:-5] + '"'
     if os.path.isfile(cache_file):
         try:
             with open(cache_file, "rb") as f:
@@ -1591,19 +1665,27 @@ def _build_thumbnail(img_path, width):
         except OSError:
             pass
     try:
-        with Image.open(img_path) as im:
-            im = im.convert("RGB")
-            if width and im.width > width:
-                ratio = width / float(im.width)
-                im = im.resize((width, max(1, int(im.height * ratio))), Image.LANCZOS)
-            import io as _io
-            buf = _io.BytesIO()
-            im.save(buf, format="WEBP", quality=82, method=4)
-            data = buf.getvalue()
+        image = _open_preview_image(img_path)
+        if image is None:
+            raise ValueError("无法识别的预览文件（图片/视频均不可解析）")
+        # 和 image_gallery.py 的 _make_thumbnail_from_source 走完全同一套：
+        # exif 校正 + RGB + 等比 LANCZOS + webp q78 m4。
+        # 两边产物必须逐字节一致，否则同一个 wst key 会被两种图轮流覆盖。
+        im = ImageOps.exif_transpose(image).convert("RGB")
+        if width and im.width > width:
+            ratio = width / float(im.width)
+            im = im.resize((width, max(1, int(im.height * ratio))), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="WEBP", quality=78, method=4)
+        data = buf.getvalue()
         tmp = cache_file + ".tmp"
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, cache_file)
+        try:
+            store.register("thumb", os.path.basename(cache_file), img_path, width)
+        except Exception:
+            pass
         return data, etag
     except Exception as e:
         print(f"❌ 生成缩略图失败 {img_path}: {e}")
@@ -1631,10 +1713,13 @@ async def get_lora_image(request):
         if width:
             data, etag = await _run_blocking(_build_thumbnail, img_path, width)
             if data is not None:
+                # 缓存三天（259200 秒）。不要 immutable：这个 ETag 里带源图 mtime，
+                # 用户可能直接替换预览图文件，三天后浏览器会拿 ETag 来验证一次（304，1ms），
+                # 换了图就能自动换成新的；immutable 会让它一年都不回头问。
                 return web.Response(
                     body=data,
                     content_type="image/webp",
-                    headers={"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag},
+                    headers={"Cache-Control": "public, max-age=259200", "ETag": etag},
                 )
             # 缩略图失败则退回原图
         try:
@@ -1642,13 +1727,825 @@ async def get_lora_image(request):
             etag = '"%d-%d"' % (int(st.st_mtime), st.st_size)
         except OSError:
             etag = None
-        headers = {"Cache-Control": "public, max-age=86400"}
+        headers = {"Cache-Control": "public, max-age=259200"}
         if etag:
             headers["ETag"] = etag
         return web.FileResponse(img_path, headers=headers)
     except Exception as e:
         print(f"❌ Image API Error: {e}")
         return web.Response(status=500)
+
+
+def _thumb_data_uri(img_path, width):
+    """缩略图 → data URI，并带上源预览图的 mtime。
+
+    与 /malora/lora/image 共用同一份 wst 磁盘缓存，所以批量接口不会
+    额外生成第二套图；mtime 给前端做缓存版本号，换封面自然失效。
+    """
+    data, _etag = _build_thumbnail(img_path, width)
+    if data is None:
+        return None, 0
+    try:
+        mtime = int(os.stat(img_path).st_mtime)
+    except OSError:
+        mtime = 0
+    return "data:image/webp;base64," + base64.b64encode(data).decode("ascii"), mtime
+
+
+_THUMB_BATCH_CONCURRENCY = 10
+
+
+@PromptServer.instance.routes.post("/malora/lora/thumbs")
+async def lora_thumbs_batch(request):
+    """一次性把一批缩略图以 data URI 返回（对齐画廊 thumb_batch 的做法）。
+
+    逐张 <img src> 请求会撞浏览器同域 6 并发上限，30 张要排 5 轮、
+    每轮都得等服务端现场解码原图；这里一个请求全部带回，服务端再用
+    线程池并发解码（Pillow 的 resize 会释放 GIL，多核能真并行）。
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    names = payload.get("names")
+    try:
+        width = max(16, min(2048, int(payload.get("w") or 200)))
+    except (TypeError, ValueError):
+        width = 200
+    if not isinstance(names, list):
+        return web.json_response({})
+
+    pool = asyncio.Semaphore(_THUMB_BATCH_CONCURRENCY)
+
+    async def one(name):
+        async with pool:
+            try:
+                img_path = await _run_blocking(MAPowerLoraLoader.get_preview_path, name)
+                if not img_path or not os.path.exists(img_path):
+                    return name, None
+                data, mtime = await _run_blocking(_thumb_data_uri, img_path, width)
+                if not data:
+                    return name, None
+                return name, {"d": data, "m": mtime}
+            except Exception:
+                return name, None
+
+    tasks = [asyncio.create_task(one(str(name))) for name in names[:160]]
+    out = {}
+    for name, value in await asyncio.gather(*tasks):
+        out[name] = value
+    return web.json_response(out)
+
+
+_BASE_MODEL_DIRS_CACHE = None
+
+
+def _base_model_roots():
+    """[(category, 真实目录)]：基础模型扫描与缩略图白名单共用一份。"""
+    out = []
+    seen = set()
+    for category in ("checkpoints", "diffusion_models", "unet", "checkpoints_sdxl"):
+        try:
+            paths, _exts = folder_paths.folder_names_and_paths[category]
+        except Exception:
+            continue
+        for path in paths:
+            try:
+                real = os.path.realpath(path)
+            except Exception:
+                continue
+            if not real or real in seen or not os.path.isdir(real):
+                continue
+            seen.add(real)
+            out.append((category, real))
+    return out
+
+
+def _base_model_dirs():
+    """checkpoints / diffusion_models 的真实目录，作为缩略图接口的路径白名单。
+
+    基础模型的预览图不在 loras 目录里（可能是 .webp/.jpeg，也可能是 LoRA
+    Manager 抓来的 .mp4），所以不能走 get_preview_path；这里按目录白名单校验后
+    直接把绝对路径交给 wst 缩略图流程。
+    """
+    global _BASE_MODEL_DIRS_CACHE
+    if _BASE_MODEL_DIRS_CACHE is not None:
+        return _BASE_MODEL_DIRS_CACHE
+    _BASE_MODEL_DIRS_CACHE = [root.lower() for _c, root in _base_model_roots()]
+    return _BASE_MODEL_DIRS_CACHE
+
+
+def _base_preview_path(path):
+    """校验路径落在基础模型目录内，返回 realpath；否则 None。"""
+    try:
+        real = os.path.realpath(str(path or ""))
+    except Exception:
+        return None
+    low = real.lower()
+    for root in _base_model_dirs():
+        if low == root or low.startswith(root + os.sep):
+            return real
+    return None
+
+
+# ===== 基础模型：自带扫描（不依赖 LoRA Manager 的 HTTP 接口）=====
+# 元信息一律读写模型同目录的 <name>.metadata.json（LoRA Manager 的 sidecar 格式），
+# 预览图是 <name>.webp 这类同目录文件。这样「只装本插件」时信息照样能下载；
+# 之后装回 LoRA Manager，它扫描时会读同一份 sidecar，两边看到的完全一致。
+_BASE_MODEL_EXTS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft")
+_BASE_PREVIEW_EXTS = (
+    ".webp", ".preview.webp", ".png", ".preview.png", ".jpeg", ".preview.jpeg",
+    ".jpg", ".preview.jpg", ".mp4", ".preview.mp4", ".gif", ".avif",
+)
+_BASE_LIST_CACHE = {"key": None, "data": None, "ts": 0.0}
+_BASE_LIST_TTL = 20.0
+
+
+def _base_sidecar_path(model_path):
+    return os.path.splitext(str(model_path))[0] + ".metadata.json"
+
+
+def _base_preview_file(model_path):
+    stem = os.path.splitext(str(model_path))[0]
+    for ext in _BASE_PREVIEW_EXTS:
+        candidate = stem + ext
+        if os.path.isfile(candidate):
+            return candidate
+    # LoRA Manager 的多预览目录：.<name>_preview/preview_1.jpeg
+    folder = os.path.join(os.path.dirname(stem), "." + os.path.basename(stem) + "_preview")
+    if os.path.isdir(folder):
+        try:
+            for fn in sorted(os.listdir(folder)):
+                if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".mp4")):
+                    return os.path.join(folder, fn)
+        except Exception:
+            pass
+    return ""
+
+
+def _read_base_sidecar(model_path):
+    path = _base_sidecar_path(model_path)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _base_model_entry(category, root, model_path):
+    name = os.path.splitext(os.path.basename(model_path))[0]
+    meta = _read_base_sidecar(model_path)
+    preview = ""
+    raw_preview = str(meta.get("preview_url") or "")
+    if raw_preview and os.path.isabs(raw_preview) and os.path.isfile(raw_preview):
+        preview = os.path.normpath(raw_preview)
+    if not preview:
+        preview = _base_preview_file(model_path)
+    try:
+        size = os.path.getsize(model_path)
+        modified = os.path.getmtime(model_path)
+    except OSError:
+        size, modified = 0, 0.0
+    civitai = meta.get("civitai") if isinstance(meta.get("civitai"), dict) else {}
+    civitai_name = ""
+    civitai_model_id = 0
+    civitai_version_id = 0
+    if civitai:
+        model_info = civitai.get("model") if isinstance(civitai.get("model"), dict) else {}
+        civitai_name = model_info.get("name") or civitai.get("name") or ""
+        # 「在 Civitai 查看」需要模型 id 和版本 id（sidecar 里分别是 modelId / id）
+        try:
+            civitai_version_id = int(civitai.get("id") or 0)
+        except (TypeError, ValueError):
+            civitai_version_id = 0
+        try:
+            civitai_model_id = int(civitai.get("modelId") or (model_info.get("id") if model_info else 0) or 0)
+        except (TypeError, ValueError):
+            civitai_model_id = 0
+    rel_dir = os.path.dirname(os.path.relpath(model_path, root)) if root else ""
+    folder = "" if rel_dir in ("", ".") else rel_dir.replace("\\", "/")
+    return {
+        "file_name": name,
+        "model_name": meta.get("model_name") or name,
+        "file_path": str(model_path).replace("\\", "/"),
+        "folder": folder,
+        "preview_path": (preview or "").replace("\\", "/"),
+        "base_model": meta.get("base_model") or "",
+        # 分类按所在目录判定：checkpoints 目录就是 Checkpoint，其余（diffusion_models/unet）是 Diffusion
+        # （这样和 LoRA Manager 界面上的 31 Checkpoint / 65 Diffusion 分布一致）
+        "sub_type": "checkpoint" if category == "checkpoints" else "diffusion_model",
+        "file_size": size,
+        "modified": modified,
+        "tags": meta.get("tags") or [],
+        "from_civitai": bool(meta.get("from_civitai")),
+        "civitai_name": civitai_name,
+        "civitai_model_id": civitai_model_id,
+        "civitai_version_id": civitai_version_id,
+        "notes": meta.get("notes") or "",
+        "sha256": meta.get("sha256") or "",
+        "hash_status": meta.get("hash_status") or "",
+        # 已经算过 hash、Civitai 上没有对应版本（本地量化/合并版）——两边都查不到，不必反复重试
+        "unmatched": bool(meta.get("sha256")) and not meta.get("from_civitai") and not meta.get("civitai"),
+    }
+
+
+def _scan_base_models():
+    items = []
+    seen = set()
+    for category, root in _base_model_roots():
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for filename in filenames:
+                low = filename.lower()
+                ext = os.path.splitext(low)[1]
+                if ext not in _BASE_MODEL_EXTS:
+                    continue
+                model_path = os.path.join(dirpath, filename)
+                key = str(model_path).replace("\\", "/")
+                if key in seen:
+                    continue
+                seen.add(key)
+                entry = _base_model_entry(category, root, model_path)
+                if entry:
+                    items.append(entry)
+    items.sort(key=lambda item: item["file_path"].lower())
+    return items
+
+
+@PromptServer.instance.routes.get("/malora/base_models/list")
+async def base_models_list(request):
+    """基础模型（Checkpoint / Diffusion）清单：自己扫目录 + 读同目录 sidecar。
+
+    force=1 时忽略缓存。缓存只按时间失效（目录增删模型后最多 20 秒能看到）。
+    """
+    force = request.query.get("force") == "1"
+    now = time.time()
+    cached = _BASE_LIST_CACHE.get("data")
+    if not force and cached is not None and (now - float(_BASE_LIST_CACHE.get("ts") or 0)) < _BASE_LIST_TTL:
+        return web.json_response({"items": cached, "total": len(cached), "cached": True})
+    try:
+        items = await _run_blocking(_scan_base_models)
+    except Exception as e:
+        return web.json_response({"items": [], "total": 0, "error": str(e)}, status=500)
+    _BASE_LIST_CACHE["data"] = items
+    _BASE_LIST_CACHE["ts"] = now
+    return web.json_response({"items": items, "total": len(items), "cached": False})
+
+
+@PromptServer.instance.routes.post("/malora/base_models/open_folder")
+async def base_model_open_folder(request):
+    """在系统文件管理器里打开基础模型所在目录，并选中该文件。"""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    path = str(data.get("path") or "").strip()
+    if not path or not os.path.isfile(path):
+        return web.json_response({"status": "error", "message": "模型文件未找到"}, status=404)
+    if os.path.splitext(path.lower())[1] not in _BASE_MODEL_EXTS:
+        return web.json_response({"status": "error", "message": "不是基础模型文件"}, status=400)
+    try:
+        folder = os.path.dirname(path)
+        if os.name == "nt":
+            subprocess.Popen(["explorer", "/select,{}".format(os.path.normpath(path))])
+        else:
+            subprocess.Popen(["xdg-open", folder])
+        return web.json_response({"status": "success", "folder": folder.replace("\\", "/")})
+    except Exception as e:
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
+@PromptServer.instance.routes.post("/malora/base_models/save_notes")
+async def base_model_save_notes(request):
+    """保存基础模型的备注（写进同名 sidecar 的 notes，并推给 LoRA Manager）。"""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    path = str(data.get("path") or "").strip()
+    notes = str(data.get("notes") or "")
+    if not path or not os.path.isfile(path):
+        return web.json_response({"success": False, "error": "模型文件未找到"}, status=404)
+    if not _base_preview_path(path):
+        return web.json_response({"success": False, "error": "路径不在基础模型目录内"}, status=400)
+    try:
+        await _run_blocking(_write_base_notes, path, notes)
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+    lm_ok = await _run_blocking(_lm_save_metadata, path, {"notes": notes})
+    _BASE_LIST_CACHE["data"] = None
+    _BASE_LIST_CACHE["ts"] = 0.0
+    return web.json_response({"success": True, "notes": notes, "lm_sync": bool(lm_ok)})
+
+
+@PromptServer.instance.routes.post("/malora/base_models/thumbs")
+async def base_model_thumbs(request):
+    """基础模型缩略图批量接口（data URI）。
+
+    列表本身直接读 LoRA Manager 的 /api/lm/checkpoints/list（那样才做到
+    「信息与 LoRA Manager 通用、同步」）；这里只负责把它的 preview_url
+    转成 200px webp。mp4 之类解不了的预览会返回 null，前端显示 No Image。
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    paths = payload.get("paths")
+    try:
+        width = max(16, min(2048, int(payload.get("w") or 200)))
+    except (TypeError, ValueError):
+        width = 200
+    if not isinstance(paths, list):
+        return web.json_response({})
+
+    pool = asyncio.Semaphore(_THUMB_BATCH_CONCURRENCY)
+
+    async def one(path):
+        async with pool:
+            try:
+                real = _base_preview_path(path)
+                if not real or not os.path.isfile(real):
+                    return path, None
+                data, mtime = await _run_blocking(_thumb_data_uri, real, width)
+                if not data:
+                    return path, None
+                return path, {"d": data, "m": mtime}
+            except Exception:
+                return path, None
+
+    tasks = [asyncio.create_task(one(str(path))) for path in paths[:160]]
+    out = {}
+    for path, value in await asyncio.gather(*tasks):
+        out[path] = value
+    return web.json_response(out)
+
+
+_CIVITAI_API_BASES = ("https://civitai.red/api/v1", "https://civitai.com/api/v1")
+_PROXY_CACHE = {"done": False, "value": ""}
+_OPENER_DIRECT = None
+_OPENER_PROXY = None
+_OPENER_PROXY_URL = ""
+
+
+def _system_proxy():
+    """本机 HTTP 代理：先环境变量，再 Windows 注册表（Internet Settings）。
+
+    Civitai 的图片域（image.civitai.com）在部分网络下必须走代理，
+    而 Python 默认只用环境变量里的代理，读不到系统代理设置，会一直超时。
+    """
+    if _PROXY_CACHE["done"]:
+        return _PROXY_CACHE["value"]
+    proxy = ""
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(key) or ""
+        if value and "doubao" not in value:
+            proxy = value
+            break
+    if not proxy:
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ) as k:
+                enabled = winreg.QueryValueEx(k, "ProxyEnable")[0]
+                server = str(winreg.QueryValueEx(k, "ProxyServer")[0] or "")
+            if enabled and server:
+                if "=" in server:
+                    for part in server.split(";"):
+                        part = part.strip()
+                        if part.startswith("https="):
+                            server = part.split("=", 1)[1]
+                            break
+                    else:
+                        server = server.split(";")[0].split("=", 1)[-1]
+                proxy = server if "://" in server else "http://" + server
+        except Exception:
+            proxy = ""
+    _PROXY_CACHE["value"] = proxy
+    _PROXY_CACHE["done"] = True
+    return proxy
+
+
+def _get_opener(use_proxy=False):
+    global _OPENER_DIRECT, _OPENER_PROXY, _OPENER_PROXY_URL
+    if use_proxy:
+        url = _system_proxy()
+        if not url:
+            return _get_opener(False)
+        if _OPENER_PROXY is None or _OPENER_PROXY_URL != url:
+            _OPENER_PROXY = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": url, "https": url})
+            )
+            _OPENER_PROXY_URL = url
+        return _OPENER_PROXY
+    if _OPENER_DIRECT is None:
+        _OPENER_DIRECT = urllib.request.build_opener()
+    return _OPENER_DIRECT
+
+
+def _open_url(url, timeout=30, headers=None, prefer_proxy=False):
+    """取 URL 内容：可先直连，失败再走系统代理（反之亦然）。"""
+    headers = headers or {}
+    proxy = _system_proxy()
+    if prefer_proxy and proxy:
+        attempts = [True, False]
+    else:
+        attempts = [False, True] if proxy else [False]
+    last_error = None
+    for use_proxy in attempts:
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with _get_opener(use_proxy).open(request, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as e:
+            last_error = e
+    raise last_error if last_error else RuntimeError("请求失败")
+
+
+def _sha256_of_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(8 * 1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _civitai_json(api_path):
+    """按 Civitai 的 by-hash 查模型版本；civitai.red 优先（国内通常可直连）。"""
+    for base in _CIVITAI_API_BASES:
+        try:
+            raw = _open_url(
+                base + api_path,
+                timeout=25,
+                headers={"User-Agent": "ComfyUI-LoRA-Manager/1.0", "Accept": "application/json"},
+            )
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            continue
+    return None
+
+
+def _pick_civitai_preview(version):
+    """挑一张预览图：优先静态图，其中 nsfwLevel 最低的那张。"""
+    images = version.get("images") if isinstance(version.get("images"), list) else []
+    best = None
+    for img in images:
+        if not isinstance(img, dict) or not img.get("url"):
+            continue
+        if img.get("type") not in (None, "image"):
+            continue
+        level = img.get("nsfwLevel") or 0
+        if best is None or level < (best.get("nsfwLevel") or 0):
+            best = img
+    if best:
+        return best
+    for img in images:
+        if isinstance(img, dict) and img.get("url"):
+            return img
+    return None
+
+
+def _download_bytes(url, timeout=40):
+    # 图片域（image.civitai.com）往往必须走代理，优先代理再直连
+    return _open_url(url, timeout=timeout, headers={"User-Agent": "ComfyUI-LoRA-Manager/1.0"}, prefer_proxy=True)
+
+
+def _save_civitai_preview(img, dest_stem):
+    """把 Civitai 的预览存成 <name>.webp（quality=85、原尺寸，和 LoRA Manager 一致）。"""
+    url = img.get("url") or ""
+    try:
+        raw = _download_bytes(url)
+    except Exception as e:
+        print(f"[MA Loader] 预览图下载失败 {url}: {e}")
+        return ""
+    dest = dest_stem + ".webp"
+    tmp = dest + ".tmp"
+    try:
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+        except Exception:
+            ext = os.path.splitext(urllib.parse.urlparse(url).path)[1].lower()
+            if ext not in _VIDEO_PREVIEW_SUFFIXES:
+                raise
+            tmp_video = dest + ".src" + ext
+            with open(tmp_video, "wb") as f:
+                f.write(raw)
+            try:
+                image = _video_first_frame(tmp_video)
+            finally:
+                try:
+                    os.remove(tmp_video)
+                except Exception:
+                    pass
+            if image is None:
+                raise ValueError("视频预览抽帧失败")
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        image.save(tmp, format="WEBP", quality=85)
+        os.replace(tmp, dest)
+        return dest
+    except Exception as e:
+        print(f"[MA Loader] 预览图保存失败 {url}: {e}")
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return ""
+
+
+def _write_base_notes(model_path, notes):
+    """备注写进 sidecar 的 notes（不覆盖其它字段，原样保留未知字段）。"""
+    real = os.path.realpath(str(model_path))
+    sidecar = _base_sidecar_path(real)
+    entry = {}
+    if os.path.isfile(sidecar):
+        try:
+            with open(sidecar, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                entry = loaded
+        except Exception:
+            entry = {}
+    entry.update({
+        "file_name": os.path.splitext(os.path.basename(real))[0],
+        "file_path": str(real).replace("\\", "/"),
+        "size": os.path.getsize(real),
+        "modified": os.path.getmtime(real),
+        "notes": str(notes or ""),
+        "last_checked_at": time.time(),
+    })
+    entry.setdefault("from_civitai", False)
+    entry.setdefault("base_model", "Unknown")
+    entry.setdefault("preview_url", "")
+    tmp = sidecar + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, sidecar)
+    return entry
+
+
+def _write_base_sidecar(model_path, version, sha, preview_path, existing=None, sub_type=None):
+    """按 LoRA Manager 的 .metadata.json 字段写 sidecar（同一份文件，两边都读它）。"""
+    sidecar = _base_sidecar_path(model_path)
+    entry = dict(existing or {})
+    model_info = version.get("model") if isinstance(version.get("model"), dict) else {}
+    files = version.get("files") if isinstance(version.get("files"), list) else []
+    hashes = {}
+    if files and isinstance(files[0], dict) and isinstance(files[0].get("hashes"), dict):
+        hashes = files[0]["hashes"]
+    preview_img = _pick_civitai_preview(version) or {}
+    entry.update({
+        "file_name": os.path.splitext(os.path.basename(model_path))[0],
+        # 和 LoRA Manager 一致：model_name 取 Civitai「模型页名」，不是版本名（v1.0 那种）
+        "model_name": model_info.get("name") or version.get("name") or entry.get("model_name") or "",
+        "file_path": str(model_path).replace("\\", "/"),
+        "size": os.path.getsize(model_path),
+        "modified": os.path.getmtime(model_path),
+        "sha256": sha,
+        "base_model": version.get("baseModel") or entry.get("base_model") or "Unknown",
+        "preview_url": (preview_path or "").replace("\\", "/"),
+        "preview_nsfw_level": preview_img.get("nsfwLevel") or 0,
+        "notes": entry.get("notes") or "",
+        "from_civitai": True,
+        "civitai": version,
+        "tags": model_info.get("tags") or entry.get("tags") or [],
+        "modelDescription": model_info.get("description") or "",
+        "civitai_deleted": False,
+        "metadata_source": "civitai_api",
+        "last_checked_at": time.time(),
+        "hash_status": "completed",
+        "autov3": (hashes.get("AutoV3") or "").lower() or entry.get("autov3"),
+        "trainedWords": version.get("trainedWords") or [],
+        "sub_type": sub_type or entry.get("sub_type") or "",
+    })
+    tmp = sidecar + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, sidecar)
+    return sidecar
+
+
+def _write_hash_only_sidecar(model_path, sha, existing=None):
+    """hash 算好了但 Civitai 没有这个 hash（多为本地量化/合并版）时，
+    至少把 sha 落盘，下次不用重新算 10 秒；同时给两边一个「已查过、无匹配」的标记。"""
+    sidecar = _base_sidecar_path(model_path)
+    entry = dict(existing or {})
+    entry.update({
+        "file_name": os.path.splitext(os.path.basename(model_path))[0],
+        "file_path": str(model_path).replace("\\", "/"),
+        "size": os.path.getsize(model_path),
+        "modified": os.path.getmtime(model_path),
+        "sha256": sha,
+        "hash_status": "completed",
+        "from_civitai": bool(entry.get("from_civitai")),
+        "base_model": entry.get("base_model") or "Unknown",
+        "preview_url": entry.get("preview_url") or "",
+        "preview_nsfw_level": entry.get("preview_nsfw_level") or 0,
+        "tags": entry.get("tags") or [],
+        "last_checked_at": time.time(),
+    })
+    tmp = sidecar + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, sidecar)
+    return sidecar
+
+
+def _fetch_base_info(model_path):
+    """抓一个基础模型的 Civitai 信息：算 hash → by-hash 查版本 → 存预览 + 写 sidecar。"""
+    real = _base_preview_path(model_path)
+    if not real or not os.path.isfile(real):
+        return {"success": False, "error": "文件不在基础模型目录内"}
+    existing = _read_base_sidecar(real)
+    sha = existing.get("sha256") or ""
+    if not sha or (existing.get("hash_status") and existing.get("hash_status") != "completed"):
+        try:
+            sha = _sha256_of_file(real)
+        except Exception as e:
+            return {"success": False, "error": f"SHA256 计算失败: {e}"}
+    version = _civitai_json("/model-versions/by-hash/" + sha)
+    if not version:
+        try:
+            _write_hash_only_sidecar(real, sha, existing)
+        except Exception:
+            pass
+        return {
+            "success": False,
+            "error": "Civitai 上没有这个文件的 hash（多半是本地量化/合并版），LoRA Manager 用同一个 hash 也查不到",
+            "sha256": sha,
+            "unmatched": True,
+        }
+    img = _pick_civitai_preview(version)
+    preview = ""
+    if img:
+        preview = _save_civitai_preview(img, os.path.splitext(real)[0])
+    sub_type = existing.get("sub_type") or ""
+    if not sub_type:
+        low = real.lower()
+        sub_type = "checkpoint" if ("checkpoints" in low or "checkpoint" in low) else "diffusion_model"
+    _write_base_sidecar(real, version, sha, preview, existing, sub_type)
+    _lm_sync_base_model(real)
+    model_info = version.get("model") if isinstance(version.get("model"), dict) else {}
+    return {
+        "success": True,
+        "model_name": model_info.get("name") or version.get("name") or "",
+        "civitai_name": model_info.get("name") or version.get("name") or "",
+        "base_model": version.get("baseModel") or "",
+        "preview_path": (preview or "").replace("\\", "/"),
+        "preview_nsfw_level": (img or {}).get("nsfwLevel") or 0,
+        "tags": model_info.get("tags") or [],
+        "sha256": sha,
+        "sub_type": sub_type,
+    }
+
+
+def _lm_root_map():
+    """realpath(根目录) -> folder_paths 里登记的原始路径（LM 的库里存的是后者）。"""
+    cache = globals().get("_LM_ROOT_MAP_CACHE")
+    if cache:
+        return cache
+    mapping = {}
+    try:
+        for cat in ("checkpoints", "diffusion_models", "unet", "checkpoints_sdxl"):
+            for p in folder_paths.folder_names_and_paths.get(cat, ([], []))[0]:
+                try:
+                    mapping[os.path.normcase(os.path.realpath(p))] = p
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    globals()["_LM_ROOT_MAP_CACHE"] = mapping
+    return mapping
+
+
+def _lm_style_path(path):
+    """把我们扫到的真实路径换成 LoRA Manager 认的写法（比如 E:/kk/ComfyUI/models/...）。
+
+    注意不能对被映射的那一段做 normcase：Windows 下 normcase 会把盘符和整段路径变小写，
+    LM 的库里存的是文件真实大小写，路径大小写不对它就匹配不上那行缓存（静默不更新）。
+    """
+    if not path:
+        return ""
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        return str(path).replace("\\", "/")
+    real_low = os.path.normcase(real)
+    for root_real, root_raw in _lm_root_map().items():
+        root_low = os.path.normcase(root_real)
+        if real_low == root_low:
+            return str(root_raw).replace("\\", "/")
+        if real_low.startswith(root_low + os.sep):
+            # 只比较前缀（忽略大小写），拼回去的仍是磁盘上的原始大小写
+            rel = real[len(root_real) + 1:]
+            return os.path.join(root_raw, rel).replace("\\", "/")
+    return str(path).replace("\\", "/")
+
+
+def _lm_save_metadata(model_path, fields):
+    """把若干字段塞进 LoRA Manager 的那行缓存（内部就是它自己的 save-metadata，顺便写 sidecar）。"""
+    try:
+        port = int(getattr(PromptServer.instance, "port", 8188) or 8188)
+    except Exception:
+        port = 8188
+    payload = {"file_path": _lm_style_path(model_path)}
+    payload.update(fields)
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/api/lm/checkpoints/save-metadata" % port,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", "ignore")
+        ok = '"success":true' in body.replace(" ", "").lower()
+        if not ok:
+            print("[MA Loader] LM 同步返回失败 %s: %s" % (payload["file_path"], body[:200]))
+        return ok
+    except Exception as e:
+        print("[MA Loader] LM 同步异常 %s: %s" % (payload["file_path"], e))
+        return False
+
+
+def _lm_sync_base_model(model_path):
+    """把刚写好的 sidecar 同步进 LoRA Manager 的缓存（没装 LM 就静默跳过）。
+
+    LM 的扫描只在文件「新增/删名」时才重读 sidecar，已有行不会因为 sidecar 变化而刷新，
+    所以直接走它自己的 save-metadata：既写 sidecar 又更新那一行缓存。
+    """
+    meta = _read_base_sidecar(model_path)
+    if not meta:
+        return False
+    preview = meta.get("preview_url") or ""
+    if not preview or not os.path.isfile(preview):
+        preview = _base_preview_file(model_path)
+    fields = {
+        "model_name": meta.get("model_name") or "",
+        "base_model": meta.get("base_model") or "Unknown",
+        "from_civitai": bool(meta.get("from_civitai")),
+        "civitai": meta.get("civitai") or {},
+        "tags": meta.get("tags") or [],
+        "trainedWords": meta.get("trainedWords") or [],
+        "notes": meta.get("notes") or "",
+        "sha256": meta.get("sha256") or "",
+        "hash_status": meta.get("hash_status") or "",
+        "metadata_source": meta.get("metadata_source") or "",
+        "preview_nsfw_level": meta.get("preview_nsfw_level") or 0,
+        "sub_type": meta.get("sub_type") or "",
+        "preview_url": _lm_style_path(preview) if preview else "",
+    }
+    return _lm_save_metadata(model_path, fields)
+
+
+@PromptServer.instance.routes.post("/malora/base_models/fetch_info")
+async def base_model_fetch_info(request):
+    """基础模型信息下载（不经过 LoRA Manager，自己算 hash 抓 Civitai）。
+
+    列表本身是自建扫描（/malora/base_models/list），所以「只装本插件」也能用；
+    写出来的 sidecar/预览文件与 LoRA Manager 完全同格式，之后装它即可直接读。
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    paths = payload.get("paths")
+    if not isinstance(paths, list):
+        single = payload.get("path")
+        paths = [single] if single else []
+    pool = asyncio.Semaphore(3)
+
+    async def one(path):
+        async with pool:
+            try:
+                return path, await _run_blocking(_fetch_base_info, str(path))
+            except Exception as e:
+                return path, {"success": False, "error": str(e)}
+
+    tasks = [asyncio.create_task(one(str(path))) for path in paths[:60]]
+    results = {}
+    for path, result in await asyncio.gather(*tasks):
+        results[path] = result
+    _BASE_LIST_CACHE["data"] = None
+    _BASE_LIST_CACHE["ts"] = 0.0
+    return web.json_response({"results": results})
+
 
 def get_preset_dir():
     target_dir = os.path.join(MagicUtils.USER_DIR, "lora_presets")

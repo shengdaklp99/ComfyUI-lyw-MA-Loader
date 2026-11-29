@@ -69,6 +69,8 @@ const MPL_ICONS = {
     copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
     eyeCute: '<ellipse cx="12" cy="12" rx="9" ry="6.2"/><circle cx="12" cy="12" r="2.8"/>',
+    /* 已忽略态：圈里只剩一道斜杠（去掉眼睛本体） */
+    slashOnly: '<line x1="2.8" y1="2.8" x2="21.2" y2="21.2"/>',
     eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
     paste: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>'
 };
@@ -91,13 +93,1023 @@ function mplPickTopbarMaNode() {
     return selectedNodes.find(mplIsMaNode) || mplMaNodes()[0] || null;
 }
 function mplOpenTopbarLoraModal() {
-    const node = mplPickTopbarMaNode();
+    let node = mplPickTopbarMaNode();
     if (!node) {
-        void mplAlert("请先在工作流中添加 lyw-MA加载器 节点");
+        // 画布上没有加载器节点时，用一个不入图的临时实例承载弹窗：
+        // 页面照样能浏览/搜索/看信息，只是「添加」按钮不可用
+        try {
+            node = LiteGraph.createNode(NODE_NAME);
+            if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
+            if (node) node.__mplEphemeral = true;
+        } catch (e) {
+            node = null;
+        }
+    }
+    if (!node) {
+        void mplAlert("无法打开 LoRA 列表");
         return;
     }
     node.showAddLoraModal({ fromTopbar: true, targetNodeId: node.id });
 }
+
+// ===== 顶栏 M 图标菜单：基础模型 / LoRA 模型 / 设置 =====
+let _mplTopbarMenu = null;
+
+function mplCloseTopbarMenu() {
+    if (_mplTopbarMenu && _mplTopbarMenu.parentNode) _mplTopbarMenu.remove();
+    _mplTopbarMenu = null;
+    document.removeEventListener("mousedown", _mplTopbarMenuOutside, true);
+    window.removeEventListener("blur", mplCloseTopbarMenu);
+    window.removeEventListener("resize", mplCloseTopbarMenu);
+}
+function _mplTopbarMenuOutside(ev) {
+    if (!_mplTopbarMenu) return;
+    if (_mplTopbarMenu.contains(ev.target)) return;
+    if (ev.target && ev.target.closest && ev.target.closest("#mpl-topbar-btn")) return;
+    mplCloseTopbarMenu();
+}
+
+function mplOpenTopbarMenu(anchor) {
+    mplCloseTopbarMenu();
+    const menu = document.createElement("div");
+    menu.style.cssText = "position:fixed;z-index:10050;min-width:212px;background:#1e1f26;border:1px solid #3b3c46;border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.55);padding:5px;color:#e8e8ee;font-size:12.5px;";
+    const rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    let left = rect ? rect.left : 20;
+    let top = rect ? rect.bottom + 6 : 60;
+    left = Math.max(8, Math.min(left, window.innerWidth - 230));
+    top = Math.max(8, Math.min(top, window.innerHeight - 190));
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
+
+    const item = (icon, title, desc, onClick) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.style.cssText = "display:flex;align-items:center;gap:9px;width:100%;padding:8px 9px;background:transparent;border:none;border-radius:7px;color:#e8e8ee;cursor:pointer;text-align:left;";
+        row.onmouseenter = () => { row.style.background = "#2a2c36"; };
+        row.onmouseleave = () => { row.style.background = "transparent"; };
+        const iconBox = document.createElement("span");
+        iconBox.innerHTML = mplIcon(icon, 16);
+        iconBox.style.cssText = "display:inline-flex;color:#8fa6ff;flex:0 0 16px;";
+        const textBox = document.createElement("span");
+        textBox.style.cssText = "display:flex;flex-direction:column;min-width:0;";
+        const titleEl = document.createElement("span");
+        titleEl.textContent = title;
+        titleEl.style.cssText = "font-weight:600;font-size:12.5px;";
+        const descEl = document.createElement("span");
+        descEl.textContent = desc;
+        descEl.style.cssText = "color:#8b8d9b;font-size:11px;";
+        textBox.appendChild(titleEl);
+        textBox.appendChild(descEl);
+        row.appendChild(iconBox);
+        row.appendChild(textBox);
+        row.onclick = (e) => {
+            e.stopPropagation();
+            mplCloseTopbarMenu();
+            onClick();
+        };
+        menu.appendChild(row);
+        return row;
+    };
+
+    item("layers", "基础模型", "Checkpoint / Diffusion 清单与信息", () => mplShowBaseModelsPage());
+    item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", () => mplOpenTopbarLoraModal());
+    item("settings", "设置", "画廊开关等", () => mplShowManagerSettings());
+
+    document.body.appendChild(menu);
+    _mplTopbarMenu = menu;
+    setTimeout(() => {
+        document.addEventListener("mousedown", _mplTopbarMenuOutside, true);
+        window.addEventListener("blur", mplCloseTopbarMenu);
+        window.addEventListener("resize", mplCloseTopbarMenu);
+    }, 0);
+}
+
+// ===== 画廊开关（设置页唯一项）=====
+function mplGalleryEnabled() {
+    try {
+        const v = localStorage.getItem("MA_GALLERY_ENABLED");
+        return v === null ? true : v === "1";
+    } catch (e) { return true; }
+}
+function mplSetGalleryEnabled(on) {
+    try { localStorage.setItem("MA_GALLERY_ENABLED", on ? "1" : "0"); } catch (e) {}
+}
+
+function mplShowManagerSettings() {
+    const existing = document.getElementById("mpl-settings-page");
+    if (existing) { existing.remove(); return; }
+    const overlay = document.createElement("div");
+    overlay.id = "mpl-settings-page";
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10060;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;";
+    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+
+    const box = document.createElement("div");
+    box.style.cssText = "width:520px;max-width:96vw;background:#1e1f26;border:1px solid #3b3c46;border-radius:12px;overflow:hidden;box-shadow:0 20px 52px rgba(0,0,0,.6);color:#e8e8ee;";
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;gap:9px;padding:12px 16px;border-bottom:1px solid #3b3c46;";
+    const iconBox = document.createElement("span");
+    iconBox.innerHTML = mplIcon("settings", 16);
+    iconBox.style.cssText = "display:inline-flex;color:#8fa6ff;";
+    const title = document.createElement("div");
+    title.textContent = "设置";
+    title.style.cssText = "flex:1;font-size:14px;font-weight:600;";
+    const closeX = document.createElement("button");
+    closeX.type = "button";
+    closeX.textContent = "×";
+    closeX.style.cssText = "background:transparent;border:none;color:#8b8d9b;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;";
+    closeX.onclick = () => overlay.remove();
+    head.appendChild(iconBox);
+    head.appendChild(title);
+    head.appendChild(closeX);
+
+    const body = document.createElement("div");
+    body.style.cssText = "padding:16px;display:flex;flex-direction:column;gap:14px;";
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:flex-start;gap:14px;";
+    const left = document.createElement("div");
+    left.style.cssText = "flex:1;min-width:0;";
+    const rowTitle = document.createElement("div");
+    rowTitle.textContent = "启用画廊";
+    rowTitle.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
+    const rowDesc = document.createElement("div");
+    rowDesc.textContent = "开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。";
+    rowDesc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
+    left.appendChild(rowTitle);
+    left.appendChild(rowDesc);
+
+    let enabled = mplGalleryEnabled();
+    const switchBtn = document.createElement("button");
+    switchBtn.type = "button";
+    switchBtn.style.cssText = "flex:0 0 auto;width:46px;height:24px;border-radius:12px;border:none;cursor:pointer;position:relative;transition:background .15s;margin-top:2px;";
+    const knob = document.createElement("span");
+    knob.style.cssText = "position:absolute;top:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s;";
+    switchBtn.appendChild(knob);
+    const paintSwitch = () => {
+        switchBtn.style.background = enabled ? "#6c8cff" : "#454856";
+        knob.style.left = enabled ? "24px" : "2px";
+    };
+    paintSwitch();
+    switchBtn.onclick = () => {
+        enabled = !enabled;
+        mplSetGalleryEnabled(enabled);
+        paintSwitch();
+        note.textContent = "已保存。刷新页面（Ctrl+F5）后生效。";
+        note.style.color = "#ffd166";
+    };
+    row.appendChild(left);
+    row.appendChild(switchBtn);
+    body.appendChild(row);
+
+    const note = document.createElement("div");
+    note.textContent = "修改后需要刷新页面（Ctrl+F5）才会生效。";
+    note.style.cssText = "font-size:11.5px;color:#8b8d9b;";
+    body.appendChild(note);
+
+    const foot = document.createElement("div");
+    foot.style.cssText = "display:flex;justify-content:flex-end;padding:10px 16px;border-top:1px solid #3b3c46;";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "关闭";
+    closeBtn.style.cssText = "padding:7px 16px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#c8cad6;font-size:12.5px;cursor:pointer;";
+    closeBtn.onclick = () => overlay.remove();
+    foot.appendChild(closeBtn);
+
+    box.appendChild(head);
+    box.appendChild(body);
+    box.appendChild(foot);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+}
+
+// ===== 基础模型独立页（Checkpoint / Diffusion）=====
+// 与「LoRA 模型」弹窗完全分开：自己的数据、自己的搜索/排序/路径栈，
+// 数据来自插件自建接口 /malora/base_models/list（读模型同目录的 sidecar）。
+const MPL_BASE_PAGE = {
+    dialog: null,
+    loaded: false,
+    loading: null,
+    byKey: new Map(),
+    tree: {},
+    root: [],
+    path: [],
+    sortMode: "name",
+    sortDir: "desc",
+    grid: null,
+    observer: null,
+    queue: [],
+    flushing: false,
+    timer: null,
+};
+
+function mplBasePageStateLoad() {
+    try {
+        const raw = localStorage.getItem("MA_BASE_PAGE_STATE");
+        return raw ? (JSON.parse(raw) || {}) : {};
+    } catch (e) { return {}; }
+}
+function mplBasePageStateSave() {
+    const st = MPL_BASE_PAGE;
+    try {
+        localStorage.setItem("MA_BASE_PAGE_STATE", JSON.stringify({
+            path: st.path || [],
+            sortMode: st.sortMode,
+            sortDir: st.sortDir
+        }));
+    } catch (e) {}
+}
+// 恢复的目录如果已经被删掉/改名，就退回根目录
+function mplBasePathValid(path) {
+    const st = MPL_BASE_PAGE;
+    let node = { files: st.root, folders: st.tree };
+    for (const name of path || []) {
+        const child = node.folders && node.folders[name];
+        if (!child) return false;
+        node = child;
+    }
+    return true;
+}
+
+function mplBaseFolderNode() {
+    const st = MPL_BASE_PAGE;
+    if (!st.path.length) return { files: st.root, folders: st.tree };
+    let node = { files: st.root, folders: st.tree };
+    for (const name of st.path) {
+        const child = node.folders[name];
+        if (!child) return { files: [], folders: {} };
+        node = child;
+    }
+    return { files: node.files || [], folders: node.folders || {} };
+}
+function mplBaseAddNode(tree, parts, key) {
+    if (!parts.length) return;
+    const head = parts[0];
+    tree[head] = tree[head] || { files: [], folders: {} };
+    if (parts.length === 1) tree[head].files.push(key);
+    else mplBaseAddNode(tree[head].folders, parts.slice(1), key);
+}
+function mplBuildBaseIndex(items) {
+    const st = MPL_BASE_PAGE;
+    st.byKey.clear();
+    st.tree = {};
+    st.root = [];
+    for (const item of items || []) {
+        if (!item || !item.file_path || st.byKey.has(item.file_path)) continue;
+        st.byKey.set(item.file_path, item);
+        const folder = String(item.folder || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+        if (!folder) st.root.push(item.file_path);
+        else mplBaseAddNode(st.tree, folder.split("/").filter(Boolean), item.file_path);
+    }
+}
+function mplLoadBaseList(force) {
+    const st = MPL_BASE_PAGE;
+    if (!force && st.loaded) return Promise.resolve();
+    if (st.loading) return st.loading;
+    st.loading = (async () => {
+        try {
+            const resp = await api.fetchApi("/malora/base_models/list" + (force ? "?force=1" : ""));
+            const data = await resp.json();
+            if (data && data.error) throw new Error(data.error);
+            mplBuildBaseIndex((data && data.items) || []);
+            if (force) mplThumbDropNulls();
+            st.loaded = true;
+        } catch (e) {
+            console.warn("[MA Loader] 基础模型列表读取失败:", e);
+            mplBuildBaseIndex([]);
+        } finally {
+            st.loading = null;
+        }
+    })();
+    return st.loading;
+}
+function mplBaseNameOf(key) {
+    const item = MPL_BASE_PAGE.byKey.get(key);
+    if (!item) return String(key).split(/[/\\]/).pop();
+    // 排序也按文件名，跟卡片上看到的一致
+    return item.file_name || item.model_name || String(key).split(/[/\\]/).pop();
+}
+function mplBasePreviewPath(item) {
+    if (!item) return "";
+    if (item.preview_path) return String(item.preview_path).replace(/\\/g, "/");
+    const url = item.preview_url || "";
+    if (!url) return "";
+    if (!String(url).includes("?")) return String(url).replace(/\\/g, "/");
+    try {
+        const q = String(url).indexOf("?");
+        return new URLSearchParams(q >= 0 ? String(url).slice(q + 1) : "").get("path") || "";
+    } catch (e) { return ""; }
+}
+function mplBaseSortKeys(keys) {
+    const st = MPL_BASE_PAGE;
+    const arr = (keys || []).slice();
+    const val = (key) => {
+        const item = st.byKey.get(key) || {};
+        return st.sortMode === "time" ? Number(item.modified || 0) : String(mplBaseNameOf(key)).toLowerCase();
+    };
+    arr.sort((a, b) => {
+        const x = val(a), y = val(b);
+        if (x === y) return 0;
+        const r = (x < y) ? -1 : 1;
+        return st.sortDir === "desc" ? -r : r;
+    });
+    return arr;
+}
+
+// 视口懒加载：只给进入视口的卡片拉缩略图，按 40 张一批走批量接口
+function mplBaseFlushThumbQueue() {
+    const st = MPL_BASE_PAGE;
+    if (st.flushing || !st.queue.length) return;
+    st.flushing = true;
+    (async () => {
+        try {
+            while (st.queue.length) {
+                const batch = st.queue.splice(0, 40);
+                const need = [];
+                for (const item of batch) {
+                    const key = mplThumbKey(item.name, item.w);
+                    if (!MPL_THUMB_MEM.has(key)) need.push(item.name);
+                }
+                if (need.length) await mplLoadThumbs(need, batch[0].w || 200, "base");
+                for (const item of batch) {
+                    if (!item.img || !item.img.isConnected) continue;
+                    const key = mplThumbKey(item.name, item.w);
+                    const cached = MPL_THUMB_MEM.get(key);
+                    if (item.spinner) item.spinner.remove();
+                    if (MPL_THUMB_MEM.has(key) && cached) {
+                        item.img.src = cached;
+                        item.img.style.opacity = "1";
+                    } else {
+                        item.img.style.display = "none";
+                        if (item.imgBox && !item.imgBox.querySelector(".mpl-noimg")) {
+                            const fb = document.createElement("div");
+                            fb.className = "mpl-noimg";
+                            fb.textContent = "No Image";
+                            fb.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                            item.imgBox.appendChild(fb);
+                        }
+                    }
+                }
+            }
+        } finally {
+            st.flushing = false;
+            if (st.queue.length) mplBaseFlushThumbQueue();
+        }
+    })();
+}
+function mplBaseObserver() {
+    const st = MPL_BASE_PAGE;
+    if (st.observer) return st.observer;
+    st.observer = new IntersectionObserver((entries) => {
+        let queued = false;
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const item = entry.target.__lywThumbItem;
+            if (!item) continue;
+            st.observer.unobserve(entry.target);
+            st.queue.push(item);
+            queued = true;
+        }
+        if (queued) mplBaseFlushThumbQueue();
+    }, { root: st.grid, rootMargin: "240px 0px" });
+    return st.observer;
+}
+
+function mplBaseCard(key) {
+    const st = MPL_BASE_PAGE;
+    const item = st.byKey.get(key);
+    if (!item) return null;
+    const card = document.createElement("div");
+    card.style.cssText = "position:relative;border-radius:9px;overflow:hidden;background:#252730;border:1px solid #3b3c46;cursor:pointer;aspect-ratio:3/4;transition:border-color .13s,box-shadow .13s;";
+    const imgBox = document.createElement("div");
+    imgBox.style.cssText = "position:absolute;inset:0;background:#111;";
+    const img = document.createElement("img");
+    img.style.cssText = "width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s;display:block;";
+    img.loading = "lazy";
+    img.decoding = "async";
+    // 缓存命中时 src 可能在下一帧就解码完成，统一靠 onload 亮起，避免刷新后停在 opacity:0（黑块）
+    img.onload = () => { img.style.opacity = "1"; };
+    img.onerror = () => { img.style.opacity = "0"; };
+    imgBox.appendChild(img);
+
+    const previewPath = mplBasePreviewPath(item);
+    if (!previewPath) {
+        const fb = document.createElement("div");
+        fb.className = "mpl-noimg";
+        fb.textContent = "No Image";
+        fb.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+        imgBox.appendChild(fb);
+        img.style.display = "none";
+    } else {
+        const key2 = mplThumbKey(previewPath, 200);
+        if (MPL_THUMB_MEM.has(key2)) {
+            const cached = MPL_THUMB_MEM.get(key2);
+            if (cached) { img.src = cached; img.style.opacity = "1"; }
+            else {
+                // 缓存里是 null（上次取图失败）：必须补回 No Image，否则就是一块黑
+                img.style.display = "none";
+                const fb = document.createElement("div");
+                fb.className = "mpl-noimg";
+                fb.textContent = "No Image";
+                fb.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                imgBox.appendChild(fb);
+            }
+        } else {
+            const spinner = document.createElement("div");
+            spinner.className = "mpl-spinner";
+            imgBox.appendChild(spinner);
+            const thumbItem = { name: previewPath, w: 200, kind: "base", img, spinner, imgBox };
+            imgBox.__lywThumbItem = thumbItem;
+            mplBaseObserver().observe(imgBox);
+        }
+    }
+
+    const nameBox = document.createElement("div");
+    // 卡片上显示文件名（模型页标题名只在信息窗里当参考）
+    nameBox.textContent = item.file_name || item.model_name || "";
+    nameBox.title = (item.file_name || "") + (item.model_name && item.model_name !== item.file_name ? "  ·  " + item.model_name : "") + (item.base_model ? "  ·  " + item.base_model : "");
+    nameBox.style.cssText = "position:absolute;bottom:0;left:0;width:100%;padding:4px 6px;font-size:11px;color:#eee;background:rgba(0,0,0,.82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;z-index:1;text-align:center;";
+
+    card.onmouseenter = () => { card.style.borderColor = "rgba(108,140,255,.55)"; card.style.boxShadow = "0 0 0 2px rgba(108,140,255,.18)"; };
+    card.onmouseleave = () => { card.style.borderColor = "#3b3c46"; card.style.boxShadow = "none"; };
+    card.onclick = () => mplShowBaseModelInfo(item);
+
+    card.appendChild(imgBox);
+    card.appendChild(nameBox);
+    return card;
+}
+
+// 基础模型信息窗：布局对齐 LoRA 信息窗（左图 + 右侧可复制字段 + 底部按钮），
+// 但没有推荐权重/触发词/备注，也没有「删除模型」。
+function mplBaseCopyText(text) {
+    const value = String(text == null ? "" : text);
+    const fallback = () => {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.style.cssText = "position:fixed;left:-9999px;top:0;";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); mplFlash("已复制"); } catch (e) { mplFlash("复制失败"); }
+        ta.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(() => mplFlash("已复制"), fallback);
+    } else fallback();
+}
+
+function mplBaseCivitaiUrl(item) {
+    if (!item) return "";
+    const modelId = Number(item.civitai_model_id || 0);
+    const versionId = Number(item.civitai_version_id || 0);
+    if (!modelId) return "";
+    return "https://civitai.com/models/" + modelId + (versionId ? ("?modelVersionId=" + versionId) : "");
+}
+
+// 让后端在系统文件管理器里打开目录并选中该模型（浏览器自己没这个权限）
+async function mplRevealBaseModel(path) {
+    if (!path) return;
+    try {
+        const resp = await api.fetchApi("/malora/base_models/open_folder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: path })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data && data.status === "success") return;
+        mplFlash("打开失败：" + ((data && data.message) || ("HTTP " + resp.status)), 3600);
+    } catch (error) {
+        mplFlash("打开失败：" + (error && error.message ? error.message : error), 3600);
+    }
+}
+
+function mplShowBaseModelInfo(item) {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10100;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;";
+    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+    const box = document.createElement("div");
+    box.style.cssText = "width:760px;max-width:100%;max-height:100%;background:#1e1f26;border:1px solid #3b3c46;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#e8e8ee;";
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #3b3c46;";
+    const titleEl = document.createElement("div");
+    // 有 Civitai 信息就显示模型页标题名，没有就退回文件名
+    const civitaiTitle = item.civitai_name || (item.from_civitai ? (item.model_name || "") : "");
+    const titleText = (civitaiTitle && civitaiTitle !== item.file_name) ? civitaiTitle : (item.file_name || item.model_name || "基础模型");
+    titleEl.textContent = titleText;
+    titleEl.title = titleText;
+    titleEl.style.cssText = "flex:1;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    const closeX = document.createElement("button");
+    closeX.type = "button";
+    closeX.textContent = "×";
+    closeX.style.cssText = "background:transparent;border:none;color:#8b8d9b;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;";
+    closeX.onclick = () => overlay.remove();
+    head.appendChild(titleEl);
+    head.appendChild(closeX);
+    box.appendChild(head);
+
+    const body = document.createElement("div");
+    body.style.cssText = "display:flex;gap:18px;padding:18px;overflow:auto;";
+
+    // 左：预览图，比例对齐 LoRA 窗口
+    const imgWrap = document.createElement("div");
+    imgWrap.style.cssText = "flex:0 0 186px;height:186px;background:#111;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#555;font-size:12px;border:1px solid #33353f;";
+    imgWrap.textContent = "No Image";
+    const previewPath = mplBasePreviewPath(item);
+    if (previewPath) {
+        const key = mplThumbKey(previewPath, 320);
+        const paint = () => {
+            const data = MPL_THUMB_MEM.get(key);
+            if (!data) return;
+            imgWrap.textContent = "";
+            imgWrap.replaceChildren();
+            const im = document.createElement("img");
+            im.src = data;
+            im.style.cssText = "width:100%;height:100%;object-fit:cover;";
+            imgWrap.appendChild(im);
+        };
+        if (MPL_THUMB_MEM.has(key)) paint();
+        else mplLoadThumbs([previewPath], 320, "base").then(paint);
+    }
+
+    // 右：label + 只读输入框 + 右侧按钮（复制 / 在资源管理器里定位）
+    const fields = document.createElement("div");
+    fields.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:11px;font-size:12.5px;color:#cfd3de;";
+    const row = (label, value, action) => {
+        if (value === undefined || value === null || value === "") return;
+        const text = String(value);
+        const r = document.createElement("div");
+        r.style.cssText = "display:flex;align-items:center;gap:10px;";
+        const l = document.createElement("span");
+        l.textContent = label;
+        l.style.cssText = "flex:0 0 62px;color:#8b8d9b;";
+        const v = document.createElement("input");
+        v.type = "text";
+        v.value = text;
+        v.readOnly = true;
+        v.title = text;
+        v.style.cssText = "flex:1;min-width:0;padding:7px 10px;background:#252730;border:1px solid #3b3c46;border-radius:8px;color:#e6e8f0;font-size:12.5px;outline:none;";
+        v.onfocus = () => v.select();
+        const cp = document.createElement("button");
+        cp.type = "button";
+        const baseStyle = "flex:0 0 30px;height:30px;display:flex;align-items:center;justify-content:center;background:#2c2e38;border:1px solid #3b3c46;border-radius:7px;color:#9aa0b2;cursor:pointer;";
+        if (action === "reveal") {
+            cp.innerHTML = mplIcon("folder", 14);
+            cp.title = "在资源管理器中打开并选中该模型";
+            cp.style.cssText = baseStyle;
+            cp.onclick = () => mplRevealBaseModel(item.file_path);
+        } else {
+            cp.innerHTML = mplIcon("copy", 14);
+            cp.title = "复制";
+            cp.style.cssText = baseStyle;
+            cp.onclick = () => mplBaseCopyText(text);
+        }
+        r.appendChild(l);
+        r.appendChild(v);
+        r.appendChild(cp);
+        fields.appendChild(r);
+    };
+    row("文件名", item.file_name);
+    row("位置", item.file_path ? item.file_path.replace(/[/\\][^/\\]+$/, "") + "/" : (item.folder || ""), "reveal");
+    row("基础模型", item.base_model || "未知");
+
+    // 备注：可编辑，失焦或回车即保存（写进 sidecar 的 notes，并推给 LoRA Manager）
+    const notesRow = document.createElement("div");
+    notesRow.style.cssText = "display:flex;align-items:center;gap:10px;";
+    const notesLabel = document.createElement("span");
+    notesLabel.textContent = "备注";
+    notesLabel.style.cssText = "flex:0 0 62px;color:#8b8d9b;";
+    const notesInput = document.createElement("textarea");
+    notesInput.value = item.notes || "";
+    notesInput.rows = 2;
+    notesInput.placeholder = "点击填写备注，会写进 sidecar，LoRA Manager 同步";
+    notesInput.style.cssText = "flex:1;min-width:0;resize:vertical;padding:7px 10px;background:#252730;border:1px solid #4a4d5c;border-radius:8px;color:#e6e8f0;font-size:12.5px;font-family:inherit;line-height:1.5;outline:none;";
+    notesInput.onfocus = () => { notesInput.style.borderColor = "#2f6fe4"; };
+    let notesSaved = item.notes || "";
+    let notesBusy = false;
+    const saveNotes = async () => {
+        if (notesBusy) return;
+        const value = notesInput.value;
+        if (value === notesSaved) { notesInput.style.borderColor = "#4a4d5c"; return; }
+        if (!item.file_path) return;
+        notesBusy = true;
+        notesInput.style.borderColor = "#8b8d9b";
+        try {
+            const resp = await api.fetchApi("/malora/base_models/save_notes", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ path: item.file_path, notes: value })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.ok && data && data.success) {
+                notesSaved = value;
+                item.notes = value;
+                notesInput.style.borderColor = "#4a4d5c";
+                mplFlash(data.lm_sync ? "备注已保存（LoRA Manager 已同步）" : "备注已保存");
+            } else {
+                notesInput.style.borderColor = "#c9a26b";
+                mplFlash("备注保存失败：" + ((data && data.error) || ("HTTP " + resp.status)), 4000);
+            }
+        } catch (error) {
+            notesInput.style.borderColor = "#c9a26b";
+            mplFlash("备注保存失败：" + (error && error.message ? error.message : error), 4000);
+        } finally {
+            notesBusy = false;
+        }
+    };
+    notesInput.onblur = saveNotes;
+    notesInput.onkeydown = (e) => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); notesInput.blur(); }
+    };
+    notesRow.appendChild(notesLabel);
+    notesRow.appendChild(notesInput);
+    fields.appendChild(notesRow);
+
+    const stateNote = document.createElement("div");
+    stateNote.style.cssText = "margin-top:2px;color:#6f7482;font-size:11.5px;line-height:1.6;";
+    if (item.unmatched) {
+        stateNote.textContent = "已算过 SHA256，但 Civitai 上没有这个文件的版本（多半是本地量化/合并版）。LoRA Manager 用同一个 hash 也查不到，不是同步问题。";
+        stateNote.style.color = "#c9a26b";
+    } else {
+        stateNote.textContent = item.from_civitai
+            ? "信息来自 Civitai，已写入同名 sidecar（与 Lora Manager 通用）。"
+            : "还没有 Civitai 信息，点右下角「爬取信息」下载。";
+    }
+    fields.appendChild(stateNote);
+
+    body.appendChild(imgWrap);
+    body.appendChild(fields);
+    box.appendChild(body);
+
+    const foot = document.createElement("div");
+    foot.style.cssText = "display:flex;align-items:center;gap:9px;padding:12px 18px;border-top:1px solid #3b3c46;background:#1b1c23;";
+    const civitaiBtn = document.createElement("button");
+    civitaiBtn.type = "button";
+    civitaiBtn.textContent = "在 Civitai 查看";
+    civitaiBtn.style.cssText = "padding:8px 16px;background:#242630;border:1px solid #3b3c46;border-radius:8px;color:#cdd0dc;font-size:12.5px;cursor:pointer;";
+    const civitaiUrl = mplBaseCivitaiUrl(item);
+    civitaiBtn.onclick = () => {
+        if (!civitaiUrl) { mplFlash("这个模型还没有 Civitai 信息"); return; }
+        window.open(civitaiUrl, "_blank", "noopener");
+    };
+    if (!civitaiUrl) {
+        civitaiBtn.disabled = true;
+        civitaiBtn.style.opacity = "0.45";
+        civitaiBtn.style.cursor = "default";
+        civitaiBtn.title = "还没有 Civitai 信息";
+    }
+    const spacer = document.createElement("div");
+    spacer.style.cssText = "flex:1;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "取消";
+    cancelBtn.style.cssText = "padding:8px 20px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#cdd0dc;font-size:12.5px;cursor:pointer;";
+    cancelBtn.onclick = () => overlay.remove();
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.textContent = item.from_civitai ? "重新爬取信息" : "爬取信息";
+    dlBtn.style.cssText = "padding:8px 20px;background:#2f6fe4;border:1px solid #3b7ff0;border-radius:8px;color:#fff;font-size:12.5px;cursor:pointer;font-weight:600;";
+    dlBtn.onclick = async () => {
+        if (!item.file_path) return;
+        const label = dlBtn.textContent;
+        dlBtn.disabled = true;
+        dlBtn.style.opacity = "0.7";
+        dlBtn.textContent = "爬取中…";
+        try {
+            const { ok, results } = await mplFetchBaseInfoBatch([item.file_path]);
+            const entry = results[item.file_path] || {};
+            if (ok) {
+                mplFlash("信息已写入 sidecar");
+                await mplLoadBaseList(true);
+                if (MPL_BASE_PAGE.dialog) mplRenderBasePage();
+                overlay.remove();
+            } else {
+                mplFlash("下载失败：" + (entry.error || "没有拿到 Civitai 信息"), 4000);
+            }
+        } catch (error) {
+            mplFlash("下载失败：" + (error && error.message ? error.message : error), 4000);
+        } finally {
+            dlBtn.disabled = false;
+            dlBtn.style.opacity = "";
+            dlBtn.textContent = label;
+        }
+    };
+    foot.appendChild(civitaiBtn);
+    foot.appendChild(spacer);
+    foot.appendChild(cancelBtn);
+    foot.appendChild(dlBtn);
+    box.appendChild(foot);
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+}
+
+function mplRenderBasePage() {
+    const st = MPL_BASE_PAGE;
+    if (!st.dialog || !st.grid) return;
+    const searchInput = st.dialog.querySelector(".mpl-base-search");
+    const filter = (searchInput && searchInput.value || "").trim().toLowerCase();
+    const folder = mplBaseFolderNode();
+
+    // 路径条
+    const pathBox = st.dialog.querySelector(".mpl-base-path");
+    if (pathBox) {
+        pathBox.replaceChildren();
+        const chip = (text, onClick, active) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = text;
+            b.style.cssText = "padding:4px 9px;border-radius:7px;border:1px solid " + (active ? "#6c8cff" : "#3b3c46") +
+                ";background:" + (active ? "#2a3050" : "#23252d") + ";color:" + (active ? "#dbe3ff" : "#b9bcc9") +
+                ";font-size:11.5px;cursor:pointer;white-space:nowrap;";
+            if (onClick) b.onclick = onClick;
+            pathBox.appendChild(b);
+            return b;
+        };
+        const sep = () => {
+            const s = document.createElement("span");
+            s.textContent = "›";
+            s.style.cssText = "color:#5c6070;font-size:11px;";
+            pathBox.appendChild(s);
+        };
+        chip("🏠 根目录", () => { st.path = []; mplRenderBasePage(); }, st.path.length === 0);
+        st.path.forEach((name, index) => {
+            sep();
+            chip(name, () => { st.path = st.path.slice(0, index + 1); mplRenderBasePage(); }, index === st.path.length - 1);
+        });
+    }
+
+    const countEl = st.dialog.querySelector(".mpl-base-count");
+    if (countEl) {
+        countEl.textContent = filter ? "" : `本层 ${(folder.files || []).length} 个模型 · ${Object.keys(folder.folders || {}).length} 个文件夹`;
+    }
+
+    if (st.observer) st.observer.disconnect();
+    st.queue.length = 0;
+    st.grid.replaceChildren();
+
+    const allKeys = () => {
+        if (!filter) return null;
+        const out = [];
+        const prefix = st.path.join("/");
+        for (const [key, item] of st.byKey) {
+            const f = String(item.folder || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+            if (prefix && f !== prefix && !f.startsWith(prefix + "/")) continue;
+            const text = [item.model_name, item.file_name, item.folder, item.base_model, item.civitai_name,
+                Array.isArray(item.tags) ? item.tags.join(" ") : ""].join(" ").toLowerCase();
+            if (text.includes(filter)) out.push(key);
+        }
+        return out;
+    };
+
+    if (filter) {
+        const hits = mplBaseSortKeys(allKeys() || []);
+        if (countEl) countEl.textContent = hits.length ? `找到 ${hits.length} 个模型` : "没有匹配的基础模型";
+        if (!hits.length) {
+            const empty = document.createElement("div");
+            empty.textContent = "没有匹配的基础模型";
+            empty.style.cssText = "grid-column:1/-1;color:#6f7482;font-size:12.5px;padding:24px 0;text-align:center;";
+            st.grid.appendChild(empty);
+        }
+        hits.forEach(key => { const card = mplBaseCard(key); if (card) st.grid.appendChild(card); });
+        mplBasePageStateSave();
+        mplUpdateBaseDownloadLabel();
+        return;
+    }
+
+    const folderNames = mplBaseSortKeys(Object.keys(folder.folders || {}));
+    folderNames.forEach(name => {
+        const tile = document.createElement("div");
+        tile.style.cssText = "position:relative;border-radius:9px;background:#2a2b34;border:1px solid #3b3c46;cursor:pointer;aspect-ratio:3/4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:border-color .13s;";
+        const icon = document.createElement("div");
+        icon.innerHTML = mplIcon("folder", 38);
+        icon.style.cssText = "color:#6c8cff;opacity:.85;display:flex;";
+        const label = document.createElement("div");
+        label.textContent = name;
+        label.style.cssText = "color:#eee;font-size:11px;max-width:100%;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        tile.appendChild(icon);
+        tile.appendChild(label);
+        tile.onmouseenter = () => { tile.style.borderColor = "rgba(108,140,255,.55)"; };
+        tile.onmouseleave = () => { tile.style.borderColor = "#3b3c46"; };
+        tile.onclick = () => { st.path.push(name); mplRenderBasePage(); };
+        st.grid.appendChild(tile);
+    });
+    mplBaseSortKeys(folder.files || []).forEach(key => {
+        const card = mplBaseCard(key);
+        if (card) st.grid.appendChild(card);
+    });
+    mplBasePageStateSave();
+    mplUpdateBaseDownloadLabel();
+}
+
+// 「下载信息」按钮上标出还有多少个模型缺信息（全库统计，不是当前目录）
+function mplUpdateBaseDownloadLabel() {
+    const st = MPL_BASE_PAGE;
+    if (!st.dlBtn || st.downloadBusy) return;
+    let missing = 0;
+    st.byKey.forEach((it) => {
+        if (!it || !it.file_path) return;
+        if (it.unmatched) return;
+        if (!it.from_civitai || !it.preview_path) missing++;
+    });
+    st.dlBtn.textContent = missing ? `下载信息 (${missing})` : "下载信息";
+}
+
+function mplFlash(text, ms) {
+    const tip = document.createElement("div");
+    tip.style.cssText = "position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:10120;background:#2b2b2b;border:1px solid #4a515a;color:#e8e8ee;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.6);";
+    tip.textContent = text;
+    document.body.appendChild(tip);
+    setTimeout(() => tip.remove(), ms || 2400);
+    return tip;
+}
+
+// 基础模型的 Civitai 信息抓取走插件自建接口，不依赖 Lora Manager。
+async function mplFetchBaseInfoBatch(paths) {
+    const resp = await api.fetchApi("/malora/base_models/fetch_info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paths })
+    });
+    if (!(resp && resp.ok)) throw new Error("HTTP " + (resp && resp.status));
+    const data = await resp.json();
+    const results = (data && data.results) || {};
+    let ok = 0;
+    let fail = 0;
+    paths.forEach(p => {
+        const r = results[p];
+        if (r && r.success) ok++;
+        else fail++;
+    });
+    return { ok: ok, fail: fail, results: results };
+}
+
+function mplShowBaseModelsPage() {
+    const st = MPL_BASE_PAGE;
+    if (st.dialog && st.dialog.isConnected) {
+        st.dialog.style.zIndex = "10040";
+        return;
+    }
+    const dialog = document.createElement("div");
+    dialog.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:900px;max-width:96vw;height:760px;max-height:90vh;background:#1a1b22;border:1px solid #3b3c46;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;z-index:10040;box-shadow:0 24px 60px rgba(0,0,0,.6);color:#e8e8ee;";
+
+    const header = document.createElement("div");
+    header.style.cssText = "display:flex;align-items:center;gap:9px;padding:11px 14px;border-bottom:1px solid #3b3c46;background:#1e1f26;";
+    const icon = document.createElement("span");
+    icon.innerHTML = mplIcon("layers", 16);
+    icon.style.cssText = "display:inline-flex;color:#8fa6ff;";
+    const title = document.createElement("div");
+    title.textContent = "基础模型";
+    title.style.cssText = "font-size:14px;font-weight:600;";
+    const countEl = document.createElement("div");
+    countEl.className = "mpl-base-count";
+    countEl.style.cssText = "flex:1;color:#8b8d9b;font-size:11.5px;";
+    const closeX = document.createElement("button");
+    closeX.type = "button";
+    closeX.textContent = "×";
+    closeX.style.cssText = "background:transparent;border:none;color:#8b8d9b;font-size:20px;line-height:1;cursor:pointer;padding:0 4px;";
+    closeX.onclick = () => { dialog.remove(); st.dialog = null; st.grid = null; if (st.observer) { st.observer.disconnect(); st.observer = null; } };
+    header.appendChild(icon);
+    header.appendChild(title);
+    header.appendChild(countEl);
+    header.appendChild(closeX);
+
+    const toolbar = document.createElement("div");
+    toolbar.style.cssText = "display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid #3b3c46;background:#1a1b22;flex-wrap:wrap;";
+    const btnStyle = "padding:6px 10px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#c8cad6;font-size:12px;cursor:pointer;";
+    const sortSelect = document.createElement("select");
+    sortSelect.style.cssText = btnStyle;
+    [["name", "按名称"], ["time", "按修改时间"]].forEach(([v, t]) => {
+        const o = document.createElement("option");
+        o.value = v; o.textContent = t;
+        if (st.sortMode === v) o.selected = true;
+        sortSelect.appendChild(o);
+    });
+    sortSelect.onchange = () => { st.sortMode = sortSelect.value; mplRenderBasePage(); };
+    const dirBtn = document.createElement("button");
+    dirBtn.type = "button";
+    dirBtn.style.cssText = btnStyle;
+    dirBtn.textContent = st.sortDir === "desc" ? "↓ 倒序" : "↑ 正序";
+    dirBtn.onclick = () => {
+        st.sortDir = st.sortDir === "desc" ? "asc" : "desc";
+        dirBtn.textContent = st.sortDir === "desc" ? "↓ 倒序" : "↑ 正序";
+        mplRenderBasePage();
+    };
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.style.cssText = btnStyle;
+    refreshBtn.textContent = "刷新";
+    refreshBtn.onclick = async () => {
+        refreshBtn.disabled = true;
+        await mplLoadBaseList(true);
+        // 刷新只重扫数据，不重置当前位置（位置无效时才退回根目录）
+        if (!mplBasePathValid(st.path)) st.path = [];
+        // 上一轮取图失败的记录清掉，否则刷新后还是一片 No Image / 黑块
+        mplThumbDropNulls();
+        refreshBtn.disabled = false;
+        st.loaded = true;
+        mplRenderBasePage();
+    };
+    const searchInput = document.createElement("input");
+    searchInput.className = "mpl-base-search";
+    searchInput.type = "search";
+    searchInput.placeholder = "🔍 搜索基础模型（含子目录）...";
+    searchInput.style.cssText = "flex:1;min-width:200px;padding:6px 10px;background:#252730;border:1px solid #3b3c46;border-radius:8px;color:#e8e8ee;font-size:12px;outline:none;";
+    searchInput.oninput = () => mplRenderBasePage();
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.style.cssText = btnStyle;
+    dlBtn.textContent = "下载信息";
+    dlBtn.title = "为所有缺少 Civitai 信息的模型下载信息与预览（含全部子目录）";
+    dlBtn.onclick = async () => {
+        // 全部库内缺失项，不只是当前目录
+        const targets = [];
+        st.byKey.forEach((it) => {
+            if (!it || !it.file_path) return;
+            if (it.unmatched) return; // Civitai 上没有这个 hash，重试也没用
+            if (!it.from_civitai || !it.preview_path) targets.push(it.file_path);
+        });
+        if (!targets.length) {
+            mplFlash("所有基础模型的信息都已齐全");
+            return;
+        }
+        dlBtn.disabled = true;
+        dlBtn.style.opacity = "0.65";
+        st.downloadBusy = true;
+        let ok = 0;
+        let fail = 0;
+        const CHUNK = 6;
+        try {
+            for (let i = 0; i < targets.length; i += CHUNK) {
+                const slice = targets.slice(i, i + CHUNK);
+                dlBtn.textContent = `下载中… ${i}/${targets.length}`;
+                const res = await mplFetchBaseInfoBatch(slice);
+                ok += res.ok;
+                fail += res.fail;
+                // 每批结束就刷新进度提示，长任务不至于像卡死
+                dlBtn.textContent = `下载中… ${Math.min(i + CHUNK, targets.length)}/${targets.length}`;
+            }
+            mplFlash(`下载完成：成功 ${ok}，失败 ${fail}`, 3600);
+            await mplLoadBaseList(true);
+            if (!mplBasePathValid(st.path)) st.path = [];
+            st.loaded = true;
+            mplRenderBasePage();
+        } catch (error) {
+            mplFlash("下载中断：" + (error && error.message ? error.message : error) + `（已完成 ${ok} 个）`, 4200);
+            try { await mplLoadBaseList(true); mplRenderBasePage(); } catch (e2) {}
+        } finally {
+            dlBtn.disabled = false;
+            dlBtn.style.opacity = "";
+            st.downloadBusy = false;
+            mplRenderBasePage();
+        }
+    };
+    st.dlBtn = dlBtn;
+    toolbar.appendChild(sortSelect);
+    toolbar.appendChild(dirBtn);
+    toolbar.appendChild(refreshBtn);
+    toolbar.appendChild(dlBtn);
+    toolbar.appendChild(searchInput);
+
+    const pathBar = document.createElement("div");
+    pathBar.className = "mpl-base-path";
+    pathBar.style.cssText = "display:flex;align-items:center;gap:5px;padding:8px 14px;border-bottom:1px solid #3b3c46;flex-wrap:wrap;background:#1a1b22;min-height:36px;";
+
+    const grid = document.createElement("div");
+    // grid-auto-rows: max-content 必须留着：卡片靠 aspect-ratio 撑高度，
+    // 行高用 auto 时 Chrome 会按内容算成 ~72px，卡片比行高很多 → 上下行重叠。
+    grid.style.cssText = "flex:1;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start;background:#1a1b22;";
+
+    dialog.appendChild(header);
+    dialog.appendChild(toolbar);
+    dialog.appendChild(pathBar);
+    dialog.appendChild(grid);
+    document.body.appendChild(dialog);
+
+    st.dialog = dialog;
+    st.grid = grid;
+    st.observer = null;
+    // 恢复上次浏览位置与排序偏好
+    const saved = mplBasePageStateLoad();
+    st.path = Array.isArray(saved.path) ? saved.path.slice() : [];
+    st.sortMode = saved.sortMode === "time" ? "time" : "name";
+    st.sortDir = saved.sortDir === "desc" ? "desc" : (saved.sortDir === "asc" ? "asc" : st.sortDir);
+
+    mplLoadBaseList(false).then(() => {
+        if (st.path.length && !mplBasePathValid(st.path)) st.path = [];
+        mplRenderBasePage();
+        st.loaded = true;
+    });
+    mplRenderBasePage();
+
+    // 打开就能直接打字搜索
+    const focusSearch = () => {
+        if (!searchInput.isConnected) return;
+        searchInput.focus();
+    };
+    focusSearch();
+    setTimeout(focusSearch, 30);
+    setTimeout(focusSearch, 200);
+}
+
 function mplTopbarIcon() {
     return `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -120,7 +1132,11 @@ function mplMountTopbarButton() {
     btn.onmouseenter = () => { btn.style.background = "rgba(108,140,255,0.18)"; btn.style.transform = "translateY(-1px)"; };
     btn.onmouseleave = () => { btn.style.background = "transparent"; btn.style.transform = ""; };
     btn.innerHTML = mplTopbarIcon();
-    btn.onclick = (e) => { e.stopPropagation(); mplOpenTopbarLoraModal(); };
+    btn.onclick = (e) => {
+        e.stopPropagation();
+        if (_mplTopbarMenu) { mplCloseTopbarMenu(); return; }
+        mplOpenTopbarMenu(btn);
+    };
     group.appendChild(btn);
     return true;
 }
@@ -521,10 +1537,135 @@ function mplNormalizeLoraData(data) {
 const MPL_IMG_BUST = new Map();
 function mplBumpImage(name) {
     if (name) MPL_IMG_BUST.set(String(name), Date.now());
+    mplThumbDrop(name); // 缩略图内存缓存同步作废，否则重开弹窗还是旧图
 }
 function mplBustSuffix(name) {
     const t = MPL_IMG_BUST.get(String(name || ""));
     return t ? "&t=" + t : "";
+}
+
+// ---- 缩略图批量缓存（对齐画廊侧那套：批量拿 data URI → 内存 Map → 直接贴图）----
+// 逐张 <img src> 会撞浏览器同域 6 并发上限，一屏 30 张要排 5 轮，
+// 每轮都在等服务端现场解码原图；改成「一次请求带回一批」后只等一轮。
+const MPL_THUMB_WIDTH = 200;                       // 与 image_gallery.py 的 THUMB_WIDTH 一致，共用同一份 wst 文件
+const MPL_THUMB_MEM = new Map();                   // `<name>|<w>` -> dataURI | null(确认无预览图)
+const MPL_THUMB_PENDING = new Map();               // 正在请求中的 key，避免重复入队
+const MPL_THUMB_QUEUE = [];                        // 等批量加载的卡片
+let mplThumbFlushing = false;
+
+function mplThumbKey(name, w) {
+    return String(name || "").replace(/\\/g, "/") + "|" + (w || MPL_THUMB_WIDTH);
+}
+function mplThumbDrop(name) {
+    const prefix = String(name || "").replace(/\\/g, "/") + "|";
+    for (const key of Array.from(MPL_THUMB_MEM.keys())) {
+        if (key.startsWith(prefix)) MPL_THUMB_MEM.delete(key);
+    }
+}
+// 清掉「确认无图」的 null 缓存，让重试有机会重新取图（刷新/爬取信息后调用）
+function mplThumbDropNulls() {
+    for (const [key, value] of Array.from(MPL_THUMB_MEM.entries())) {
+        if (!value) MPL_THUMB_MEM.delete(key);
+    }
+}
+function mplQueueThumb(item) {
+    if (!item || !item.name) return;
+    MPL_THUMB_QUEUE.push(item);
+}
+async function mplLoadThumbs(names, w, kind) {
+    const need = [];
+    for (const name of names) {
+        const key = mplThumbKey(name, w);
+        if (MPL_THUMB_MEM.has(key) || MPL_THUMB_PENDING.has(key)) continue;
+        MPL_THUMB_PENDING.set(key, 1);
+        need.push(name);
+    }
+    if (!need.length) return true;
+    let ok = true;
+    try {
+        // kind="base" 走基础模型接口（参数是预览图绝对路径），否则走 lora 接口
+        const url = kind === "base" ? "/malora/base_models/thumbs" : "/malora/lora/thumbs";
+        const body = kind === "base" ? { paths: need, w } : { names: need, w };
+        const resp = await api.fetchApi(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error("http " + resp.status);
+        const data = await resp.json();
+        for (const name of need) {
+            const item = data ? data[name] : null;
+            MPL_THUMB_MEM.set(mplThumbKey(name, w), (item && item.d) ? item.d : null);
+        }
+    } catch (e) {
+        // 后端还没热重启 / 接口不存在：不写缓存，让调用方回退到逐张 <img src>，
+        // 否则会整屏显示 No Image（比慢更糟）
+        ok = false;
+    } finally {
+        for (const name of need) MPL_THUMB_PENDING.delete(mplThumbKey(name, w));
+    }
+    return ok;
+}
+async function mplFlushThumbQueue() {
+    if (mplThumbFlushing || !MPL_THUMB_QUEUE.length) return;
+    mplThumbFlushing = true;
+    try {
+        while (MPL_THUMB_QUEUE.length) {
+            const batch = MPL_THUMB_QUEUE.splice(0, MPL_THUMB_QUEUE.length);
+            const w = batch[0].w || MPL_THUMB_WIDTH;
+            // 按来源分组：lora 卡片和基础模型卡片走两个不同的批量接口
+            const groups = new Map();
+            for (const item of batch) {
+                const key = mplThumbKey(item.name, item.w);
+                if (MPL_THUMB_MEM.has(key)) continue;
+                const kind = item.kind || "lora";
+                if (!groups.has(kind)) groups.set(kind, []);
+                groups.get(kind).push(item.name);
+            }
+            for (const [kind, names] of groups) {
+                if (names.length) await mplLoadThumbs(names, w, kind);
+            }
+            for (const item of batch) {
+                if (!item.img || !item.img.isConnected) continue; // 卡片已被重新渲染掉
+                const key = mplThumbKey(item.name, item.w);
+                const cached = MPL_THUMB_MEM.get(key);
+                if (MPL_THUMB_MEM.has(key)) {
+                    if (cached) {
+                        item.img.src = cached;
+                        item.img.style.opacity = "1";
+                        if (item.spinner) item.spinner.remove();
+                    } else {
+                        item.img.style.display = "none";
+                        if (item.spinner) item.spinner.remove();
+                        if (item.imgBox && !item.imgBox.querySelector(".mpl-noimg")) {
+                            const fallback = document.createElement("div");
+                            fallback.className = "mpl-noimg";
+                            fallback.innerHTML = "No Image";
+                            fallback.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                            item.imgBox.appendChild(fallback);
+                        }
+                    }
+                } else if ((item.kind || "lora") === "lora") {
+                    // 批量接口不可用：退回原来的一张一请求（后端还没重启时也能正常看图）
+                    item.img.src = api.apiURL(`/malora/lora/image?name=${encodeURIComponent(item.name)}&w=${item.w}${mplBustSuffix(item.name)}`);
+                } else {
+                    // 基础模型批量接口暂不可用（例：Python 改完还没重启），
+                    // 落到 No Image，不要把转圈一直留在屏幕上
+                    item.img.style.display = "none";
+                    if (item.spinner) item.spinner.remove();
+                    if (item.imgBox && !item.imgBox.querySelector(".mpl-noimg")) {
+                        const fallback = document.createElement("div");
+                        fallback.className = "mpl-noimg";
+                        fallback.innerHTML = "No Image";
+                        fallback.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                        item.imgBox.appendChild(fallback);
+                    }
+                }
+            }
+        }
+    } finally {
+        mplThumbFlushing = false;
+    }
 }
 
 // 侧边栏全局数据（预设分类 + 收藏夹），所有节点共享同一份
@@ -1110,45 +2251,58 @@ const MA_LoraPreview = (() => {
     let timer = null;       // 延迟显示定时器
     let activeRow = null;   // 当前触发元素
     let boundDocMove = false;
-    let guardTimer = null;  // 显示期间的漂移自检
-
-    function stopGuard() {
-        if (guardTimer) { clearInterval(guardTimer); guardTimer = null; }
-    }
+    let driftTimer = null;  // 显示期间的漂移自检（事件驱动，不再开定时器心跳）
 
     function teardown() {
         if (timer) { clearTimeout(timer); timer = null; }
+        if (driftTimer) { clearTimeout(driftTimer); driftTimer = null; }
         if (div) { div.remove(); div = null; }
         activeRow = null;
-        stopGuard();
     }
 
-    // 显示后启动轻量心跳：若触发元素已不在 DOM / 已不可见，强制收掉浮层。
-    // 这是双保险——即便 mouseleave 因重绘、事件顺序等原因漏触发，浮层也不会长期悬挂。
-    function startGuard(row) {
-        stopGuard();
-        guardTimer = setInterval(() => {
-            if (!div) { stopGuard(); return; }
-            if (activeRow !== row || !row.isConnected) { teardown(); return; }
-        }, 250);
+    // 显示后只做事件驱动的自检：行被移除、或被重绘替换时立刻收掉浮层。
+    // 以前这里是 250ms 的 setInterval，每个可见浮层常驻一条定时器，纯后台开销。
+    function checkDrift() {
+        driftTimer = null;
+        if (!div) return;
+        if (!activeRow || !activeRow.isConnected || !document.body.contains(activeRow)) teardown();
+    }
+
+    function onDocPointerMove() {
+        if (!div || driftTimer) return;
+        driftTimer = setTimeout(checkDrift, 120);
     }
 
     // 全局兜底：任何滚动/缩放/节点删除/窗口变化都强制清理，避免固定浮层悬挂
     function installGlobalGuards() {
         if (boundDocMove) return;
         boundDocMove = true;
-        // 滚动或窗口尺寸变化时，固定坐标不再贴合，直接关掉
-        window.addEventListener("scroll", teardown, true);
+        // 只有“滚动的不是当前行所在的滚动容器”时才关闭。
+        // 以前任何 scroll 都直接 teardown，鼠标停在行上滚一下列表，预览就闪没了。
+        window.addEventListener("scroll", (e) => {
+            if (!activeRow) { teardown(); return; }
+            const t = e.target;
+            if (!t || t === window || t === document || typeof t.contains !== "function" || !t.contains(activeRow)) {
+                teardown();
+            }
+        }, true);
         window.addEventListener("resize", teardown, true);
-        // 鼠标/指针离开整个文档也收掉
-        document.addEventListener("pointerleave", teardown, true);
+        // pointerleave 只挂 documentElement 且不捕获：子元素被重绘替换时冒出的
+        // leave 事件曾会误伤刚弹出的浮层，这是“预览时有时无”的根因之一。
+        document.documentElement.addEventListener("pointerleave", teardown);
+        window.addEventListener("blur", teardown);
+        document.addEventListener("pointermove", onDocPointerMove, { passive: true });
         // 切后台标签也收掉
         document.addEventListener("visibilitychange", () => { if (document.hidden) teardown(); });
     }
 
     function place(rect) {
         if (!div) return;
-        const pw = 300, ph = 300, margin = 10;
+        // 用浮层真实尺寸（而不是写死的 300×300）判断是否越界，
+        // 宽图/窄图贴边时都不会被错误地推开或截在屏幕外
+        const pw = div.offsetWidth || 300;
+        const ph = div.offsetHeight || 300;
+        const margin = 10;
         let left = rect.right + margin;
         let top = rect.top;
         if (left + pw > window.innerWidth) left = rect.left - pw - margin;
@@ -1165,11 +2319,10 @@ const MA_LoraPreview = (() => {
             if (timer) { clearTimeout(timer); timer = null; }
             teardown();
             activeRow = row;
-            const rect0 = row.getBoundingClientRect();
             timer = setTimeout(() => {
                 timer = null;
                 // 若期间已离开该行，不显示
-                if (activeRow !== row || !document.body.contains(row)) { activeRow = null; return; }
+                if (activeRow !== row || !row.isConnected) { activeRow = null; return; }
                 // 双保险：即便有历史残留也先清
                 document.querySelectorAll(".mpl-lora-preview").forEach(p => p.remove());
                 div = document.createElement("div");
@@ -1180,18 +2333,25 @@ const MA_LoraPreview = (() => {
                     "pointer-events:none;max-width:300px;max-height:300px;display:block;";
                 const img = document.createElement("img");
                 img.style.cssText = "max-width:300px;max-height:300px;object-fit:contain;display:block;";
+                img.decoding = "async";
                 const safeName = encodeURIComponent(lora.name);
-                img.src = api.apiURL(`/malora/lora/image?name=${safeName}&t=${Date.now()}`);
+                // 走缩略图接口（后端 WebP 缓存），不再每次都取原图 + t=Date.now()
+                // 绕过缓存：以前每次悬停等于重新下载并解码一张全尺寸图
+                img.src = api.apiURL(`/malora/lora/image?name=${safeName}&w=320${mplBustSuffix(lora.name)}`);
+                img.onload = () => {
+                    if (div && activeRow === row && row.isConnected) place(row.getBoundingClientRect());
+                };
                 img.onerror = () => {
                     if (div) div.innerHTML = `<div style="padding:20px;color:#888;text-align:center;">${mplT("无预览图")}</div>`;
                 };
                 div.appendChild(img);
                 document.body.appendChild(div);
-                place(rect0);
-                startGuard(row);
+                place(row.getBoundingClientRect());
             }, 300);
         };
         row.onmouseleave = () => {
+            // 行被重绘替换时，旧行迟到的 leave 不该把新行刚弹出的浮层关掉
+            if (activeRow !== row) return;
             if (timer) { clearTimeout(timer); timer = null; }
             teardown();
         };
@@ -2085,7 +3245,9 @@ app.registerExtension({
             };
 
             nodeType.prototype._mplGuardLayout = function() {
-                if (!this.embeddedDiv || this._mplGuardBusy) return;
+                // 折叠状态下不参与布局纠正：折叠的节点既不显示也无需铺开，
+                // 这里继续跑只会白白触发 setSize/setDirtyCanvas
+                if (!this.embeddedDiv || this._mplGuardBusy || this.flags?.collapsed) return;
                 this._mplGuardBusy = true;
                 try {
                     const minW = this.minWidth || (MPL_MIN_W + 20);
@@ -2100,9 +3262,17 @@ app.registerExtension({
                         changed = true;
                     }
                     const w = this._mplDomWidget;
+                    // 只有“确实被外部写入了宽度、且宽度和节点宽度差得较多”才重绘，
+                    // 否则每次扫描都 setDirtyCanvas，等于整个画布反复重画
                     if (w && w.width != null) {
-                        w.width = null;
-                        changed = true;
+                        const prevW = Number(w.width);
+                        // 前端读的是 width 属性本身：能删就删（回到 node.width），删不掉才置空
+                        if (Object.prototype.hasOwnProperty.call(w, "width")) {
+                            try { delete w.width; } catch (e) { w.width = null; }
+                        } else {
+                            w.width = null;
+                        }
+                        if (!Number.isFinite(prevW) || !Number.isFinite(sw) || Math.abs(prevW - sw) > 2) changed = true;
                     }
                     if (changed) this.setDirtyCanvas?.(true, true);
                     this._mplApplyNarrowMode();
@@ -2125,9 +3295,10 @@ app.registerExtension({
             nodeType.prototype._mplInstallLayoutGuard = function() {
                 if (this._mplGuardInstalled) return;
                 this._mplGuardInstalled = true;
-                this._mplGuardTimer = setInterval(() => {
-                    try { this._mplGuardLayout?.(); } catch (e) {}
-                }, 600);
+                // 不再用 600ms setInterval：那会让每个节点在后台永久跑一条定时器，
+                // 每次都判布局/可能 setDirtyCanvas，是拖动画布卡顿的主要来源。
+                // 现在完全事件驱动：onResize、onConfigure、_mplScheduleLayoutSync 的延迟同步，
+                // 以及文件末尾的全局 pointerup 扫描（节流 200ms）都会调 _mplGuardLayout。
             };
 
             // 多次延迟同步，确保「今天第一次启动」时 DOM widget 也能正确铺开（无需手动刷新）
@@ -2146,10 +3317,17 @@ app.registerExtension({
                 // ResizeObserver：浏览器首帧布局后若节点宽度已知但 DOM widget 宽度为 0，自动纠正
                 if (!this._mplResizeObserver && typeof ResizeObserver !== "undefined" && this.embeddedDiv) {
                     try {
-                        this._mplResizeObserver = new ResizeObserver(() => {
+                        this._mplResizeObserver = new ResizeObserver((entries) => {
                             if (!this.size?.[0]) return;
+                            if (this.flags?.collapsed) return;
+                            // 读 contentRect 取整，并且宽度没实际变化（≤1px）就直接返回：
+                            // 以前只要回调就 setDirtyCanvas，等于持续把整张画布重画
+                            const rectW = entries?.[0]?.contentRect ? Math.round(entries[0].contentRect.width) : 0;
+                            if (rectW <= 0) return;
+                            if (this._mplLastObservedWidth && Math.abs(rectW - this._mplLastObservedWidth) <= 1) return;
+                            this._mplLastObservedWidth = rectW;
                             // 前端按 (widget.width ?? node.width) 算界面宽度。只要 widget.width
-                            // 有值，界面就被锁死、无法跟随节点；这里持续把它清空，确保界面
+                            // 有值，界面就被锁死、无法跟随节点；这里把它清空，确保界面
                             // 永远按 node.width 铺满。若曾经被外部写入，也会被这里纠正。
                             if (this._mplDomWidget && this._mplDomWidget.width != null) {
                                 this._mplDomWidget.width = null;
@@ -3075,8 +4253,11 @@ app.registerExtension({
                         font-size: 12px; 
                         width: 100%;
                         min-height: 200px;
+                        /* 布局/样式隔离：面板内部的重排不再向外传染，拖动画布时省掉大量无效回流。
+                           故意不加 paint（会裁剪、并让内部固定定位失效），只做 layout + style。 */
+                        contain: layout style;
                     }
-                    .mpl-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 5px; background: #222; pointer-events: auto; }
+                    .mpl-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 5px; background: #222; pointer-events: auto; contain: layout style; }
                     /* ===== 双栏布局：左侧预设分类 + 收藏夹，右侧 LoRA 列表 ===== */
                     .mpl-main-split { display: flex; flex: 1 1 auto; min-height: 0; }
                     .mpl-main-pane { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
@@ -3150,7 +4331,7 @@ app.registerExtension({
                     .mpl-lora-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
                     .mpl-lora-thumb.mpl-lora-thumb-empty { background: #202020; }
                     .mpl-lora-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
-                    .mpl-trigger-btn { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #33384a; border: 1px solid #4a5568; color: #c9d4e2; border-radius: 4px; font-size: 11px; height: 24px; padding: 0 8px; cursor: pointer; transition: all .15s; }
+                    .mpl-trigger-btn { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #33384a; border: 1px solid #4a5568; color: #c9d4e2; border-radius: 4px; font-size: 11px; height: 24px; padding: 0 8px; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
                     .mpl-trigger-btn:hover { border-color: #6b8cae; color: #eaf3ff; }
                     .mpl-trigger-btn.mpl-trigger-off { background: #3a3436; color: #9a8f8f; border-color: #574a4d; }
                     .mpl-trigger-btn.mpl-trigger-empty { color: #888; font-style: italic; }
@@ -3197,7 +4378,7 @@ app.registerExtension({
                         display: flex;
                         align-items: center;
                         justify-content: center;
-                        transition: all 0.2s;
+                        transition: background-color .2s, border-color .2s, color .2s;
                     }
                     .mpl-mini-btn:hover { 
                         background: #444; 
@@ -3549,7 +4730,7 @@ app.registerExtension({
                         border: 1px solid var(--ma-border) !important;
                         color: var(--ma-muted) !important;
                         border-radius: 7px !important;
-                        transition: all .13s ease !important;
+                        transition: background-color .13s ease, border-color .13s ease, color .13s ease !important;
                     }
                     .mpl-mini-btn:hover {
                         color: var(--ma-text) !important;
@@ -3603,7 +4784,7 @@ app.registerExtension({
                         color: var(--ma-muted) !important;
                         border-radius: 6px !important;
                         font-size: 14px !important;
-                        transition: all .13s ease !important;
+                        transition: background-color .13s ease, border-color .13s ease, color .13s ease !important;
                     }
                     .mpl-side-add:hover {
                         background: var(--ma-surface-raised) !important;
@@ -3702,7 +4883,7 @@ app.registerExtension({
                         border-radius: 7px !important;
                         color: var(--ma-muted) !important;
                         height: 24px !important;
-                        transition: all .13s ease !important;
+                        transition: background-color .13s ease, border-color .13s ease, color .13s ease !important;
                     }
                     .mpl-mini-btn:hover {
                         background: var(--ma-surface-raised) !important;
@@ -3754,7 +4935,7 @@ app.registerExtension({
                         display: inline-flex !important;
                         align-items: center !important;
                         gap: 4px !important;
-                        transition: all .13s ease !important;
+                        transition: background-color .13s ease, border-color .13s ease, color .13s ease !important;
                     }
                     .mpl-btn-icon:hover {
                         background: var(--ma-surface-raised) !important;
@@ -3888,20 +5069,23 @@ app.registerExtension({
                         border-radius: 50% !important;
                         color: var(--folder-normal-color, var(--folder-ignore-color, #8fb8e8)) !important;
                     }
+                    /* 未忽略态的眼睛沿用「已忽略」那套绘制：同一支 Lucide 眼睛、同样 14px、同样默认 1.7 线宽，只是不画斜杠 */
                     .mpl-folder-ignore svg { display: block !important; flex: 0 0 auto !important; vertical-align: middle !important; shape-rendering: geometricPrecision !important; }
-                    .mpl-folder-ignore:not(.active) svg * { stroke-width: 2.1 !important; }
-                    .mpl-folder-ignore:not(.active) svg > ellipse {
-                        fill: color-mix(in srgb, currentColor 22%, transparent) !important;
-                    }
-                    .mpl-folder-ignore:not(.active) svg > circle { fill: transparent !important; }
-                    .mpl-folder-ignore:not(.active):hover svg > ellipse {
-                        fill: color-mix(in srgb, currentColor 34%, transparent) !important;
+                    /* 未忽略态也画圆环：环线与内部铺色都取自眼睛自身的颜色，尺寸与「已忽略」的圆底一致 */
+                    .mpl-folder-ignore:not(.active) {
+                        --_mpl-eye-c: var(--folder-normal-color, var(--folder-ignore-color, #8fb8e8));
+                        border-color: color-mix(in srgb, var(--_mpl-eye-c) 75%, transparent) !important;
+                        background: color-mix(in srgb, var(--_mpl-eye-c) 26%, transparent) !important;
                     }
                     .mpl-folder-caret svg * { stroke-width: 4 !important; }
-                    .mpl-folder-ignore:hover {
-                        background: transparent !important;
-                        border-color: transparent !important;
+                    .mpl-folder-ignore:not(.active):hover {
+                        background: color-mix(in srgb, var(--_mpl-eye-c) 40%, transparent) !important;
+                        border-color: color-mix(in srgb, var(--_mpl-eye-c) 92%, transparent) !important;
                         color: var(--folder-normal-color, var(--folder-ignore-color, #8fb8e8)) !important;
+                    }
+                    .mpl-folder-ignore.active:hover {
+                        background: color-mix(in srgb, var(--folder-ignore-color, #8fb8e8) 40%, transparent) !important;
+                        border-color: var(--folder-ignore-color, rgba(159,200,242,0.72)) !important;
                     }
                     .mpl-folder-ignore.active {
                         background: color-mix(in srgb, var(--folder-ignore-color, #8fb8e8) 30%, transparent) !important;
@@ -3931,7 +5115,8 @@ app.registerExtension({
                         width: 9px; height: 3px; background: #fff; border-radius: 999px;
                     }
                     .mpl-folder-row.ignored {
-                        border-left: 5px dashed var(--folder-ignore-color, #8fb8e8) !important;
+                        /* 必须同样是 4px：普通态是 4px 透明实线，这里若用 5px，切换忽略时整行内容会横向错 1px */
+                        border-left: 4px dashed var(--folder-ignore-color, #8fb8e8) !important;
                         background: color-mix(in srgb, var(--folder-ignore-color, #8fb8e8) 8%, transparent) !important;
                     }
                     .mpl-folder-row.ignored .mpl-folder-header {
@@ -4714,8 +5899,9 @@ app.registerExtension({
                 mplNormalizeLoraData(this.loraData);
                 
                 // 清理所有预览图，避免重复显示
-                const previews = document.querySelectorAll('.mpl-lora-preview');
-                previews.forEach(preview => preview.remove());
+                // 走统一入口，顺便把单例内部状态（activeRow / div）一起重置，
+                // 否则列表重绘后单例仍以为浮层还在（以前靠 250ms 心跳兜底）
+                mplClearLoraPreview();
                 
                 const container = this.listContainer;
                 // 重绘前记住滚动位置，避免点行/刷新后列表跳回顶部
@@ -4960,7 +6146,8 @@ app.registerExtension({
                         const ignoreBtn = document.createElement("button");
                         ignoreBtn.type = "button";
                         ignoreBtn.className = "mpl-mini-btn mpl-folder-ignore" + (folder.ignored ? " active" : "");
-                        ignoreBtn.innerHTML = mplIcon(folder.ignored ? "eyeOff" : "eyeCute", folder.ignored ? 14 : 20);
+                        // 未忽略＝圈里一只完整的眼睛；已忽略＝圈里只剩斜杠（眼睛本体去掉）
+                        ignoreBtn.innerHTML = mplIcon(folder.ignored ? "slashOnly" : "eye", 14);
                         ignoreBtn.title = folder.ignored ? "恢复此文件夹（重新参与加载）" : "忽略此文件夹（不参与加载，保留组内勾选状态）";
                         ignoreBtn.onclick = (e) => {
                             e.stopPropagation();
@@ -5345,8 +6532,9 @@ app.registerExtension({
                     left: 0;
                     width: 100%;
                     height: 100%;
-                    background: rgba(6, 8, 14, 0.62);
-                    backdrop-filter: blur(2px);
+                    /* 拖图遮罩：全屏 backdrop-filter 会让合成器每帧拷贝整张画布再模糊，
+                       拖动画布/拖文件时是最大的掉帧源，这里改成纯色遮罩（观感几乎无差） */
+                    background: rgba(6, 8, 14, 0.72);
                     z-index: 10001;
                     display: flex;
                     align-items: center;
@@ -5433,7 +6621,7 @@ app.registerExtension({
                     cursor: pointer;
                     font-size: 12.5px;
                     font-weight: 500;
-                    transition: all 0.15s;
+                    transition: background-color .15s, border-color .15s, color .15s;
                     flex: none;
                 `;
                 deleteBtn.onclick = async () => {
@@ -5608,7 +6796,8 @@ app.registerExtension({
 
                 const refreshThumb = (bust) => {
                     const safe = encodeURIComponent(loraName);
-                    thumbImg.src = api.apiURL(`/malora/lora/image?name=${safe}${bust ? "&t=" + Date.now() : mplBustSuffix(loraName)}`);
+                    // 136×180 的显示框按 2 倍像素取缩略图（WebP 缓存），不再拉原图
+                    thumbImg.src = api.apiURL(`/malora/lora/image?name=${safe}&w=272${bust ? "&t=" + Date.now() : mplBustSuffix(loraName)}`);
                 };
                 thumbImg.onload = () => { thumbImg.style.display = "block"; thumbHint.style.display = "none"; };
                 thumbImg.onerror = () => { thumbImg.style.display = "none"; thumbHint.style.display = "block"; };
@@ -5909,7 +7098,10 @@ app.registerExtension({
                 fetchDialog.style.cssText = "background:#1e1e1e;border:1px solid #3a3a3a;border-radius:12px;padding:24px;min-width:500px;max-width:600px;width:90%;box-shadow:0 12px 40px rgba(0,0,0,0.9);z-index:10021;position:relative;";
 
                 const title = document.createElement("div");
-                title.textContent = "批量加载 LoRA 信息（已选 " + files.length + " 个）";
+                // 单条爬取（右键「单独爬取」）与批量共用同一个窗口，只换标题措辞
+                title.textContent = files.length === 1
+                    ? "加载 LoRA 信息"
+                    : ("批量加载 LoRA 信息（已选 " + files.length + " 个）");
                 title.style.cssText = "font-size:18px;font-weight:600;color:#fff;margin-bottom:12px;padding-bottom:16px;border-bottom:2px solid #333;cursor:move;user-select:none;";
                 fetchDialog.appendChild(title);
 
@@ -6152,6 +7344,11 @@ app.registerExtension({
                 let fieldStates = {};
                 let sharedInfo = {};
                 let visibleNames = [];
+                // 基础模型范围：清单来自 LoRA Manager，本身没有触发词，
+                // 只下载 Civitai 元信息与预览图（这样两边天然同步）
+                let inBaseScope = false;
+                let baseScopeFiles = [];
+                let baseScopeMap = new Map();   // 相对名 -> LM 的 file_path
                 const selected = new Set();
                 let selectionTouched = false;
                 let inventoryCheckboxes = [];
@@ -6196,6 +7393,7 @@ app.registerExtension({
                 };
                 addScope("all", "全部本地 LoRA");
                 addScope("node", "当前节点全部 LoRA（含禁用项）");
+                addScope("base", "全部本地基础模型（Checkpoint / Diffusion）", false);
                 (node.loraData?.folders || []).forEach((folder, index) => {
                     addScope(`folder:${index}`, `${mplT("节点文件夹：")}${folder.name}`, false);
                 });
@@ -6259,9 +7457,11 @@ app.registerExtension({
                 const inventoryTable = el("table", "", "mpl-metadata-table", inventoryWrap);
                 const head = el("thead", "", "", inventoryTable);
                 const headRow = el("tr", "", "", head);
-                for (const [label, width] of [["选择", "42px"], ["LoRA 文件", ""], ["LoRA 信息", "96px"]]) {
+                const headCells = {};
+                for (const [key, label, width] of [["select", "选择", "42px"], ["file", "LoRA 文件", ""], ["info", "LoRA 信息", "96px"]]) {
                     const cell = el("th", label, "", headRow);
                     if (width) cell.style.width = width;
+                    headCells[key] = cell;
                 }
                 const inventoryBody = el("tbody", "", "", inventoryTable);
                 const resultDetails = el("details", "", "mpl-metadata-results", library);
@@ -6309,7 +7509,9 @@ app.registerExtension({
                     local_action: ["adopt", "restore"].includes(modeSelect.value) ? modeSelect.value : null,
                 });
                 const isLocalAction = () => ["adopt", "restore"].includes(modeSelect.value);
-                const scopeNames = () => mplCollectMetadataNames(node, scopeSelect.value, localFiles || []);
+                const scopeNames = () => inBaseScope
+                    ? baseScopeFiles.slice()
+                    : mplCollectMetadataNames(node, scopeSelect.value, localFiles || []);
                 const selectedNames = () => mplMetadataPreflight(visibleNames, selected, readSettings(), metadata, fieldStates).actionableNames;
                 const retryNames = () => {
                     const visible = new Set(visibleNames.map(mplMetadataNameKey));
@@ -6397,7 +7599,7 @@ app.registerExtension({
                         if (_i < visibleNames.length) requestAnimationFrame(_runBatch);
                         else if (!visibleNames.length) {
                             const row = el("tr", "", "", inventoryBody);
-                            const cell = el("td", "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
+                            const cell = el("td", inBaseScope ? "暂无符合条件的基础模型" : "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
                             cell.style.textAlign = "center";
                             cell.style.padding = "20px";
                             cell.colSpan = 3;
@@ -6405,7 +7607,7 @@ app.registerExtension({
                     };
                     if (!visibleNames.length) {
                         const row = el("tr", "", "", inventoryBody);
-                        const cell = el("td", "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
+                        const cell = el("td", inBaseScope ? "暂无符合条件的基础模型" : "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
                         cell.style.textAlign = "center";
                         cell.style.padding = "20px";
                         cell.colSpan = 3;
@@ -6418,7 +7620,18 @@ app.registerExtension({
                     if (!selectionTouched) autoSelectPending();
                     renderInventory();
                 };
-                scopeSelect.onchange = () => {
+                scopeSelect.onchange = async () => {
+                    const wantBase = scopeSelect.value === "base";
+                    if (wantBase !== inBaseScope) {
+                        setScopeUi(wantBase);
+                        selected.clear();
+                        selectionTouched = false;
+                        clearRunResults();
+                        inventoryReady = false;
+                        if (wantBase) { await loadBaseScope(); return; }
+                        await loadInventory(true);
+                        return;
+                    }
                     if (!selectionTouched) autoSelectPending();
                     renderInventory();
                 };
@@ -6518,7 +7731,100 @@ app.registerExtension({
                 directorySelect.addEventListener("change", () => {
                     try { localStorage.setItem("MA_META_DIR", directorySelect.value); } catch(e) {}
                 });
-                refreshInventoryBtn.onclick = () => loadInventory(false, true);
+                // 基础模型范围：不自己扫目录，直接读 LoRA Manager 的清单，
+                // 这样模型信息与 LoRA Manager 通用且同步（预览图也走它的 preview_url）
+                const rebuildDirectoryOptions = (files) => {
+                    const oldDirectory = directorySelect.value;
+                    directorySelect.replaceChildren();
+                    for (const [value, label] of [["", "所有目录"], [".", "根目录"]]) {
+                        const option = el("option", label, "", directorySelect);
+                        option.value = value;
+                    }
+                    const directories = new Set();
+                    for (const name of files) {
+                        const parts = mplMetadataNameKey(name).split("/").slice(0, -1);
+                        for (let length = 1; length <= parts.length; length++) directories.add(parts.slice(0, length).join("/"));
+                    }
+                    for (const directory of [...directories].sort((a, b) => a.localeCompare(b))) {
+                        const option = el("option", "", "", directorySelect);
+                        option.value = directory;
+                        option.textContent = directory;
+                    }
+                    let saved = oldDirectory;
+                    if (!saved) { try { saved = localStorage.getItem("MA_META_DIR") || ""; } catch (e) {} }
+                    directorySelect.value = [...directorySelect.options].some(option => option.value === saved) ? saved : "";
+                    try { localStorage.setItem("MA_META_DIR", directorySelect.value); } catch (e) {}
+                };
+                const setScopeUi = (isBase) => {
+                    inBaseScope = isBase;
+                    headCells.file.textContent = mplT(isBase ? "基础模型文件" : "LoRA 文件");
+                    headCells.info.textContent = mplT(isBase ? "模型信息" : "LoRA 信息");
+                    fixedInfo.textContent = isBase
+                        ? mplT("基础模型没有触发词；这里只下载 Civitai 的模型信息与预览图，与 LoRA Manager 同步。")
+                        : mplT("触发词 (.txt) + 预览图像固定全量下载，并检测作者推荐权重；与 LoRA Manager 互通，已有信息不会重复下载。");
+                    [...modeSelect.options].forEach(option => {
+                        option.disabled = isBase && ["adopt", "restore"].includes(option.value);
+                    });
+                    if (isBase && ["adopt", "restore"].includes(modeSelect.value)) modeSelect.value = "missing";
+                };
+                const loadBaseScope = async () => {
+                    loadingFiles = true;
+                    inventoryReady = false;
+                    updateControls();
+                    phase.textContent = mplT("正在读取基础模型列表…");
+                    try {
+                        const response = await api.fetchApi("/malora/base_models/list?force=1");
+                        const data = await response.json();
+                        if (data && data.error) throw new Error(data.error);
+                        const items = (data && data.items) || [];
+                        if (closed) return;
+                        baseScopeFiles = [];
+                        baseScopeMap = new Map();
+                        const nextMeta = {};
+                        const nextStates = {};
+                        for (const item of items) {
+                            if (!item || !item.file_path) continue;
+                            const folder = String(item.folder || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+                            const rel = folder ? (folder + "/" + item.file_name) : item.file_name;
+                            const key = mplMetadataNameKey(rel);
+                            if (baseScopeMap.has(key)) continue;
+                            baseScopeMap.set(key, item.file_path);
+                            baseScopeFiles.push(rel);
+                            const hasPreview = !!(item.preview_path || item.preview_url);
+                            nextMeta[key] = {
+                                // 基础模型没有触发词，可补的只有「预览图 + Civitai 元信息」，
+                                // 所以这里用「有没有预览图」当作已有信息的判据：
+                                // NO PREVIEW 的条目默认就进待下载队列
+                                lm: hasPreview,
+                                image: hasPreview,
+                                title: item.model_name,
+                                base_model: item.base_model,
+                                sub_type: item.sub_type,
+                            };
+                            nextStates[key] = {
+                                txt: { state: "unsupported", needs_fetch: false },
+                                json: { state: "unsupported", needs_fetch: false },
+                                image: { state: hasPreview ? "present" : "missing", needs_fetch: !hasPreview },
+                            };
+                        }
+                        metadata = nextMeta;
+                        fieldStates = nextStates;
+                        sharedInfo = {};
+                        inventoryReady = true;
+                        rebuildDirectoryOptions(baseScopeFiles);
+                        selected.clear();
+                        selectionTouched = false;
+                        autoSelectPending();
+                        phase.textContent = `${mplT("基础模型")} ${baseScopeFiles.length} ${mplT("个（与 LoRA Manager 同步）")}`;
+                    } catch (error) {
+                        inventoryErrors.textContent = `${mplT("读取基础模型列表失败")}: ${error.message}`;
+                        phase.textContent = mplT("读取基础模型列表失败");
+                    } finally {
+                        loadingFiles = false;
+                        if (!closed) renderInventory();
+                    }
+                };
+                refreshInventoryBtn.onclick = () => (inBaseScope ? loadBaseScope() : loadInventory(false, true));
                 const resultRows = new Map();
                 const updateResults = (result) => {
                     const key = mplMetadataNameKey(result.name);
@@ -6705,6 +8011,71 @@ app.registerExtension({
                         updateControls();
                     }
                 };
+                // 基础模型的「下载信息」：直接交给 LoRA Manager 去抓 Civitai，
+                // 元信息与预览图写进它自己的 cache/metadata，两边天然同步，也没有触发词
+                const runBaseFetch = async (names) => {
+                    const targets = (names || []).filter(name => baseScopeMap.has(mplMetadataNameKey(name)));
+                    if (state.running || !targets.length) return;
+                    state.running = true;
+                    state.cancelRequested = false;
+                    state.pauseResult = null;
+                    state.localReview = false;
+                    lastSettings = null;
+                    clearRunResults();
+                    progress.max = targets.length;
+                    progress.value = 0;
+                    progressCount.textContent = `0 / ${targets.length}`;
+                    updateControls();
+                    let filled = 0, notFound = 0, failed = 0;
+                    try {
+                        for (let i = 0; i < targets.length; i++) {
+                            if (state.cancelRequested) break;
+                            const name = targets[i];
+                            const key = mplMetadataNameKey(name);
+                            currentName.textContent = name;
+                            currentName.title = name;
+                            phase.textContent = mplT("正在下载模型信息…");
+                            try {
+                                // 走插件自建接口（不依赖 LoRA Manager）：算 SHA256 → Civitai by-hash
+                                // → 存 <name>.webp 预览 + 写 <name>.metadata.json（与 LM 同格式）
+                                const filePath = baseScopeMap.get(key);
+                                const response = await api.fetchApi("/malora/base_models/fetch_info", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ paths: [filePath] }),
+                                });
+                                const payload = await response.json().catch(() => ({}));
+                                const result = (payload && payload.results) ? payload.results[filePath] : null;
+                                if (response.ok && result && result.success) {
+                                    filled++;
+                                    metadata[key] = { ...(metadata[key] || {}), lm: true, image: true };
+                                    if (fieldStates[key]) fieldStates[key].image = { state: "present", needs_fetch: false };
+                                    const detail = result.preview_path
+                                        ? mplT("已写入模型信息与预览图")
+                                        : mplT("已写入模型信息（来源未提供图片）");
+                                    updateResults({ name, status: "success", message: detail + (result.civitai_name ? `：${result.civitai_name}` : "") });
+                                } else {
+                                    notFound++;
+                                    updateResults({ name, status: "not_found", message: (result && result.error) || mplT("未找到该模型的 Civitai 来源") });
+                                }
+                            } catch (error) {
+                                failed++;
+                                updateResults({ name, status: "error", message: error.message || String(error) });
+                            }
+                            progress.value = i + 1;
+                            progressCount.textContent = `${i + 1} / ${targets.length}`;
+                        }
+                        phase.textContent = `${mplT("完成：更新")} ${filled} · ${mplT("未找到来源")} ${notFound} · ${mplT("失败")} ${failed}`;
+                        if (state.cancelRequested) phase.textContent = mplT("已停止");
+                        await loadBaseScope();
+                    } catch (error) {
+                        phase.textContent = `${mplT("下载任务失败")}: ${error.message}`;
+                    } finally {
+                        state.running = false;
+                        currentName.textContent = "";
+                        updateControls();
+                    }
+                };
                 const startRun = async (names, runSettings, clearResults) => {
                     const snapshot = names.filter(name =>
                     mplMetadataRequestedTypes(name, runSettings, metadata, fieldStates).length ||
@@ -6746,6 +8117,7 @@ app.registerExtension({
                 };
                 startBtn.onclick = () => {
                     saveSettings();
+                    if (inBaseScope) return runBaseFetch(selectedNames());
                     return startRun(selectedNames(), readSettings(), true);
                 };
                 retryBtn.onclick = () => {
@@ -6872,7 +8244,7 @@ app.registerExtension({
                     cursor: pointer;
                     font-size: 14px;
                     font-weight: 500;
-                    transition: all 0.2s;
+                    transition: background-color .2s, border-color .2s, color .2s;
                 `;
                 cancelFetchBtn.onclick = () => {
                     closeFetch();
@@ -6896,7 +8268,7 @@ app.registerExtension({
                     cursor: pointer;
                     font-size: 14px;
                     font-weight: 500;
-                    transition: all 0.2s;
+                    transition: background-color .2s, border-color .2s, color .2s;
                 `;
                 fetchConfirmBtn.onclick = async () => {
                     fetching = true;
@@ -7451,8 +8823,13 @@ app.registerExtension({
                 thumb.className = "mpl-lora-thumb";
                 const thumbImg = document.createElement("img");
                 const safeThumbName = encodeURIComponent(lora.name);
+                // 34px 的列表小图标没必要下载原图：w=72 直接走后端 WebP 缩略图缓存，
+                // 并写死属性尺寸，图片到达前不会把行高撑开
+                thumbImg.width = 34;
+                thumbImg.height = 34;
                 thumbImg.loading = "lazy";
-                thumbImg.src = api.apiURL(`/malora/lora/image?name=${safeThumbName}${mplBustSuffix(lora.name)}`);
+                thumbImg.decoding = "async";
+                thumbImg.src = api.apiURL(`/malora/lora/image?name=${safeThumbName}&w=72${mplBustSuffix(lora.name)}`);
                 thumbImg.onerror = () => { thumb.classList.add("mpl-lora-thumb-empty"); thumbImg.remove(); };
                 thumb.appendChild(thumbImg);
                 thumb.title = lora.name;
@@ -8790,6 +10167,12 @@ app.registerExtension({
                         this.showBatchEditModal(fetchTargets);
                     }, false, 'download');
                 }
+                // 选中多条时，仍可只爬右键的这一条
+                if (many && lora && lora.name) {
+                    mkItem("单独爬取", () => {
+                        this.showBatchEditModal([lora.name]);
+                    }, false, 'download');
+                }
                 mkItem("在 Civitai 打开", () => {
                     if (lora && lora.name) this.openLoraCivitai(lora.name);
                 }, false, 'link');
@@ -9102,7 +10485,10 @@ app.registerExtension({
                 overlay.className = "mpl-img-preview-overlay";
                 overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:10020;display:flex;align-items:center;justify-content:center;cursor:zoom-out;";
                 const img = document.createElement("img");
-                img.src = api.apiURL(`/malora/lora/image?name=${encodeURIComponent(lora.name)}&t=${Date.now()}`);
+                // 大图预览需要原分辨率（不加 w），但缓存交给 mplBumpImage 打时间戳：
+                // 平时复用浏览器缓存，重新上传预览后才刷新，避免每次打开都重新下载
+                img.decoding = "async";
+                img.src = api.apiURL(`/malora/lora/image?name=${encodeURIComponent(lora.name)}${mplBustSuffix(lora.name)}`);
                 img.style.cssText = "max-width:80vw;max-height:80vh;object-fit:contain;border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,0.8);background:#222;";
                 img.onerror = () => { overlay.innerHTML = '<div style="color:#ccc;font-size:16px;">无预览图</div>'; };
                 overlay.appendChild(img);
@@ -9172,9 +10558,8 @@ app.registerExtension({
                     // 网格卡片图片由 /malora/lora/image?name=...&w= 按需加载，不依赖图片映射表，
                     // 所以这里不再 await loadLoraImageList()，避免打开弹窗被遍历扫描拖慢。
                     
-                    // 图片 URL 时间戳用于刷新缓存
-                    let cacheTimestamp = new Date().getTime();
-                    
+                    // 图片 URL 时间戳只在「上传/爬取新图」时用（MPL_IMG_BUST），这里不再留全局计时变量
+
                     // 每次打开都实时请求，避免文件重命名后仍显示旧文件名
                     let allFiles = [];
                     let allMtimes = {};
@@ -9214,6 +10599,83 @@ app.registerExtension({
                         const _savedPath = JSON.parse(localStorage.getItem("MA_ADD_LORA_PATH") || "null");
                         if (Array.isArray(_savedPath)) currentPath = _savedPath.slice();
                     } catch (e) {}
+
+                    // ===== 基础模型页（Checkpoint / diffusion_models）=====
+                    // 数据不自己扫目录：直接读 LoRA Manager 的 /api/lm/checkpoints/list，
+                    // 这样预览图、civitai 信息、基础模型标注天然跟 LoRA Manager 一致。
+                    let baseMode = false;
+                    let baseLoaded = false;
+                    let baseLoading = null;
+                    const baseByKey = new Map();   // file_path -> LM 条目
+                    let baseTree = {};             // folder 层级
+                    let baseRoot = [];             // 根目录下的 file_path
+                    let basePath = [];             // 基础模型页自己的路径栈
+                    const baseSeg = (item) => String(item && item.folder || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+                    const baseNameOf = (key) => {
+                        const item = baseByKey.get(key);
+                        if (!item) return String(key).split(/[/\\]/).pop();
+                        return item.model_name || item.file_name || String(key).split(/[/\\]/).pop();
+                    };
+                    const baseKeyOf = (item) => item.file_path || (baseSeg(item) + "/" + item.file_name);
+                    const addBaseNode = (tree, parts, key) => {
+                        if (!parts.length) return;
+                        const head = parts[0];
+                        tree[head] = tree[head] || { files: [], folders: {} };
+                        if (parts.length === 1) tree[head].files.push(key);
+                        else addBaseNode(tree[head].folders, parts.slice(1), key);
+                    };
+                    const buildBaseIndex = (items) => {
+                        baseByKey.clear();
+                        baseTree = {};
+                        baseRoot = [];
+                        for (const item of items || []) {
+                            if (!item || !item.file_path) continue;
+                            const key = baseKeyOf(item);
+                            if (baseByKey.has(key)) continue;
+                            baseByKey.set(key, item);
+                            const folder = baseSeg(item);
+                            if (!folder) baseRoot.push(key);
+                            else addBaseNode(baseTree, folder.split("/").filter(Boolean), key);
+                        }
+                    };
+                    const loadBaseModels = async (force) => {
+                        if (!force && baseLoaded) return;
+                        if (baseLoading) return baseLoading;
+                        baseLoading = (async () => {
+                            try {
+                                const resp = await api.fetchApi("/malora/base_models/list" + (force ? "?force=1" : ""));
+                                const data = await resp.json();
+                                if (data && data.error) throw new Error(data.error);
+                                buildBaseIndex((data && data.items) || []);
+                                baseLoaded = true;
+                            } catch (e) {
+                                console.warn("[MA Loader] 基础模型列表读取失败:", e);
+                                buildBaseIndex([]);
+                            } finally {
+                                baseLoading = null;
+                            }
+                        })();
+                        return baseLoading;
+                    };
+                    // 自建 /malora/base_models/list 直接给预览文件绝对路径（preview_path）；
+                    // 兼容旧数据：仍可能拿到 LoRA Manager 那种 /api/lm/previews?path=... 形式
+                    const basePreviewPath = (item) => {
+                        if (!item) return "";
+                        if (item.preview_path) return String(item.preview_path).replace(/\\/g, "/");
+                        const url = item.preview_url;
+                        if (!url) return "";
+                        if (typeof url === "string" && !url.includes("?")) {
+                            return url.replace(/\\/g, "/");
+                        }
+                        try {
+                            const q = url.indexOf("?");
+                            const params = new URLSearchParams(q >= 0 ? url.slice(q + 1) : "");
+                            return params.get("path") || "";
+                        } catch (e) {
+                            return "";
+                        }
+                    };
+
                     let selectedFiles = new Set();
                     let autoAddTag = true;
                     // 待替换目标 + 当前操作模式（右键入口预设为「替换」）
@@ -9282,11 +10744,12 @@ app.registerExtension({
                             return s;
                         };
                         const go = (depth) => {
-                            currentPath = depth === 0 ? [] : currentPath.slice(0, depth);
+                            if (baseMode) basePath = depth === 0 ? [] : basePath.slice(0, depth);
+                            else currentPath = depth === 0 ? [] : currentPath.slice(0, depth);
                             renderContent();
                         };
-                        pathDisplay.appendChild(makeChip("🏠 根目录", () => go(0)));
-                        currentPath.forEach((name, index) => {
+                        pathDisplay.appendChild(makeChip(baseMode ? "🧱 基础模型" : "🏠 根目录", () => go(0)));
+                        (baseMode ? basePath : currentPath).forEach((name, index) => {
                             const sep = document.createElement("span");
                             sep.textContent = "›";
                             sep.className = "mpl-add-sep";
@@ -9294,6 +10757,48 @@ app.registerExtension({
                             pathDisplay.appendChild(makeChip(name, () => go(index + 1)));
                         });
                     };
+
+                    // 「基础模型 / LoRA」分段切换：基础模型放在根目录前面（用户要求的位置）
+                    const segWrap = document.createElement("div");
+                    segWrap.style.cssText = "display:flex;border:1px solid #3b3c46;border-radius:8px;overflow:hidden;flex:0 0 auto;";
+                    const mkSegBtn = (text, isBase) => {
+                        const b = document.createElement("button");
+                        b.type = "button";
+                        b.textContent = text;
+                        b.style.cssText = "padding:6px 12px;background:transparent;color:#8b8d9b;border:none;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap;transition:background .13s,color .13s;";
+                        b.onclick = async (e) => {
+                            e.stopPropagation();
+                            if (baseMode === isBase) return;
+                            baseMode = isBase;
+                            basePath = [];
+                            currentPath = [];
+                            selectedFiles.clear();
+                            syncSeg();
+                            updatePathDisplay();
+                            applyBaseUi();
+                            updateSelectedCount();
+                            updateAddBtn();
+                            if (baseMode) {
+                                renderContent();          // 先显示（可能是空）
+                                await loadBaseModels();   // 再拉数据
+                                renderContent();
+                            } else {
+                                renderContent();
+                            }
+                        };
+                        return b;
+                    };
+                    const baseSegBtn = mkSegBtn("基础模型", true);
+                    const loraSegBtn = mkSegBtn("LoRA", false);
+                    const syncSeg = () => {
+                        baseSegBtn.style.background = baseMode ? "#6c8cff" : "transparent";
+                        baseSegBtn.style.color = baseMode ? "#fff" : "#8b8d9b";
+                        loraSegBtn.style.background = baseMode ? "transparent" : "#6c8cff";
+                        loraSegBtn.style.color = baseMode ? "#8b8d9b" : "#fff";
+                    };
+                    // 基础模型已拆成独立页面（顶栏 M 菜单进入），这里只保留 LoRA；
+                    // 分段控件不再挂载，baseMode 恒为 false
+                    syncSeg();
                     pathBar.appendChild(pathDisplay);
                     dialog.appendChild(pathBar);
 
@@ -9460,8 +10965,6 @@ app.registerExtension({
                             app.canvas?.selectNode?.(this);
                             app.canvas?.setDirty?.(true, true);
                         } catch (err) {}
-                        try { dialog.remove(); } catch (err) {}
-                        this._addLoraModal = null;
                     };
                     addTargetWrap.appendChild(addTargetLabel);
                     addTargetWrap.appendChild(addTargetSelect);
@@ -9545,6 +11048,26 @@ app.registerExtension({
                     content.className = "mpl-add-scroll";
                     content.style.cssText = "flex:1;overflow-y:auto;padding:12px;background:#1e1f26;display:grid;grid-template-columns:repeat(auto-fill, minmax(112px, 1fr));grid-auto-rows:150px;gap:10px;align-content:start;overscroll-behavior: contain;";
                     dialog.appendChild(content);
+
+                    // 视口懒加载（和画廊侧同思路）：滚动区里 149 张卡片一次性建出来没问题，
+                    // 但只给「快滚进视野」的那些发缩略图请求，首屏那 20 多张才排在第一批。
+                    let _thumbObserver = null;
+                    const thumbObserver = () => {
+                        if (_thumbObserver) return _thumbObserver;
+                        _thumbObserver = new IntersectionObserver((entries) => {
+                            let queued = false;
+                            for (const entry of entries) {
+                                if (!entry.isIntersecting) continue;
+                                const item = entry.target.__lywThumbItem;
+                                if (!item) continue;
+                                _thumbObserver.unobserve(entry.target);
+                                mplQueueThumb(item);
+                                queued = true;
+                            }
+                            if (queued) mplFlushThumbQueue();
+                        }, { root: content, rootMargin: "240px 0px" });
+                        return _thumbObserver;
+                    };
                     
                     // 底部状态栏
                     const footer = document.createElement("div");
@@ -9560,8 +11083,34 @@ app.registerExtension({
                     const addBtn = document.createElement("button");
                     addBtn.textContent = "添加选中 LoRA";
                     addBtn.style.cssText = "padding:8px 16px;background:#6c8cff;border:none;color:#fff;border-radius:8px;cursor:pointer;font-size:12.5px;font-weight:600;box-shadow:0 2px 10px rgba(108,140,255,0.3);transition:background .13s;";
-                    addBtn.onmouseenter = () => addBtn.style.background = "#8098ff";
-                    addBtn.onmouseleave = () => addBtn.style.background = "#6c8cff";
+                    addBtn.onmouseenter = () => { if (baseMode) return; addBtn.style.background = "#8098ff"; };
+                    addBtn.onmouseleave = () => { if (baseMode) return; addBtn.style.background = "#6c8cff"; };
+
+                    // 基础模型页：没有「添加/替换」概念，把模式切换与目标节点选择都收起来，
+                    // 底部主按钮禁掉（用户要求先不点亮）
+                    const applyBaseUi = () => {
+                        // 顶栏入口在没有 MA 节点时也能打开本页（临时实例，不入图）：
+                        // 这时只浏览，不能添加
+                        const ephemeral = this.__mplEphemeral === true;
+                        modeWrap.style.display = (baseMode || ephemeral) ? "none" : "flex";
+                        addTargetWrap.style.display = (baseMode || ephemeral) ? "none" : "flex";
+                        if (baseMode || ephemeral) {
+                            replaceTargetWrap.style.display = "none";
+                            addBtn.textContent = baseMode ? "基础模型不能添加" : "画布中没有 MA 加载器，无法添加";
+                            addBtn.disabled = true;
+                            addBtn.style.background = "#3a3c46";
+                            addBtn.style.boxShadow = "none";
+                            addBtn.style.cursor = "default";
+                            addBtn.style.color = "#8b8d9b";
+                        } else {
+                            addBtn.textContent = "添加选中 LoRA";
+                            addBtn.disabled = false;
+                            addBtn.style.boxShadow = "0 2px 10px rgba(108,140,255,0.3)";
+                            addBtn.style.cursor = "pointer";
+                            addBtn.style.color = "#fff";
+                            applyModeVisuals();
+                        }
+                    };
                     
                     const closeBtn = document.createElement("button");
                     closeBtn.textContent = "关闭";
@@ -9580,6 +11129,8 @@ app.registerExtension({
                         replaceTargetWrap.style.display = isRep ? "flex" : "none";
                     };
                     const updateAddBtn = () => {
+                        if (baseMode) { addBtn.textContent = "基础模型不能添加"; return; }
+                        if (this.__mplEphemeral === true) { addBtn.textContent = "画布中没有 MA 加载器，无法添加"; return; }
                         if (actionMode === "replace" && pendingReplace) {
                             addBtn.textContent = selectedFiles.size > 0 ? "确认替换 LoRA" : "选择要替换成的 LoRA";
                         } else if (actionMode === "replace") {
@@ -9686,29 +11237,215 @@ app.registerExtension({
                             const img = document.createElement("img");
                             img.style.cssText = "width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 0.3s;display:block;";
                             img.loading = "lazy";
-                        const spinner = document.createElement("div"); 
-                        spinner.className = "mpl-spinner"; 
-                        imgBox.appendChild(spinner);
-                            const safeName = encodeURIComponent(f);
-                            // 请求缓存缩略图（WebP），去掉 cache-buster 以便浏览器缓存
-                            img.decoding = "async";
-                            img.src = api.apiURL(`/malora/lora/image?name=${safeName}&w=320${mplBustSuffix(f)}`);
-                            img.onload = () => { img.style.opacity = "1"; spinner.remove(); };
-                            img.onerror = () => {
-                                img.style.display = "none"; spinner.remove();
-                            const fallback = document.createElement("div"); 
-                            fallback.innerHTML = "No Image";
+                        // 内存命中时**不建转圈**：转圈一直是"缓存没生效"的观感来源，
+                        // data URI 贴上去要等下一次 paint 才显示，这段时间原本会露一圈灰环。
+                        const thumbKey = mplThumbKey(f, MPL_THUMB_WIDTH);
+                        const hasMem = MPL_THUMB_MEM.has(thumbKey);
+                        const cachedThumb = hasMem ? MPL_THUMB_MEM.get(thumbKey) : undefined;
+                        let spinner = null;
+                        if (!cachedThumb) {
+                            spinner = document.createElement("div");
+                            spinner.className = "mpl-spinner";
+                            imgBox.appendChild(spinner);
+                        }
+                        img.decoding = "async";
+                        img.onload = () => { img.style.opacity = "1"; if (spinner) spinner.remove(); };
+                        img.onerror = () => {
+                            img.style.display = "none"; if (spinner) spinner.remove();
+                            if (!imgBox.querySelector(".mpl-noimg")) {
+                                const fallback = document.createElement("div");
+                                fallback.className = "mpl-noimg";
+                                fallback.innerHTML = "No Image";
                                 fallback.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
                                 imgBox.appendChild(fallback);
-                            };
-                            imgBox.appendChild(img);
+                            }
+                        };
+                        if (cachedThumb) {
+                            img.src = cachedThumb;   // 命中内存：0 请求、0 转圈
+                        } else if (hasMem) {
+                            // 已知没有预览图（上次请求返回 null）：直接给 No Image，别再等
+                            img.style.display = "none";
+                            if (spinner) spinner.remove();
+                            const fallback = document.createElement("div");
+                            fallback.className = "mpl-noimg";
+                            fallback.innerHTML = "No Image";
+                            fallback.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                            imgBox.appendChild(fallback);
+                        } else {
+                            // 只有「快滚进视野」的卡片才入队：这个文件夹有 149 个 lora，
+                            // 一次全请求会把首屏排到后面（画廊那边也是这么做的）
+                            const item = { name: f, w: MPL_THUMB_WIDTH, img, spinner, imgBox };
+                            imgBox.__lywThumbItem = item;
+                            thumbObserver().observe(imgBox);
+                        }
+                        imgBox.appendChild(img);
                             
                             const nameBox = document.createElement("div");
-                            nameBox.style.cssText = "position:absolute;bottom:0;left:0;width:100%;padding:4px 6px;font-size:11px;color:#eee;background:rgba(0,0,0,0.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;z-index:1;text-align:center;backdrop-filter:blur(2px);";
+                            // 名称条：原本带 backdrop-filter:blur(2px)，属于平移时最贵的 CSS，
+                            // 改为略深的纯色底（可读性不变）
+                            nameBox.style.cssText = "position:absolute;bottom:0;left:0;width:100%;padding:4px 6px;font-size:11px;color:#eee;background:rgba(0,0,0,0.82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;z-index:1;text-align:center;";
                         nameBox.textContent = f.split(/[/\\]/).pop().replace(/\.(safetensors|pt|ckpt)$/, "");
 
                         // 编辑按钮已移到右键菜单（卡片上不再显示编辑按钮）
                         card.appendChild(imgBox);
+                        card.appendChild(nameBox);
+                        return card;
+                    };
+
+                    // ===== 基础模型卡片 =====
+                    // 结构跟 LoRA 卡片一致（同一套网格/懒加载），但没有权重、没有触发词，
+                    // 也不能「加进节点」；点卡片只是看信息（和 LoRA Manager 里的字段一致）。
+                    const baseInfoModal = (item) => {
+                        const overlay = document.createElement("div");
+                        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;";
+                        overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+                        const box = document.createElement("div");
+                        box.style.cssText = "width:760px;max-width:100%;max-height:100%;background:#1e1f26;border:1px solid #3b3c46;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.55);";
+                        const head = document.createElement("div");
+                        head.style.cssText = "padding:12px 16px;border-bottom:1px solid #3b3c46;display:flex;align-items:center;gap:10px;";
+                        const titleEl = document.createElement("div");
+                        titleEl.textContent = item.model_name || item.file_name || "基础模型";
+                        titleEl.style.cssText = "flex:1;color:#e8e8ee;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+                        const closeX = document.createElement("button");
+                        closeX.type = "button";
+                        closeX.innerHTML = mplIcon("close", 16);
+                        closeX.style.cssText = "background:transparent;border:none;color:#8b8d9b;cursor:pointer;padding:4px;display:flex;";
+                        closeX.onclick = () => overlay.remove();
+                        head.appendChild(titleEl);
+                        head.appendChild(closeX);
+
+                        const body = document.createElement("div");
+                        body.style.cssText = "display:flex;gap:16px;padding:16px;overflow:auto;";
+                        const imgWrap = document.createElement("div");
+                        imgWrap.style.cssText = "flex:0 0 240px;height:240px;background:#111;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;";
+                        imgWrap.textContent = "No Image";
+                        const previewPath = basePreviewPath(item);
+                        const tk = previewPath ? mplThumbKey(previewPath, 300) : "";
+                        const cached = tk && MPL_THUMB_MEM.has(tk) ? MPL_THUMB_MEM.get(tk) : undefined;
+                        if (cached) {
+                            const im = document.createElement("img");
+                            im.src = cached;
+                            im.style.cssText = "width:100%;height:100%;object-fit:cover;";
+                            imgWrap.textContent = "";
+                            imgWrap.appendChild(im);
+                        } else if (previewPath) {
+                            mplLoadThumbs([previewPath], 300, "base").then(() => {
+                                const d = MPL_THUMB_MEM.get(tk);
+                                if (!d) return;
+                                const im = document.createElement("img");
+                                im.src = d;
+                                im.style.cssText = "width:100%;height:100%;object-fit:cover;";
+                                imgWrap.textContent = "";
+                                imgWrap.appendChild(im);
+                            });
+                        }
+
+                        const fields = document.createElement("div");
+                        fields.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:9px;font-size:12.5px;color:#cfd3de;";
+                        const row = (label, value) => {
+                            if (value === undefined || value === null || value === "") return;
+                            const r = document.createElement("div");
+                            r.style.cssText = "display:flex;gap:10px;";
+                            const l = document.createElement("span");
+                            l.textContent = label;
+                            l.style.cssText = "flex:0 0 76px;color:#8b8d9b;";
+                            const v = document.createElement("span");
+                            v.textContent = String(value);
+                            v.style.cssText = "flex:1;min-width:0;word-break:break-all;";
+                            r.appendChild(l);
+                            r.appendChild(v);
+                            fields.appendChild(r);
+                        };
+                        row("文件名", item.file_name);
+                        row("位置", item.folder || "(根目录)");
+                        row("类型", item.sub_type === "checkpoint" ? "Checkpoint" : (item.sub_type === "diffusion_model" ? "Diffusion Model" : (item.sub_type || "")));
+                        row("基础模型", item.base_model);
+                        if (item.file_size) row("大小", (Number(item.file_size) / (1024 ** 3)).toFixed(2) + " GB");
+                        if (Array.isArray(item.tags) && item.tags.length) row("标签", item.tags.join(", "));
+                        if (item.notes) row("备注", item.notes);
+                        if (item.civitai_name) row("Civitai", item.civitai_name);
+                        else if (item.civitai && (item.civitai.name || item.civitai.model_name)) row("Civitai", item.civitai.name || item.civitai.model_name);
+                        if (item.from_civitai) row("信息来源", "Civitai（sidecar 已写入）");
+                        row("路径", item.file_path);
+
+                        const note = document.createElement("div");
+                        note.textContent = "基础模型没有触发词，也不提供“添加到节点”。";
+                        note.style.cssText = "margin-top:4px;color:#6f7482;font-size:11.5px;";
+
+                        body.appendChild(imgWrap);
+                        body.appendChild(fields);
+                        fields.appendChild(note);
+                        box.appendChild(head);
+                        box.appendChild(body);
+                        overlay.appendChild(box);
+                        document.body.appendChild(overlay);
+                    };
+
+                    const createBaseCard = (key) => {
+                        const item = baseByKey.get(key);
+                        if (!item) return null;
+                        const card = document.createElement("div");
+                        card.style.cssText = "position:relative;border-radius:9px;overflow:hidden;background:#252730;border:1px solid #3b3c46;cursor:pointer;transition:border-color .13s,box-shadow .13s;";
+                        const imgBox = document.createElement("div");
+                        imgBox.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%;background:#111;z-index:0;";
+                        const img = document.createElement("img");
+                        img.style.cssText = "width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s;display:block;";
+                        img.loading = "lazy";
+                        img.decoding = "async";
+
+                        const previewPath = basePreviewPath(item);
+                        let spinner = null;
+                        const showNoImage = () => {
+                            if (spinner) spinner.remove();
+                            img.style.display = "none";
+                            if (!imgBox.querySelector(".mpl-noimg")) {
+                                const fb = document.createElement("div");
+                                fb.className = "mpl-noimg";
+                                fb.innerHTML = "No Image";
+                                fb.style.cssText = "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#444;font-size:12px;background:#252525;";
+                                imgBox.appendChild(fb);
+                            }
+                        };
+                        img.onload = () => { img.style.opacity = "1"; if (spinner) spinner.remove(); };
+                        img.onerror = showNoImage;
+
+                        if (!previewPath) {
+                            showNoImage();
+                        } else {
+                            const tk = mplThumbKey(previewPath, MPL_THUMB_WIDTH);
+                            if (MPL_THUMB_MEM.has(tk)) {
+                                const cached = MPL_THUMB_MEM.get(tk);
+                                if (cached) img.src = cached;
+                                else showNoImage();
+                            } else {
+                                spinner = document.createElement("div");
+                                spinner.className = "mpl-spinner";
+                                imgBox.appendChild(spinner);
+                                const thumbItem = { name: previewPath, w: MPL_THUMB_WIDTH, kind: "base", img, spinner, imgBox };
+                                imgBox.__lywThumbItem = thumbItem;
+                                thumbObserver().observe(imgBox);
+                            }
+                        }
+
+                        // 类型角标（ckpt / dm），跟 LoRA Manager 的分类一致
+                        const badge = document.createElement("div");
+                        const isCkpt = item.sub_type === "checkpoint";
+                        badge.textContent = isCkpt ? "CKPT" : "DM";
+                        badge.style.cssText = "position:absolute;top:6px;left:6px;z-index:2;padding:1px 5px;border-radius:5px;font-size:9.5px;font-weight:700;letter-spacing:.4px;background:" +
+                            (isCkpt ? "rgba(255,160,80,.85)" : "rgba(108,140,255,.85)") + ";color:#14151a;";
+
+                        const nameBox = document.createElement("div");
+                        nameBox.style.cssText = "position:absolute;bottom:0;left:0;width:100%;padding:4px 6px;font-size:11px;color:#eee;background:rgba(0,0,0,0.82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;z-index:1;text-align:center;";
+                        nameBox.textContent = item.model_name || item.file_name || "";
+                        nameBox.title = (item.model_name || "") + (item.base_model ? "  ·  " + item.base_model : "");
+
+                        card.onmouseenter = () => { card.style.borderColor = "rgba(108,140,255,0.55)"; card.style.boxShadow = "0 0 0 2px rgba(108,140,255,0.18)"; };
+                        card.onmouseleave = () => { card.style.borderColor = "#3b3c46"; card.style.boxShadow = "none"; };
+                        card.onclick = () => baseInfoModal(item);
+
+                        card.appendChild(imgBox);
+                        imgBox.appendChild(img);
+                        card.appendChild(badge);
                         card.appendChild(nameBox);
                         return card;
                     };
@@ -9733,16 +11470,63 @@ app.registerExtension({
                                 if (card) frag.appendChild(card);
                             }
                             content.appendChild(frag);
+                            mplFlushThumbQueue(); // 这一批一落地就整批发一次请求，不等逐张 <img src>
                             if (_pendingScrollTop != null) content.scrollTop = _pendingScrollTop;
                             if (idx < taskList.length) {
                                 requestAnimationFrame(runBatch);
                             } else {
                                 _pendingScrollTop = null;
+                                prefetchRestThumbs(); // 首屏出图后再把本目录其余的补齐，滚动时就不用等
                             }
                         };
                         runBatch();
                     };
+
+                    // 首屏出图结束后，延迟一点把「本目录还没加载的缩略图」整批拉回内存。
+                    // 用户往下滚的时候已经是命中状态，不会再看到转圈。
+                    let _prefetchTimer = 0;
+                    const prefetchRestThumbs = () => {
+                        clearTimeout(_prefetchTimer);
+                        _prefetchTimer = setTimeout(() => {
+                            const rest = [];
+                            content.querySelectorAll("div").forEach((el) => {
+                                const item = el.__lywThumbItem;
+                                if (!item || !item.img || !item.img.isConnected) return;
+                                if (MPL_THUMB_MEM.has(mplThumbKey(item.name, item.w))) return;
+                                rest.push(item);
+                            });
+                            if (!rest.length) return;
+                            for (const item of rest) MPL_THUMB_QUEUE.push(item);
+                            mplFlushThumbQueue();
+                        }, 260);
+                    };
+                    // 基础模型的排序键是文件绝对路径，排序值要换成显示名 / 修改时间
+                    const sortBaseKeys = (keys) => {
+                        const arr = (keys || []).slice();
+                        const val = (key) => {
+                            const item = baseByKey.get(key) || {};
+                            return sortMode === "time" ? Number(item.modified || 0) : String(baseNameOf(key)).toLowerCase();
+                        };
+                        arr.sort((a, b) => {
+                            const x = val(a), y = val(b);
+                            if (x === y) return 0;
+                            const r = (x < y) ? -1 : 1;
+                            return sortDir === "desc" ? -r : r;
+                        });
+                        return arr;
+                    };
                     const getCurrentFolder = () => {
+                        if (baseMode) {
+                            const stack = basePath;
+                            if (stack.length === 0) return { files: baseRoot, folders: baseTree };
+                            let node = { files: baseRoot, folders: baseTree };
+                            for (const name of stack) {
+                                const child = node.folders[name];
+                                if (!child) return { files: [], folders: {} };
+                                node = child;
+                            }
+                            return { files: node.files || [], folders: node.folders || {} };
+                        }
                         if (currentPath.length === 0) return { files: rootFiles, folders: folderTree };
                         let current = folderTree;
                         for (let i = 0; i < currentPath.length; i++) {
@@ -9755,6 +11539,15 @@ app.registerExtension({
                     };
                     // 当前文件夹及其所有子文件夹下的文件
                     const currentSubtreeFiles = () => {
+                        if (baseMode) {
+                            const prefix = basePath.join("/");
+                            const out = [];
+                            for (const [key, item] of baseByKey) {
+                                const folder = baseSeg(item);
+                                if (!prefix || folder === prefix || folder.startsWith(prefix + "/")) out.push(key);
+                            }
+                            return out;
+                        }
                         const norm = (s) => String(s).replace(/\\/g, "/");
                         if (!currentPath.length) return allFiles.slice();
                         const prefix = norm(currentPath.join("/")) + "/";
@@ -9775,8 +11568,9 @@ app.registerExtension({
                         folderCard.appendChild(folderIcon);
                         folderCard.appendChild(folderNameEl);
                         folderCard.onclick = () => {
-                            currentPath.push(folderName);
+                            (baseMode ? basePath : currentPath).push(folderName);
                             renderContent();
+                            updatePathDisplay();
                         };
                         folderCard.onmouseover = () => { folderCard.style.borderColor = "rgba(108,140,255,0.55)"; folderCard.style.boxShadow = "0 0 0 2px rgba(108,140,255,0.15)"; };
                         folderCard.onmouseout = () => { folderCard.style.borderColor = "#3b3c46"; folderCard.style.boxShadow = "none"; };
@@ -9784,6 +11578,7 @@ app.registerExtension({
                     };
                     const renderContent = (preserveScroll = false) => {
                         _renderToken++; // 使旧的批次渲染失效
+                        clearTimeout(_prefetchTimer); // 旧目录的后台补图别再跑了
                         _pendingScrollTop = preserveScroll ? content.scrollTop : null;
                         if (preserveScroll) {
                             // 用户主动滚动/点击时不再强行拉回
@@ -9793,23 +11588,35 @@ app.registerExtension({
                             content.addEventListener("wheel", cancelRestore, { passive: true, signal: content._scrollAbort.signal });
                             content.addEventListener("pointerdown", cancelRestore, { signal: content._scrollAbort.signal });
                         }
+                        if (_thumbObserver) _thumbObserver.disconnect(); // 旧卡片要清掉了，别让观察器继续盯着它们
                         content.innerHTML = "";
                         pathPersist();
                         const filter = search.value.trim().toLowerCase();
-                        search.placeholder = "🔍 搜索当前文件夹（含子文件夹）...";
+                        search.placeholder = baseMode ? "🔍 搜索基础模型（含子目录）..." : "🔍 搜索当前文件夹（含子文件夹）...";
                         updatePathDisplay();
+
+                        // 基础模型页复用同一套目录/排序/懒加载，只是换了数据源和卡片
+                        const sortKeys = baseMode ? sortBaseKeys : mplSortList;
+                        const cardOf = baseMode ? ((key) => createBaseCard(key)) : ((f) => createLoraCard(f));
+                        const matchOf = baseMode
+                            ? ((key) => {
+                                const it = baseByKey.get(key) || {};
+                                const text = ((it.model_name || "") + " " + (it.file_name || "") + " " + (it.folder || "") + " " + (it.base_model || "")).toLowerCase();
+                                return text.includes(filter);
+                            })
+                            : ((f) => matchesSearch(f, filter));
 
                         const current = getCurrentFolder();
                         if (filter) {
                             // 搜索：只搜当前文件夹及其子文件夹，直接列文件（不显示文件夹磁贴）
-                            const hits = mplSortList(currentSubtreeFiles().filter(f => matchesSearch(f, filter)));
-                            appendCardsChunked(hits.map(f => () => createLoraCard(f)));
+                            const hits = sortKeys(currentSubtreeFiles().filter(matchOf));
+                            appendCardsChunked(hits.map(k => () => cardOf(k)));
                             return;
                         }
-                        mplSortList(Object.keys(current.folders || {})).forEach(folderName => {
+                        sortKeys(Object.keys(current.folders || {})).forEach(folderName => {
                             content.appendChild(makeFolderCard(folderName));
                         });
-                        appendCardsChunked(mplSortList(current.files || []).map(f => () => createLoraCard(f)));
+                        appendCardsChunked(sortKeys(current.files || []).map(k => () => cardOf(k)));
                     };
                     
                     // 刷新文件列表的函数（用于删除后刷新）
@@ -9846,7 +11653,6 @@ app.registerExtension({
                             Object.assign(folderTree, newFolderTree);
                             rootFiles.length = 0;
                             rootFiles.push(...newRootFiles);
-                            cacheTimestamp = Date.now();
                             // 同步刷新缓存
                             nodeType._maListCache = { files: newAllFiles.slice(), mtimes: allMtimes, t: Date.now() };
                             try { sessionStorage.setItem("MA_LORA_LIST", JSON.stringify({ files: newAllFiles, mtimes: allMtimes, t: Date.now() })); } catch(e) {}
@@ -10041,7 +11847,7 @@ app.registerExtension({
 
                     // 初始渲染放进下一帧，让窗口先绘制出来
                     requestAnimationFrame(() => {
-                        try { renderContent(); } catch(e) { console.error(e); }
+                        try { applyBaseUi(); renderContent(); } catch(e) { console.error(e); }
                     });
                 } catch(e) { void mplAlert("Error: "+e); }
             };
@@ -10666,7 +12472,7 @@ app.registerExtension({
                         cursor: pointer;
                         font-size: 13px;
                         font-weight: ${active ? "600" : "500"};
-                        transition: all 0.15s;
+                        transition: background-color .15s, border-color .15s, color .15s;
                     `;
                     btn.onmouseenter = () => {
                         if (currentTab !== tab.id) btn.style.color = "#ccc";
