@@ -8,6 +8,10 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.12
+
+- Docs only: shortened the release notes above, no functional change
+
 ### 1.0.11
 
 **More reliable Civitai lookups**
