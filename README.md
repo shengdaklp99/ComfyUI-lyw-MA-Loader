@@ -10,8 +10,6 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 ### 1.0.12
 
-- Docs only: shortened the release notes above, no functional change
-
 ### 1.0.11
 
 **More reliable Civitai lookups**
@@ -135,16 +133,16 @@ The left sidebar holds presets (multi-LoRA snapshots) and favorite collections. 
 
 Right-click any row to:
 
-| Action | Behavior |
-|---|---|
-| Replace LoRA | Swap the model file, keep position and settings |
-| Duplicate LoRA | Copy the selected rows to the end of the root list |
+| Action          | Behavior                                                              |
+| --------------- | --------------------------------------------------------------------- |
+| Replace LoRA    | Swap the model file, keep position and settings                       |
+| Duplicate LoRA  | Copy the selected rows to the end of the root list                    |
 | Group selection | Move the selected rows into a new folder (original positions cleared) |
-| Extra group | Copy the selected rows into a new folder, originals untouched |
-| Fetch info | Batch-fetch Civitai metadata for the selection |
-| Fetch this one | With multiple rows selected, fetch only the right-clicked row |
-| Colors | Per-row color settings |
-| Delete | Remove the row |
+| Extra group     | Copy the selected rows into a new folder, originals untouched         |
+| Fetch info      | Batch-fetch Civitai metadata for the selection                        |
+| Fetch this one  | With multiple rows selected, fetch only the right-clicked row         |
+| Colors          | Per-row color settings                                                |
+| Delete          | Remove the row                                                        |
 
 ### Civitai metadata and previews
 
@@ -216,13 +214,13 @@ Requirements: ComfyUI with its bundled `torch`, `numpy` and `Pillow`. `opencv-py
 
 ## Node reference
 
-| Port | Direction | Description |
-|---|---|---|
-| `model` | input | Model to patch |
-| `lora串接受` | input (optional) | LoRA chain from an upstream loader |
-| `model` | output | Patched model |
-| `触发词输出` | output | Merged trigger words of loaded LoRAs |
-| `lora串输出` | output | LoRA chain for the next loader |
+| Port      | Direction        | Description                          |
+| --------- | ---------------- | ------------------------------------ |
+| `model`   | input            | Model to patch                       |
+| `lora串接受` | input (optional) | LoRA chain from an upstream loader   |
+| `model`   | output           | Patched model                        |
+| `触发词输出`   | output           | Merged trigger words of loaded LoRAs |
+| `lora串输出` | output           | LoRA chain for the next loader       |
 
 ## Troubleshooting
 
