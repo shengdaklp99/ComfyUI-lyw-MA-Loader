@@ -533,6 +533,11 @@ function mplBaseCard(key) {
     card.onmouseenter = () => { card.style.borderColor = "rgba(108,140,255,.55)"; card.style.boxShadow = "0 0 0 2px rgba(108,140,255,.18)"; };
     card.onmouseleave = () => { card.style.borderColor = "#3b3c46"; card.style.boxShadow = "none"; };
     card.onclick = () => mplShowBaseModelInfo(item);
+    card.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        mplBaseContextMenu(item, e);
+    };
 
     card.appendChild(imgBox);
     card.appendChild(nameBox);
@@ -579,6 +584,71 @@ async function mplRevealBaseModel(path) {
         mplFlash("打开失败：" + ((data && data.message) || ("HTTP " + resp.status)), 3600);
     } catch (error) {
         mplFlash("打开失败：" + (error && error.message ? error.message : error), 3600);
+    }
+}
+
+// 基础模型卡片的右键菜单：单条爬取信息 / 打开 Civitai / 定位文件夹 / 复制路径
+function mplBaseContextMenu(item, ev) {
+    if (!item) return;
+    const menu = document.createElement("div");
+    menu.style.cssText = "position:fixed;min-width:186px;background:#23242c;border:1px solid #41434f;border-radius:9px;padding:5px;box-shadow:0 12px 32px rgba(0,0,0,.55);z-index:10130;font-size:12.5px;color:#dfe2ea;";
+    const mk = (text, fn, disabled) => {
+        const row = document.createElement("div");
+        row.textContent = text;
+        row.style.cssText = "padding:7px 10px;border-radius:6px;cursor:" + (disabled ? "default" : "pointer") + ";opacity:" + (disabled ? ".42" : "1") + ";white-space:nowrap;";
+        if (!disabled) {
+            row.onmouseenter = () => { row.style.background = "#32343f"; };
+            row.onmouseleave = () => { row.style.background = "transparent"; };
+            row.onclick = () => { close(); fn(); };
+        }
+        menu.appendChild(row);
+        return row;
+    };
+    mk("爬取信息", () => mplFetchBaseInfoOne(item));
+    const civitaiUrl = mplBaseCivitaiUrl(item);
+    mk("在 Civitai 查看", () => { window.open(civitaiUrl, "_blank", "noopener"); }, !civitaiUrl);
+    mk("打开所在文件夹", () => mplRevealBaseModel(item.file_path));
+    mk("复制文件路径", () => mplBaseCopyText(item.file_path || ""));
+
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    let left = ev.clientX, top = ev.clientY;
+    if (left + rect.width > window.innerWidth - 6) left = window.innerWidth - rect.width - 6;
+    if (top + rect.height > window.innerHeight - 6) top = window.innerHeight - rect.height - 6;
+    menu.style.left = Math.max(6, left) + "px";
+    menu.style.top = Math.max(6, top) + "px";
+    const close = () => {
+        menu.remove();
+        document.removeEventListener("mousedown", outside, true);
+        window.removeEventListener("blur", close);
+    };
+    const outside = (e) => { if (!menu.contains(e.target)) close(); };
+    setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    window.addEventListener("blur", close);
+}
+
+// 单条爬取：抓完顺手刷新卡片，免得还要手动点「刷新」
+async function mplFetchBaseInfoOne(item) {
+    if (!item || !item.file_path) return;
+    const tip = mplFlash("正在爬取： " + (item.file_name || ""), 60000);
+    try {
+        const res = await mplFetchBaseInfoBatch([item.file_path]);
+        const r = res.results[item.file_path];
+        tip.remove();
+        if (r && r.success) {
+            mplFlash("已获取：" + (r.model_name || "") + (r.matched_by === "search" ? "（按名字匹配，请核对）" : ""), 3600);
+            mplThumbDropNulls();
+            await mplLoadBaseList(true);
+            if (!mplBasePathValid(MPL_BASE_PAGE.path)) MPL_BASE_PAGE.path = [];
+            mplRenderBasePage();
+        } else {
+            mplFlash("没找到：" + ((r && r.error) || "Civitai 上没有这个模型"), 4600);
+            await mplLoadBaseList(true);
+            mplRenderBasePage();
+        }
+    } catch (error) {
+        tip.remove();
+        mplFlash("爬取失败：" + (error && error.message ? error.message : error), 4000);
     }
 }
 
@@ -725,9 +795,12 @@ function mplShowBaseModelInfo(item) {
 
     const stateNote = document.createElement("div");
     stateNote.style.cssText = "margin-top:2px;color:#6f7482;font-size:11.5px;line-height:1.6;";
-    if (item.unmatched) {
-        stateNote.textContent = "已算过 SHA256，但 Civitai 上没有这个文件的版本（多半是本地量化/合并版）。LoRA Manager 用同一个 hash 也查不到，不是同步问题。";
-        stateNote.style.color = "#c9a26b";
+    if (item.unmatched || item.skip_civitai) {
+        stateNote.textContent = "Civitai 上没有这个模型（hash 和按名搜索都没找到，多半不是 C 站发布的）。已记录，批量下载时会跳过它。";
+        stateNote.style.color = "#7d818f";
+    } else if (item.matched_by === "search") {
+        stateNote.textContent = "文件 hash 在 Civitai 上找不到（这个文件被再量化/合并过），信息是按文件名匹配同名模型页得来的，请核对一眼。";
+        stateNote.style.color = "#8fb2e0";
     } else {
         stateNote.textContent = item.from_civitai
             ? "信息来自 Civitai，已写入同名 sidecar（与 Lora Manager 通用）。"
@@ -907,7 +980,7 @@ function mplUpdateBaseDownloadLabel() {
     let missing = 0;
     st.byKey.forEach((it) => {
         if (!it || !it.file_path) return;
-        if (it.unmatched) return;
+        if (it.unmatched || it.skip_civitai) return;
         if (!it.from_civitai || !it.preview_path) missing++;
     });
     st.dlBtn.textContent = missing ? `下载信息 (${missing})` : "下载信息";
@@ -1024,7 +1097,8 @@ function mplShowBaseModelsPage() {
         const targets = [];
         st.byKey.forEach((it) => {
             if (!it || !it.file_path) return;
-            if (it.unmatched) return; // Civitai 上没有这个 hash，重试也没用
+            // hash 查不到、按名也搜不到的（多半不是 Civitai 上的模型），记过就永久跳过
+            if (it.unmatched || it.skip_civitai) return;
             if (!it.from_civitai || !it.preview_path) targets.push(it.file_path);
         });
         if (!targets.length) {
@@ -10176,6 +10250,39 @@ app.registerExtension({
                 mkItem("在 Civitai 打开", () => {
                     if (lora && lora.name) this.openLoraCivitai(lora.name);
                 }, false, 'link');
+                // 本机有图、LM 那行却空着（或只存了远程链接）时，把图登记进 LM
+                mkItem("同步封面到 LoRA Manager", async () => {
+                    try {
+                        const resp = await api.fetchApi("/malora/previews/repair", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ kind: "lora" })
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok) {
+                            mplFlash("补封面没启动：" + ((data && data.error) || ("HTTP " + resp.status)), 4000);
+                            return;
+                        }
+                        mplFlash("开始补封面（后台进行）");
+                        const poll = async () => {
+                            try {
+                                const st = await (await api.fetchApi("/malora/previews/repair/status")).json();
+                                if (st && st.running) {
+                                    mplFlash(`补封面中 ${st.done}/${st.total}`, 3000);
+                                    setTimeout(poll, 2500);
+                                } else {
+                                    mplFlash(`补封面完成：成功 ${st ? st.ok : 0}，失败 ${st ? st.fail : 0}`, 4000);
+                                    mplThumbDropNulls();
+                                    this.renderEmbeddedList();
+                                    this.updateWidget();
+                                }
+                            } catch (e) { /* 忽略轮询错误 */ }
+                        };
+                        setTimeout(poll, 2000);
+                    } catch (e) {
+                        mplFlash("补封面失败：" + (e && e.message ? e.message : e), 4000);
+                    }
+                }, false, 'download');
                 mkItem("颜色设置", () => {
                     this.showLoraColorModal(lora);
                 }, false, 'palette');

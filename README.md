@@ -8,6 +8,25 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.11
+
+**Covers finally show up in LoRA Manager**
+
+- You used to see a wall of NO PREVIEW cards in Lora Manager while the plugin showed the images fine. Lora Manager only trusts the image path in its own database row, and that row was either empty or pointed at a file that no longer existed
+- The LoRA row context menu now has **"Sync covers to LoRA Manager"**: the image already on disk is re-registered, and its cards light up immediately. In a 949-model library this filled in 872 covers
+- Also fixed two long-standing traps: reading a stale database, and silently skipping updates when the stored path differs in letter case or through a junction/symlink
+
+**More reliable Civitai lookups**
+
+- Occasional "it definitely exists on Civitai but the plugin says it can't find it". The usual cause was transport: a direct connection stalled for 40 seconds and was then treated as "not found"
+- If the hash misses, the plugin now searches Civitai by filename and matches the model page; matches are labelled **"matched by name, please verify"** instead of pretending to be an exact hash hit
+- Models that genuinely are not on Civitai (local quantized or merged builds) are recorded and skipped, so bulk "Download info" stops retrying them forever
+
+**Context menu on base-model cards**
+
+- Fetch info (single model, refreshes the card when done)
+- Open on Civitai / reveal the folder / copy the file path
+
 ### 1.0.10
 
 **Smoother canvas**
@@ -131,11 +150,12 @@ Right-click any row to:
 
 ### Civitai metadata and previews
 
-Trigger words and preview images are resolved by SHA256 against Civitai and saved next to the model file (`<model>.txt`, `<model>.png/.jpg/.webp`), together with a `<model>.metadata.json` sidecar. A built-in info manager can:
+Trigger words and preview images are resolved by SHA256 against Civitai; when the hash misses, the plugin searches Civitai by filename and matches the model page (such hits are labelled **matched by name**). Results are saved next to the model file (`<model>.txt`, `<model>.png/.jpg/.webp`), together with a `<model>.metadata.json` sidecar. A built-in info manager can:
 
 - batch fill missing info for the whole scope, a folder, or the current selection
 - re-check sources, or update existing info
 - keep **not found** items in their own category instead of polluting the fill results
+- record models that genuinely are not on Civitai and skip them in later bulk runs
 - pause automatically when Civitai rate-limits the requests
 
 ### Base models page
@@ -147,10 +167,13 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 - an info dialog like the LoRA one: preview, file name, location (click to reveal the file in Explorer), a Civitai model-page button, and an editable note
 - the title is the Civitai model name once metadata is downloaded, otherwise the file name
 - "Download info" works standalone; with Lora Manager installed the result is pushed to it right away, so both UIs agree
+- per-card context menu: **Fetch info** (single model, refreshes the card when done), open on Civitai, reveal the folder, copy the file path
 
 ### Lora Manager integration (optional)
 
 When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
+
+If Lora Manager shows some models without a cover (its database row has an empty image path, or one pointing at a deleted file), right-click a LoRA row and use **"Sync covers to LoRA Manager"**: the plugin re-registers the image that is already on disk and the card renders right away.
 
 ### Colors
 

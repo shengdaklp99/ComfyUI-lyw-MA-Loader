@@ -27,6 +27,7 @@ import stat
 import subprocess
 import sqlite3
 import importlib.util
+import threading
 from datetime import datetime, timezone
 from collections import defaultdict
 
@@ -127,16 +128,39 @@ _LM_DB_CACHE = {"key": None, "map": {}}
 
 
 def _lm_db_path():
+    """找 LM 的模型库。新版是 cache/model/default.sqlite，旧版是 cache/model/comfyui.sqlite，
+    且 model_cache/comfyui.sqlite 可能是几个月前的残留——所以取「最近被写过的那个」。"""
     base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "ComfyUI-LoRA-Manager")
-    for rel in (("cache", "model", "comfyui.sqlite"), ("model_cache", "comfyui.sqlite")):
+    best = None
+    for rel in (("cache", "model", "default.sqlite"), ("cache", "model", "comfyui.sqlite"),
+                ("model_cache", "comfyui.sqlite")):
         path = os.path.join(base, *rel)
-        if os.path.isfile(path):
-            return path
-    return None
+        if not os.path.isfile(path):
+            continue
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            mt = 0
+        if best is None or mt > best[0]:
+            best = (mt, path)
+    return best[1] if best else None
 
 
 def _norm_db_path(path):
-    return str(path or "").replace("\\", "/").strip().lower()
+    """把路径归一成「真实文件路径 + 小写正斜杠」。
+
+    LM 库里存的是 folder_paths 登记的那份路径（如 E:/kk/ComfyUI/models/...），
+    插件手上常拿到的是 realpath（E:/ComfyUI-aki-v1.3/models/...）。两者经过 junction
+    指向同一个文件，但字符串不同，直接用字符串比较会「库里有这行却查不到」。
+    """
+    raw = str(path or "").replace("\\", "/").strip()
+    if not raw:
+        return ""
+    try:
+        raw = os.path.realpath(raw.replace("/", os.sep)).replace("\\", "/")
+    except Exception:
+        pass
+    return raw.lower()
 
 
 def _lm_db_map():
@@ -234,21 +258,170 @@ def _lm_preview_usable(url):
     return os.path.isfile(url.replace("/", os.sep))
 
 
-def _lm_ensure_preview(lora_path):
-    """LM 库里没有可用预览但本地同目录有图时，把图登记给 LM，让它正常显示。"""
-    row = _lm_db_row(lora_path)
-    if not row or _lm_preview_usable(row.get("preview_url")):
+def _local_side_preview(model_path):
+    """`.<模型名>_preview/` 目录里的第一张图（LM 官方支持这个约定，插件里也照搬）。"""
+    stem = os.path.splitext(model_path)[0]
+    folder = os.path.join(os.path.dirname(stem), "." + os.path.basename(stem) + "_preview")
+    if not os.path.isdir(folder):
+        return ""
+    for fn in sorted(os.listdir(folder)):
+        if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            return os.path.join(folder, fn)
+    return ""
+
+
+def _lm_preview_local(url):
+    """LM 只是把 Civitai 远程图链存进库里时，它的卡片常常打不开（防盗链/需要代理），
+    这种情况按「还缺封面」处理，换成真实落盘的本地图。"""
+    url = str(url or "").strip()
+    if not url or url.lower().startswith(("http://", "https://")):
         return False
-    preview = lm_sidecar.preview_path(lora_path, _lm_meta(lora_path))
+    return os.path.isfile(url.replace("/", os.sep))
+
+
+def _lm_ensure_preview(lora_path):
+    """LM 库里没有可用预览但本地同目录有图时，把图登记给 LM，让它正常显示。
+
+    本机没有图、但 sidecar 里已经存了 Civitai 版本信息时，先按版本里的图片现下一张，
+    这样「信息下载成功但没封面」的模型也能补上（LM 自己下预览经常失败）。
+    """
+    row = _lm_db_row(lora_path)
+    if not row or _lm_preview_local(row.get("preview_url")):
+        return False
+    # 插件自己认得的所有本地图位置（sidecar / magicloradate / 同目录 / .<name>_preview）都算，
+    # 这样插件里看得见封面、LM 里却没有的那些，一律能用同一张图补上。
+    preview = _resolve_lora_preview(lora_path) or _local_side_preview(lora_path)
     if not preview:
-        stem = os.path.splitext(lora_path)[0]
-        for ext in _LORA_PREVIEW_SUFFIXES:
-            if os.path.isfile(stem + ext):
-                preview = stem + ext
-                break
+        preview = _ensure_local_preview(lora_path)
     if not preview:
         return False
     return _lm_push_preview(lora_path, preview)
+
+
+# ===== 封面补全（LM 抓信息时经常只写 sidecar、不落图）=====
+def _small_image_url(url):
+    """Civitai 原图动辄 5~10MB，换成 450 宽的版本快 20 倍。"""
+    return str(url or "").replace("/original=true/", "/width=450/")
+
+
+def _pick_meta_image(meta):
+    images = ((meta or {}).get("civitai") or {}).get("images") or []
+    fallback = None
+    for img in images:
+        if not isinstance(img, dict) or not img.get("url"):
+            continue
+        if str(img["url"]).lower().endswith(".mp4"):
+            continue
+        if fallback is None:
+            fallback = img
+        if not img.get("nsfwLevel"):
+            return img
+    return fallback
+
+
+def _set_sidecar_preview(model_path, preview_path):
+    """把 preview_url 改成本地真实存在的图（原样保留其它字段）。"""
+    sidecar = _base_sidecar_path(model_path)
+    if not os.path.isfile(sidecar):
+        return False
+    try:
+        with open(sidecar, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        if not isinstance(meta, dict):
+            return False
+        meta["preview_url"] = (preview_path or "").replace("\\", "/")
+        tmp = sidecar + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, sidecar)
+        _LM_META_CACHE.pop(sidecar, None)
+        return True
+    except Exception as e:
+        print(f"⚠️ [MA Loader] 写回 preview_url 失败 {model_path}: {e}")
+        return False
+
+
+def _ensure_local_preview(model_path):
+    """本地缺图时按 sidecar 里的 Civitai 图片下一张，存成 <name>.webp 并写回 sidecar。"""
+    existing = _base_preview_file(model_path)
+    if existing:
+        return existing
+    meta = {}
+    sidecar = _base_sidecar_path(model_path)
+    if os.path.isfile(sidecar):
+        try:
+            with open(sidecar, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+    if not isinstance(meta, dict) or not meta.get("from_civitai"):
+        return ""
+    img = _pick_meta_image(meta)
+    if not img:
+        return ""
+    img = dict(img)
+    img["url"] = _small_image_url(img.get("url"))
+    preview = _save_civitai_preview(img, os.path.splitext(model_path)[0])
+    if preview:
+        _set_sidecar_preview(model_path, preview)
+    return preview
+
+
+_PREVIEW_REPAIR = {"running": False, "kind": "", "total": 0, "done": 0, "ok": 0, "fail": 0}
+
+
+def _repair_previews_job(kind):
+    """把本机已有的封面重新登记给 LoRA Manager。
+
+    判据不是「本地有没有图」（本机图通常都在，是 LM 库里那行的 preview_url 空着或指向废路径），
+    而是「LM 那一行能不能用」：能用就跳过，不能用就拿本地图（本地也没有才现下）重新推给 LM。
+    """
+    state = _PREVIEW_REPAIR
+    state.update(running=True, kind=kind, total=0, done=0, ok=0, fail=0, skipped=0)
+    cats = ("loras",) if kind == "lora" else ("checkpoints", "diffusion_models", "unet")
+    targets = []
+    for cat in cats:
+        for root in folder_paths.folder_names_and_paths.get(cat, ([], []))[0]:
+            real_root = os.path.realpath(root)
+            if not os.path.isdir(real_root):
+                continue
+            for dirpath, _dirs, files in os.walk(real_root):
+                for fn in files:
+                    if os.path.splitext(fn.lower())[1] not in _BASE_MODEL_EXTS:
+                        continue
+                    model_path = os.path.join(dirpath, fn)
+                    row = _lm_db_row(model_path)
+                    if not row:
+                        # LM 库里没这条记录，属于它自己的扫描范围问题，这里不动
+                        state["skipped"] += 1
+                        continue
+                    if _lm_preview_local((row or {}).get("preview_url")):
+                        state["skipped"] += 1
+                        continue
+                    targets.append(model_path)
+    state["total"] = len(targets)
+    for model_path in targets:
+        try:
+            # 优先用本地已经存在的图（和插件卡片用的是同一套位置），本地真没有才现下一张
+            if kind == "lora":
+                preview = (_resolve_lora_preview(model_path)
+                           or _local_side_preview(model_path)
+                           or _ensure_local_preview(model_path))
+            else:
+                preview = _base_preview_file(model_path) or _ensure_local_preview(model_path)
+            if not preview:
+                state["fail"] += 1
+            else:
+                pushed = _lm_push_preview(model_path, preview) if kind == "lora" else _lm_sync_base_model(model_path)
+                if pushed is False:
+                    state["fail"] += 1
+                else:
+                    state["ok"] += 1
+        except Exception as e:
+            state["fail"] += 1
+            print(f"⚠️ [MA Loader] 同步封面失败 {model_path}: {e}")
+        state["done"] += 1
+    state["running"] = False
 
 
 def _lm_manager_file_path(lora_path):
@@ -1951,6 +2124,8 @@ def _base_model_entry(category, root, model_path):
         "hash_status": meta.get("hash_status") or "",
         # 已经算过 hash、Civitai 上没有对应版本（本地量化/合并版）——两边都查不到，不必反复重试
         "unmatched": bool(meta.get("sha256")) and not meta.get("from_civitai") and not meta.get("civitai"),
+        "skip_civitai": bool(meta.get("skip_civitai")),
+        "matched_by": meta.get("matched_by") or "",
     }
 
 
@@ -2019,6 +2194,37 @@ async def base_model_open_folder(request):
         return web.json_response({"status": "success", "folder": folder.replace("\\", "/")})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
+@PromptServer.instance.routes.post("/malora/previews/repair")
+async def previews_repair(request):
+    """批量补封面：有 Civitai 信息但本地没图的模型，下一张图并登记进 LoRA Manager。"""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    kind = str((payload or {}).get("kind") or "lora").lower()
+    if kind not in ("lora", "base", "all"):
+        return web.json_response({"success": False, "error": "kind 只能是 lora / base / all"}, status=400)
+    if _PREVIEW_REPAIR.get("running"):
+        return web.json_response({"success": False, "error": "已经有补封面任务在跑", "status": dict(_PREVIEW_REPAIR)}, status=409)
+    def worker():
+        try:
+            if kind == "all":
+                _repair_previews_job("lora")
+                _repair_previews_job("base")
+            else:
+                _repair_previews_job(kind)
+        except Exception as e:
+            print(f"⚠️ [MA Loader] 补封面任务异常: {e}")
+            _PREVIEW_REPAIR["running"] = False
+    threading.Thread(target=worker, daemon=True).start()
+    return web.json_response({"success": True, "status": dict(_PREVIEW_REPAIR)})
+
+
+@PromptServer.instance.routes.get("/malora/previews/repair/status")
+async def previews_repair_status(request):
+    return web.json_response(dict(_PREVIEW_REPAIR))
 
 
 @PromptServer.instance.routes.post("/malora/base_models/save_notes")
@@ -2090,7 +2296,7 @@ async def base_model_thumbs(request):
     return web.json_response(out)
 
 
-_CIVITAI_API_BASES = ("https://civitai.red/api/v1", "https://civitai.com/api/v1")
+_CIVITAI_API_BASES = (("https://civitai.red/api/v1", False), ("https://civitai.com/api/v1", True))
 _PROXY_CACHE = {"done": False, "value": ""}
 _OPENER_DIRECT = None
 _OPENER_PROXY = None
@@ -2184,18 +2390,110 @@ def _sha256_of_file(path):
     return h.hexdigest()
 
 
-def _civitai_json(api_path):
-    """按 Civitai 的 by-hash 查模型版本；civitai.red 优先（国内通常可直连）。"""
-    for base in _CIVITAI_API_BASES:
+def _civitai_json(api_path, timeout=15):
+    """查 Civitai 接口（civitai.red 镜像优先，civitai.com 走代理）。
+
+    两个域名按各自的网络习惯走：镜像通常能直连，官方站基本必须走代理，
+    否则会出现「直连卡 40 秒超时 → 当成查不到」的假失败。
+    """
+    for base, prefer_proxy in _CIVITAI_API_BASES:
         try:
             raw = _open_url(
                 base + api_path,
-                timeout=25,
+                timeout=timeout,
                 headers={"User-Agent": "ComfyUI-LoRA-Manager/1.0", "Accept": "application/json"},
+                prefer_proxy=prefer_proxy,
             )
-            return json.loads(raw.decode("utf-8"))
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and data:
+                return data
         except Exception:
             continue
+    return None
+
+
+# hash 查不到时按文件名去搜：这些词只是量化/训练残留，不参与搜索关键词
+_NAME_NOISE = {
+    "int8", "int4", "fp8", "fp16", "bf16", "fp32", "gguf", "comfyfixed", "convrot",
+    "rowwise", "runtime", "mixed", "raw", "fixed", "deb", "deband", "distill", "turbo",
+    "safetensors",
+}
+
+
+def _name_query_from_file(path):
+    """从文件名推断一个 Civitai 搜索词，例如 oneObsessionAnima_v30_int8 → oneObsessionAnima。"""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    parts = re.split(r"[\s_\-.]+", stem)
+    keep = []
+    for p in parts:
+        low = p.lower()
+        if not p:
+            continue
+        if low in _NAME_NOISE:
+            continue
+        if re.fullmatch(r"v\d{1,3}|e\d{1,3}|st\d{2,5}|\d{1,6}", low):
+            continue
+        if not any(ch.isalpha() for ch in p):
+            continue
+        keep.append(p)
+    return " ".join(keep) if keep else stem
+
+
+def _norm_name(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+
+
+def _civitai_search_version(model_path):
+    """by-hash 查不到时（本地再量化过、合并过）按名字搜回同名模型页的版本。
+
+    返回的版本对象会带 `_matched_by="search"`，前端据此标注「按名字匹配」，
+    不会把搜索结果伪装成 hash 命中。
+    """
+    query = _name_query_from_file(model_path)
+    if not query:
+        return None
+    data = _civitai_json("/models?limit=20&query=" + urllib.parse.quote(query))
+    if not data:
+        return None
+    key = _norm_name(os.path.splitext(os.path.basename(model_path))[0])
+    best, best_score = None, 0
+    for item in data.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        mname = _norm_name(item.get("name"))
+        for version in item.get("modelVersions") or []:
+            if not isinstance(version, dict):
+                continue
+            score = 0
+            vname = _norm_name(version.get("name"))
+            # 版本里的文件名最可靠（比如 krea2turbo_INT8_fixed.safetensors）
+            for f in version.get("files") or []:
+                if not isinstance(f, dict):
+                    continue
+                fname = _norm_name(os.path.splitext(str(f.get("name") or ""))[0])
+                if not fname or len(fname) < 6:
+                    continue
+                if fname == key:
+                    score += 120
+                elif fname in key or key in fname:
+                    score += 60
+            if mname and mname == key:
+                score += 100
+            elif mname and key.startswith(mname):
+                score += 70
+            elif mname and mname in key:
+                score += 45
+            elif mname and (len(os.path.commonprefix([mname, key])) >= 8):
+                score += 25
+            if vname and vname in key:
+                score += 15
+            if score > best_score:
+                best, best_score = dict(version), score
+                best["model"] = {k: item.get(k) for k in
+                                 ("name", "type", "nsfw", "tags", "description", "creator", "stats")}
+    if best and best_score >= 100:
+        best["_matched_by"] = "search"
+        return best
     return None
 
 
@@ -2331,6 +2629,7 @@ def _write_base_sidecar(model_path, version, sha, preview_path, existing=None, s
         "autov3": (hashes.get("AutoV3") or "").lower() or entry.get("autov3"),
         "trainedWords": version.get("trainedWords") or [],
         "sub_type": sub_type or entry.get("sub_type") or "",
+        "skip_civitai": False,
     })
     tmp = sidecar + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -2357,6 +2656,9 @@ def _write_hash_only_sidecar(model_path, sha, existing=None):
         "preview_nsfw_level": entry.get("preview_nsfw_level") or 0,
         "tags": entry.get("tags") or [],
         "last_checked_at": time.time(),
+        # 明确记一笔「Civitai 上没有这个模型」：批量下载信息时直接跳过，不再反复请求
+        "skip_civitai": True,
+        "metadata_source": entry.get("metadata_source") or "not_on_civitai",
     })
     tmp = sidecar + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -2378,6 +2680,12 @@ def _fetch_base_info(model_path):
         except Exception as e:
             return {"success": False, "error": f"SHA256 计算失败: {e}"}
     version = _civitai_json("/model-versions/by-hash/" + sha)
+    matched_by = "hash"
+    if not version:
+        # 再量化 / 合并且没上传过的版本 hash 必然对不上，但模型页本身在 Civitai 上往往存在，
+        # 这里按文件名搜一次，命中就写进去并标记来源，避免直接判成「查不到」。
+        version = _civitai_search_version(real)
+        matched_by = "search"
     if not version:
         try:
             _write_hash_only_sidecar(real, sha, existing)
@@ -2385,7 +2693,7 @@ def _fetch_base_info(model_path):
             pass
         return {
             "success": False,
-            "error": "Civitai 上没有这个文件的 hash（多半是本地量化/合并版），LoRA Manager 用同一个 hash 也查不到",
+            "error": "这个文件的 hash 和按文件名搜索都没在 Civitai 上找到（可能是本地合并版或改名了）",
             "sha256": sha,
             "unmatched": True,
         }
@@ -2398,6 +2706,16 @@ def _fetch_base_info(model_path):
         low = real.lower()
         sub_type = "checkpoint" if ("checkpoints" in low or "checkpoint" in low) else "diffusion_model"
     _write_base_sidecar(real, version, sha, preview, existing, sub_type)
+    if matched_by == "search":
+        try:
+            meta = _read_base_sidecar(real)
+            if isinstance(meta, dict):
+                meta["matched_by"] = "search"
+                meta["metadata_source"] = "civitai_search"
+                with open(_base_sidecar_path(real), "w", encoding="utf-8") as f:
+                    json.dump(meta, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
     _lm_sync_base_model(real)
     model_info = version.get("model") if isinstance(version.get("model"), dict) else {}
     return {
@@ -2410,6 +2728,7 @@ def _fetch_base_info(model_path):
         "tags": model_info.get("tags") or [],
         "sha256": sha,
         "sub_type": sub_type,
+        "matched_by": matched_by,
     }
 
 
