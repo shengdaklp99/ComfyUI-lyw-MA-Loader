@@ -10,17 +10,11 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 ### 1.0.11
 
-**Covers finally show up in LoRA Manager**
-
-- You used to see a wall of NO PREVIEW cards in Lora Manager while the plugin showed the images fine. Lora Manager only trusts the image path in its own database row, and that row was either empty or pointed at a file that no longer existed
-- The LoRA row context menu now has **"Sync covers to LoRA Manager"**: the image already on disk is re-registered, and its cards light up immediately. In a 949-model library this filled in 872 covers
-- Also fixed two long-standing traps: reading a stale database, and silently skipping updates when the stored path differs in letter case or through a junction/symlink
-
 **More reliable Civitai lookups**
 
-- Occasional "it definitely exists on Civitai but the plugin says it can't find it". The usual cause was transport: a direct connection stalled for 40 seconds and was then treated as "not found"
-- If the hash misses, the plugin now searches Civitai by filename and matches the model page; matches are labelled **"matched by name, please verify"** instead of pretending to be an exact hash hit
-- Models that genuinely are not on Civitai (local quantized or merged builds) are recorded and skipped, so bulk "Download info" stops retrying them forever
+- Fixed the occasional "it exists on Civitai but the plugin can't find it": a direct connection stalled until timeout and was treated as a miss
+- When the hash misses, the plugin now searches Civitai by filename and matches the model page; hits are labelled "matched by name"
+- Models that genuinely are not on Civitai are recorded and skipped, so bulk downloads stop retrying them
 
 **Context menu on base-model cards**
 
@@ -173,7 +167,7 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 
 When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
 
-If Lora Manager shows some models without a cover (its database row has an empty image path, or one pointing at a deleted file), right-click a LoRA row and use **"Sync covers to LoRA Manager"**: the plugin re-registers the image that is already on disk and the card renders right away.
+If Lora Manager shows some models without a cover, right-click a LoRA row and use **"Sync covers to LoRA Manager"** — the plugin re-registers the image already on disk.
 
 ### Colors
 
