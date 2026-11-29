@@ -605,6 +605,7 @@ function mplBaseContextMenu(item, ev) {
         return row;
     };
     mk("爬取信息", () => mplFetchBaseInfoOne(item));
+    mk(item.preview_path ? "替换封面（本地图片）" : "上传封面（本地图片）", () => mplPickBasePreview(item));
     const civitaiUrl = mplBaseCivitaiUrl(item);
     mk("在 Civitai 查看", () => { window.open(civitaiUrl, "_blank", "noopener"); }, !civitaiUrl);
     mk("打开所在文件夹", () => mplRevealBaseModel(item.file_path));
@@ -638,6 +639,7 @@ async function mplFetchBaseInfoOne(item) {
         if (r && r.success) {
             mplFlash("已获取：" + (r.model_name || "") + (r.matched_by === "search" ? "（按名字匹配，请核对）" : ""), 3600);
             mplThumbDropNulls();
+            mplNotifyPreviewUpdated(item.file_path);
             await mplLoadBaseList(true);
             if (!mplBasePathValid(MPL_BASE_PAGE.path)) MPL_BASE_PAGE.path = [];
             mplRenderBasePage();
@@ -650,6 +652,48 @@ async function mplFetchBaseInfoOne(item) {
         tip.remove();
         mplFlash("爬取失败：" + (error && error.message ? error.message : error), 4000);
     }
+}
+
+// 基础模型封面：手动上传/替换（信息窗和卡片右键菜单共用一套）
+async function mplUploadBasePreviewFile(item, file) {
+    if (!item || !item.file_path || !file) return null;
+    if (!/^image\//i.test(file.type || "")) {
+        void mplAlert("请选择图片文件");
+        return null;
+    }
+    const buf = await file.arrayBuffer();
+    const resp = await api.fetchApi(`/malora/base_models/upload_preview?path=${encodeURIComponent(item.file_path)}`, {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: buf,
+    });
+    const rj = await resp.json().catch(() => ({}));
+    if (!resp.ok || rj.success === false) throw new Error(rj.error || ("HTTP " + resp.status));
+    // 本页缓存 + 画廊（模型选择弹窗）的旧图、旧版本号一起作废
+    mplNotifyPreviewUpdated(item.file_path);
+    if (rj.preview) item.preview_path = rj.preview;
+    await mplLoadThumbs([item.preview_path], 320, "base");
+    await mplLoadBaseList(true);
+    if (MPL_BASE_PAGE.dialog) mplRenderBasePage();
+    return item.preview_path;
+}
+
+function mplPickBasePreview(item) {
+    if (!item || !item.file_path) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = async () => {
+        const f = input.files && input.files[0];
+        if (!f) return;
+        try {
+            await mplUploadBasePreviewFile(item, f);
+            mplFlash("封面已更新", 2400);
+        } catch (e) {
+            void mplAlert("上传封面失败: " + (e && e.message ? e.message : e));
+        }
+    };
+    input.click();
 }
 
 function mplShowBaseModelInfo(item) {
@@ -679,26 +723,73 @@ function mplShowBaseModelInfo(item) {
     const body = document.createElement("div");
     body.style.cssText = "display:flex;gap:18px;padding:18px;overflow:auto;";
 
-    // 左：预览图，比例对齐 LoRA 窗口
+    // 左：预览图，比例对齐 LoRA 窗口；没有图时这里就是上传入口（和「添加/替换 LoRA」一样）
     const imgWrap = document.createElement("div");
-    imgWrap.style.cssText = "flex:0 0 186px;height:186px;background:#111;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#555;font-size:12px;border:1px solid #33353f;";
-    imgWrap.textContent = "No Image";
-    const previewPath = mplBasePreviewPath(item);
-    if (previewPath) {
-        const key = mplThumbKey(previewPath, 320);
-        const paint = () => {
-            const data = MPL_THUMB_MEM.get(key);
-            if (!data) return;
-            imgWrap.textContent = "";
-            imgWrap.replaceChildren();
-            const im = document.createElement("img");
-            im.src = data;
-            im.style.cssText = "width:100%;height:100%;object-fit:cover;";
-            imgWrap.appendChild(im);
-        };
-        if (MPL_THUMB_MEM.has(key)) paint();
-        else mplLoadThumbs([previewPath], 320, "base").then(paint);
+    imgWrap.style.cssText = "flex:0 0 186px;height:186px;background:#111;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#7f8496;font-size:12px;border:1px dashed #43454f;position:relative;cursor:pointer;text-align:center;white-space:pre-line;line-height:1.7;";
+    imgWrap.title = "点击选择图片，或把图片拖到这里上传封面";
+    const emptyHint = () => { imgWrap.textContent = item.preview_path ? "点击或拖入图片\n替换封面" : "点击或拖入图片\n上传封面"; };
+    const paintPreview = () => {
+        const path = mplBasePreviewPath(item);
+        if (!path) { emptyHint(); return; }
+        const data = MPL_THUMB_MEM.get(mplThumbKey(path, 320));
+        if (!data) return;
+        imgWrap.textContent = "";
+        imgWrap.replaceChildren();
+        const im = document.createElement("img");
+        im.src = data;
+        im.style.cssText = "width:100%;height:100%;object-fit:cover;";
+        imgWrap.appendChild(im);
+    };
+    paintPreview();
+    if (item.preview_path) {
+        const key = mplThumbKey(mplBasePreviewPath(item) || item.preview_path, 320);
+        if (!MPL_THUMB_MEM.has(key)) mplLoadThumbs([mplBasePreviewPath(item) || item.preview_path], 320, "base").then(paintPreview);
     }
+
+    const baseFileInput = document.createElement("input");
+    baseFileInput.type = "file";
+    baseFileInput.accept = "image/*";
+    baseFileInput.style.display = "none";
+    const uploadBasePreview = async (file) => {
+        if (!file) return;
+        if (!/^image\//i.test(file.type || "")) {
+            void mplAlert("请选择图片文件");
+            return;
+        }
+        imgWrap.textContent = "上传中…";
+        try {
+            await mplUploadBasePreviewFile(item, file);
+            paintPreview();
+            mplFlash("封面已更新", 2400);
+        } catch (e) {
+            emptyHint();
+            void mplAlert("上传封面失败: " + (e && e.message ? e.message : e));
+        }
+    };
+    imgWrap.onclick = () => baseFileInput.click();
+    baseFileInput.onchange = () => {
+        const f = baseFileInput.files && baseFileInput.files[0];
+        baseFileInput.value = "";
+        if (f) void uploadBasePreview(f);
+    };
+    imgWrap.ondragover = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        imgWrap.style.borderColor = "var(--ma-accent, #6c8cff)";
+        imgWrap.style.background = "rgba(108,140,255,0.12)";
+    };
+    imgWrap.ondragleave = () => {
+        imgWrap.style.borderColor = "#43454f";
+        imgWrap.style.background = "#111";
+    };
+    imgWrap.ondrop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        imgWrap.style.borderColor = "#43454f";
+        imgWrap.style.background = "#111";
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) void uploadBasePreview(f);
+    };
 
     // 右：label + 只读输入框 + 右侧按钮（复制 / 在资源管理器里定位）
     const fields = document.createElement("div");
@@ -809,6 +900,7 @@ function mplShowBaseModelInfo(item) {
     fields.appendChild(stateNote);
 
     body.appendChild(imgWrap);
+    body.appendChild(baseFileInput);
     body.appendChild(fields);
     box.appendChild(body);
 
@@ -851,6 +943,7 @@ function mplShowBaseModelInfo(item) {
             const entry = results[item.file_path] || {};
             if (ok) {
                 mplFlash("信息已写入 sidecar");
+                mplNotifyPreviewUpdated(item.file_path);
                 await mplLoadBaseList(true);
                 if (MPL_BASE_PAGE.dialog) mplRenderBasePage();
                 overlay.remove();
@@ -1077,6 +1170,8 @@ function mplShowBaseModelsPage() {
         if (!mplBasePathValid(st.path)) st.path = [];
         // 上一轮取图失败的记录清掉，否则刷新后还是一片 No Image / 黑块
         mplThumbDropNulls();
+        // 手动刷新常常是因为在外面换了封面：画廊那边一起作废
+        mplNotifyPreviewUpdated(null);
         refreshBtn.disabled = false;
         st.loaded = true;
         mplRenderBasePage();
@@ -1122,6 +1217,7 @@ function mplShowBaseModelsPage() {
                 dlBtn.textContent = `下载中… ${Math.min(i + CHUNK, targets.length)}/${targets.length}`;
             }
             mplFlash(`下载完成：成功 ${ok}，失败 ${fail}`, 3600);
+            mplNotifyPreviewUpdated(targets);
             await mplLoadBaseList(true);
             if (!mplBasePathValid(st.path)) st.path = [];
             st.loaded = true;
@@ -1641,6 +1737,34 @@ function mplThumbDropNulls() {
     for (const [key, value] of Array.from(MPL_THUMB_MEM.entries())) {
         if (!value) MPL_THUMB_MEM.delete(key);
     }
+}
+// 封面/信息更新之后：本页的缩略图缓存全作废，并让 LoRA 选择弹窗（画廊）也丢掉旧图和版本号。
+// 两边读的是同一份 preview 文件，不通知的话画廊那边还是灰块或者旧图。
+function mplNotifyPreviewUpdated(paths) {
+    try {
+        const list = (Array.isArray(paths) ? paths : (paths ? [paths] : []))
+            .map((path) => String(path || "").trim())
+            .filter(Boolean);
+        const norm = (value) => String(value || "").replace(/\\/g, "/").toLowerCase();
+        if (!list.length) {
+            MPL_THUMB_MEM.clear();
+            MPL_THUMB_PENDING.clear();
+        } else {
+            const keys = list.map(norm);
+            const tails = keys.map((key) => key.split("/").pop()).filter(Boolean);
+            for (const key of Array.from(MPL_THUMB_MEM.keys())) {
+                const name = norm(key.split("|")[0]);
+                const hit = keys.some((k) => name === k || name.endsWith("/" + k) || k.endsWith("/" + name))
+                    || tails.some((tail) => name === tail || name.endsWith("/" + tail));
+                if (!hit) continue;
+                MPL_THUMB_MEM.delete(key);
+                MPL_THUMB_PENDING.delete(key);
+            }
+        }
+        if (typeof window.__lywGalleryInvalidate === "function") {
+            window.__lywGalleryInvalidate(list);
+        }
+    } catch (error) { /* ignore */ }
 }
 function mplQueueThumb(item) {
     if (!item || !item.name) return;
@@ -2872,6 +2996,8 @@ async function mplRunMetadataQueue(names, settings, state, onProgress, metadata 
             }
         };
         await Promise.all(Array.from({ length: Math.min(3, names.length) }, () => worker()));
+        // 队列跑完，把抓到新预览的 LoRA 在画廊那边也刷新一遍
+        mplNotifyPreviewUpdated(names);
         return results;
     } finally {
         state.running = false;
@@ -6893,6 +7019,8 @@ app.registerExtension({
                         if (!resp.ok || rj.status === "error") throw new Error(rj.message || `HTTP ${resp.status}`);
                         mplBumpImage(loraName);
                         refreshThumb(true);
+                        // 换图了：LoRA 选择弹窗（画廊）那边也要丢掉旧图和版本号
+                        mplNotifyPreviewUpdated(loraName);
                         thumbStatus.textContent = "已更新";
                         try { this.refreshLoraImageCache?.(loraName); } catch (e) {}
                         this.renderEmbeddedList?.();
@@ -7280,6 +7408,8 @@ app.registerExtension({
                         }
                     };
                     await Promise.all(Array.from({ length: Math.min(3, files.length) }, () => worker()));
+                    // 刚抓到的预览图要能立刻出现在 LoRA 选择弹窗里
+                    mplNotifyPreviewUpdated(files);
                     statusLine.style.color = "#8b8d9b";
                     statusLine.textContent = `完成：处理 ${okCount} 个（触发词 ${tagCount} 个、推荐权重 ${recCount} 个、预览 ${imgCount} 个），失败 ${failCount} 个`;
                     if (failCount) void mplAlert(`部分失败：` + String.fromCharCode(10) + errs.join(String.fromCharCode(10)));
@@ -8396,6 +8526,8 @@ app.registerExtension({
                             // 刷新所有显示该lora图片的地方
                             mplBumpImage(lora.name);
                             this.refreshLoraImageCache(lora.name);
+                            // 预览图可能刚下下来，LoRA 选择弹窗（画廊）那边同步换新
+                            mplNotifyPreviewUpdated(lora.name);
                             
                             // 如果"添加Lora"窗口打开，重新获取文件列表并渲染
                             if (this._addLoraModal && this._addLoraModal.parentElement && this._refreshFileListFunc) {
@@ -10273,6 +10405,7 @@ app.registerExtension({
                                 } else {
                                     mplFlash(`补封面完成：成功 ${st ? st.ok : 0}，失败 ${st ? st.fail : 0}`, 4000);
                                     mplThumbDropNulls();
+                                    mplNotifyPreviewUpdated(null);
                                     this.renderEmbeddedList();
                                     this.updateWidget();
                                 }

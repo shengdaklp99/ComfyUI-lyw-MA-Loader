@@ -223,8 +223,9 @@ function injectStyles() {
   text-overflow:ellipsis;
   max-height:2.5em;
 }
-/* 选中态：实地粗亮绿边。用 border 而不是 outline —— 卡片是 overflow:hidden + 圆角，
-   outline 会被圆角裁掉大半，border 属于元素自身、一定整条可见 */
+/* 选中态：亮绿粗边。用 border 而不是 outline —— 卡片是 overflow:hidden + 圆角，
+   outline 会被圆角裁掉大半，border 属于元素自身、一定整条可见。
+   缩略图卡片保留 4px；文本模式行高只有 30px，4px 一圈像被框死，单独降到 2px */
 .litecontextmenu .litemenu-entry.lyw-lg-selected{
   border:4px solid #33f0c8!important;
   box-sizing:border-box!important;
@@ -233,6 +234,11 @@ function injectStyles() {
   box-shadow:none!important;
   background:transparent!important;
   z-index:2;
+}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="text"] .litemenu-entry.lyw-lg-selected{
+  border-width:2px!important;
+  border-style:solid!important;
+  border-color:#33f0c8!important;
 }
 .litecontextmenu .litemenu-entry.lyw-lg-selected .lyw-lg-label{
   background:none!important;
@@ -722,18 +728,50 @@ function hidePeek() {
     if (el) el.remove();
 }
 
-function showPeek(entry) {
+// 文本模式的浮层是挂在 document.body 上的固定层，菜单被关掉时不会自己退场
+// （选完模型菜单直接销毁，pointerleave 根本没机会触发，图就一直挂在那儿）。
+// 这里挂一组兜底：菜单里的行已经不在文档里、点了别处、滚动、失焦，都立刻收掉。
+if (!window.__lywPeekGuard) {
+    window.__lywPeekGuard = true;
+    const reap = () => {
+        const peek = document.querySelector(".lyw-lg-peek");
+        if (!peek) return;
+        // 只看「菜单还在不在」。行元素会被列表重排、分页重建成新节点，
+        // 用行元素判断会把正常悬停误杀（缩略图一闪就没了）。
+        const root = peek.__lywRoot;
+        if (!root || !root.isConnected) hidePeek();
+    };
+    window.addEventListener("pointerdown", reap, true);
+    window.addEventListener("wheel", reap, true);
+    window.addEventListener("keydown", reap, true);
+    window.addEventListener("blur", reap, true);
+    document.addEventListener("visibilitychange", reap, true);
+    // 菜单被「替换模型」或别的方式直接移除时没有任何事件，用 MutationObserver 盯着菜单本身，
+    // 比定时器准，也不会因为列表分行重排就误杀浮层。
+    try {
+        const observer = new MutationObserver(() => {
+            if (document.querySelector(".lyw-lg-peek")) reap();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    } catch (error) { /* ignore */ }
+}
+
+function showPeek(entry, menuRoot) {
     const file = String(entry?.dataset?.value || "").trim();
     if (!file) return;
+    // 这张本来就没图：什么都别弹，屏幕上干干净净（以前会挂一块写着“无预览”的黑框）
+    if (hasNoPreview(file)) { hidePeek(); return; }
     let peek = document.querySelector(".lyw-lg-peek");
     if (!peek) {
         peek = document.createElement("div");
         peek.className = "lyw-lg-peek";
         document.body.appendChild(peek);
     }
+    peek.__lywEntry = entry;
+    peek.__lywRoot = menuRoot || entry.closest(".litecontextmenu") || entry.parentNode;
     const store = loadVersionStore();
     const version = store[file] ? String(store[file]) : undefined;
-    peek.style.backgroundImage = `url("${thumbUrl(file, version)}")`;
+    const url = thumbUrl(file, version);
     const rect = entry.getBoundingClientRect();
     const size = 132;
     let left = rect.right + 10;
@@ -743,17 +781,50 @@ function showPeek(entry) {
     if (top < 8) top = 8;
     peek.style.left = `${left}px`;
     peek.style.top = `${top}px`;
+    if (peek.__lywUrl !== url) {
+        // 接口 404 时 background 不会报错，浮层就是个空黑框 —— 那就等于白弹一次。
+        // 这里先用离屏图探一下，失败直接收掉浮层并记住“这个没图”，下次悬停不再闪。
+        peek.__lywUrl = url;
+        peek.style.backgroundImage = `url("${url}")`;
+        const probe = new Image();
+        probe.onerror = () => {
+            if (peek.__lywUrl !== url) return;
+            markNoPreview(file);
+            peek.style.backgroundImage = "none";
+            hidePeek();
+        };
+        probe.src = url;
+    }
 }
 
 // 文本模式里鼠标扫过一行才去拉这一张缩略图，一次只有一个请求
 function bindGalleryPeek(root, body) {
     if (!body || body.__lywPeekBound) return;
     body.__lywPeekBound = true;
+    const entryAt = (event) => {
+        const t = event.target;
+        if (!(t instanceof Element)) return null;
+        const entry = t.closest(".litemenu-entry.lyw-lg-entry");
+        return entry && body.contains(entry) ? entry : null;
+    };
     body.addEventListener("pointerover", (event) => {
         if (root.dataset.lywMode !== "text") return;
-        const entry = event.target instanceof Element ? event.target.closest(".litemenu-entry.lyw-lg-entry") : null;
-        if (!entry || !body.contains(entry)) { hidePeek(); return; }
-        showPeek(entry);
+        const entry = entryAt(event);
+        if (!entry) { hidePeek(); return; }
+        showPeek(entry, root);
+    });
+    // 浮层是 body 上的独立节点，任何兜底清理都可能把它收掉；指针只要还在行上，
+    // 移动一下就应该立刻重新出现，所以这里用 pointermove 做「自愈」。
+    body.addEventListener("pointermove", (event) => {
+        if (root.dataset.lywMode !== "text") return;
+        const now = Date.now();
+        if (root.__lywPeekStamp && now - root.__lywPeekStamp < 120) return;
+        const entry = entryAt(event);
+        if (!entry) return;
+        const peek = document.querySelector(".lyw-lg-peek");
+        if (peek && peek.__lywEntry === entry && peek.isConnected) return;
+        root.__lywPeekStamp = now;
+        showPeek(entry, root);
     });
     body.addEventListener("pointerleave", hidePeek);
     body.addEventListener("scroll", hidePeek, { passive: true });
@@ -786,6 +857,8 @@ function applySortOrder(root, list) {
 
 function ensureTools(root, head) {
     let tools = head.querySelector(".lyw-lg-tools");
+    // 不支持缩略图的模型目录（CLIP / VAE / ControlNet…）固定文本模式
+    if (root.dataset.lywThumbable === "0") root.dataset.lywMode = "text";
     if (!root.dataset.lywMode) root.dataset.lywMode = loadViewMode();
     // 筛选框和这几个按钮排成一行：筛选占满剩余宽度，按钮贴在它右边
     let row = head.querySelector(".lyw-lg-toprow");
@@ -830,6 +903,8 @@ function ensureTools(root, head) {
         mode.textContent = root.dataset.lywMode === "text" ? "文本模式" : "缩略图模式";
     };
     paintMode();
+    // 这类目录只有文本模式，按钮留着只会点出一墙灰块
+    if (root.dataset.lywThumbable === "0") mode.style.display = "none";
 
     const restart = () => {
         const body = root.querySelector(".lyw-lg-body");
@@ -866,6 +941,8 @@ function ensureTools(root, head) {
 }
 
 function setViewMode(root, mode) {
+    // 固定文本模式的目录：任何入口（按钮、残留快捷键）都不许切到缩略图
+    if (root.dataset.lywThumbable === "0") return;
     const next = mode === "text" ? "text" : "thumb";
     root.dataset.lywMode = next;
     saveViewMode(next);
@@ -1168,6 +1245,21 @@ function isModelMenu(values) {
     return models >= Math.max(1, Math.ceil(strings.length * 0.6));
 }
 
+// 只有「基础模型（checkpoint / UNet）」和「LoRA」这两种有封面的模型才给缩略图模式，
+// 别的（CLIP、VAE、ControlNet、放大模型…）一律固定文本模式 ——
+// Civitai 上根本没有它们的封面，开了缩略图模式只会是一墙灰块。
+function allowThumbMode(widget, node) {
+    const value = widget?.value;
+    if (value && typeof value === "object" && typeof value.lora === "string") return true;
+    const name = String(widget?.name || "").toLowerCase();
+    if (name) {
+        if (/lora/.test(name)) return true;
+        return /^(ckpt_name|ckpt|unet_name|unet|checkpoint|diffusion_model|base_model)/.test(name);
+    }
+    // widget 认不出来（rgthree 那种一行一个 LoRA 的节点）就退回节点类型判断
+    return /lora|ckpt|checkpoint|unet|diffusion|base.?model/i.test(String(node?.type || node?.comfyClass || ""));
+}
+
 // 卡片文字只写进 dataset，由 CSS ::after 用 content:attr(data-text) 渲染。
 // 这样 DOM 里不存在文本节点，别的插件（例如 JosiaNodes 的模型文件夹着色）
 // 就无法往模型名中间插「📂 子目录」，名字始终是纯净的 lora 名。
@@ -1255,10 +1347,15 @@ function armModelThumb(entry, file, version) {
         return;
     }
     image.dataset.armed = "1";
+    // 还不知道版本号时（以前没图 / 刚换封面），URL 带上本次会话的时间戳：
+    // 否则浏览器会把当年那个 404 或旧图一直当成有效缓存，封面补上了也还是灰块。
+    const stamp = version || ("s" + thumbSession + "-" + thumbEpoch);
     image.dataset.version = version ? String(version) : "";
-    image.src = thumbUrl(file, version);
+    image.src = thumbUrl(file, stamp);
     settleThumb(image);
 }
+const thumbSession = Date.now();
+let thumbEpoch = 0;
 
 // 等像素真正解码好再显示：decoding=async 时 load 事件先到、位图还没就绪，
 // 那一帧画出来是空的，接着又出现图 —— 就是打开菜单时看到的那下闪。
@@ -1692,8 +1789,15 @@ function reconcileThumbs(root) {
                 const previous = known[file];
                 rememberVersion(file, version);
                 if (previous && String(previous) === String(version)) return;
+                // 文本模式：只把版本号记下来（悬停浮层要用），不往行里挂图
+                if (root.dataset.lywMode === "text") return;
+                // 之前没记住版本（第一次见到 / 缓存被清过），或者卡片还挂着「无图」占位，
+                // 都要把图补回来 —— 否则刚给这个模型补了封面，菜单里还是一块灰。
                 const image = entry.querySelector(".lyw-lg-thumb");
-                if (!image || (previous === undefined)) return;
+                if (!image || entry.dataset.lywNoimg === "1") {
+                    restoreEntryThumb(entry, file, version);
+                    return;
+                }
                 thumbDataCache.delete(file);
                 image.classList.remove("is-ready");
                 image.src = thumbUrl(file, version);
@@ -1701,6 +1805,65 @@ function reconcileThumbs(root) {
         })
         .catch(() => { /* ignore */ });
 }
+
+// 卡片的图节点可能已经因为「确认无图」被摘掉了，这里重新挂一张上去。
+// 版本号变了 URL 就变，浏览器不会拿旧缓存。
+function restoreEntryThumb(entry, file, version) {
+    if (!entry) return;
+    let image = entry.querySelector(".lyw-lg-thumb");
+    if (!image) {
+        image = document.createElement("img");
+        image.className = "lyw-lg-thumb";
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.addEventListener("load", () => image.classList.add("is-ready"));
+        image.addEventListener("error", () => {
+            markNoPreview(file);
+            entry.dataset.lywNoimg = "1";
+            image.remove();
+        });
+        const label = entry.querySelector(".lyw-lg-label");
+        if (label) entry.insertBefore(image, label);
+        else entry.appendChild(image);
+    }
+    delete entry.dataset.lywNoimg;
+    thumbDataCache.delete(file);
+    image.classList.remove("is-ready");
+    image.dataset.armed = "1";
+    image.dataset.version = version ? String(version) : "";
+    image.src = thumbUrl(file, version);
+    settleThumb(image);
+}
+
+// 别的界面（基础模型页、LoRA 爬取信息、补封面）更新了封面之后，
+// 把画廊这边的会话缓存、记住的版本号一起作废，否则卡片还是旧图或灰块。
+function galleryInvalidate(files) {
+    const list = (Array.isArray(files) ? files : (files ? [files] : []))
+        .map((file) => String(file || "").trim())
+        .filter(Boolean);
+    const keys = list.map(normalizedModelValue);
+    const all = !keys.length;
+
+    previewState.clear();
+    thumbDataCache.clear();
+    thumbEpoch += 1;
+
+    const store = loadVersionStore();
+    Object.keys(store).forEach((key) => {
+        if (all || keys.includes(normalizedModelValue(key))) delete store[key];
+    });
+    try { localStorage.setItem(VERSION_KEY, JSON.stringify(store)); } catch (error) { /* ignore */ }
+
+    document.querySelectorAll(".litemenu-entry.lyw-lg-entry").forEach((entry) => {
+        const file = String(entry.dataset.value || "").trim();
+        if (!file) return;
+        if (!all && !keys.includes(normalizedModelValue(file))) return;
+        // 先用时间戳当版本强行换个 URL 把最新图拉下来，真实的版本号随后由 reconcile 写回
+        restoreEntryThumb(entry, file, "r" + Date.now());
+    });
+}
+
+window.__lywGalleryInvalidate = galleryInvalidate;
 
 function scheduleHydrate(root) {
     if (!root || root.__lywHydrateFrame) return;
@@ -1758,8 +1921,10 @@ function buildModelCard(entry, value) {
 
 function addModelGallery(root, entries, values) {
     root.classList.add("lyw-lg-gallery");
-    // 视图模式先定下来：工具条按钮的文字、卡片要不要建图都看它
-    root.dataset.lywMode = root.dataset.lywMode || loadViewMode();
+    // 视图模式先定下来：工具条按钮的文字、卡片要不要建图都看它。
+    // 不支持缩略图的目录（CLIP / VAE / ControlNet…）哪怕没有子目录、走不到工具条那段，
+    // 也必须在这里就锁成文本模式。
+    root.dataset.lywMode = root.dataset.lywThumbable === "0" ? "text" : (root.dataset.lywMode || loadViewMode());
     if (root.dataset.lywMode === "text") root.__lywText = true;
     // 告诉两个界面翻译插件「这块别翻」：
     // ComfyUI-Chinese-Translation 认 tl-no-translate，Magic-Assistant 认 data-magic-i18n=manual。
@@ -1776,6 +1941,10 @@ function addModelGallery(root, entries, values) {
         root.appendChild(body);
     }
     bindGalleryWheel();
+    // 悬停浮层在菜单建好这一刻就挂上。原来只在 syncGalleryBody 里绑，
+    // 而那个函数只有「滚动加载 / 选中项在后面一页」才会走到 —— 菜单一打开、
+    // 选中项本来就在首屏时它根本不跑，文本模式于是完全没有悬停缩略图。
+    bindGalleryPeek(root, body);
     // 只把当前目录的卡片放进 DOM，其他目录的挪到一个游离容器里。
     // 800 多张卡片一起进 DOM，首帧布局要几百毫秒，菜单就「要等一下才出来」；
     // 实际一次只看得到一个目录，没必要全挂着。
@@ -1827,8 +1996,13 @@ function enhanceMenu(root, nodeHint, clickPoint) {
     const preferred = valueOfClickedRow(node, clickPoint);
 
     enhanced.add(root);
+    // 先定「这个菜单能不能用缩略图模式」，工具条（含模式按钮）在建的时候就要看它
+    const imageMenu = !!(context && /^LoadImage/.test(String(context.node.type || context.node.comfyClass || "")));
+    if (!imageMenu && modelMenu) {
+        root.dataset.lywThumbable = allowThumbMode(context?.widget, node) ? "1" : "0";
+    }
     addFolderTabs(root, entries, context?.widget || null, node, preferred);
-    if (context && /^LoadImage/.test(String(context.node.type || context.node.comfyClass || ""))) {
+    if (imageMenu) {
         addGallery(root, entries, values, context.node, context.widget);
     } else if (modelMenu) {
         addModelGallery(root, entries, values);
@@ -1917,9 +2091,31 @@ function installDomHook() {
 // 单靠 visibility:hidden 藏不住：LiteGraph 自己会写回 inline 样式，而且 MutationObserver
 // 常常先于 Proxy 钩子改造菜单。所以统一用 opacity:0 藏，等首屏缩略图真正解码好再揭开，
 // 让菜单一出现就是「图已经铺满」的样子，不再先给一片深色空卡。
+const IMAGE_FILE_RE = /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i;
+
+// 这个菜单会不会被改造成图库？null = 条目还没插进来，判断不了。
+// 不是图库的菜单（采样器、CLIP 类型、dtype…）一个像素都不用动 —— 以前不分青红皂白
+// 先 opacity:0 藏起来，然后干等 360ms 等一个永远不会出现的卡片区，
+// 结果就是所有普通菜单都慢半拍才弹出来。
+function galleryVerdict(root) {
+    if (root.classList?.contains("lyw-lg-gallery")) return true;
+    const entries = root.querySelectorAll?.(".litemenu-entry") || [];
+    if (!entries.length) return null;
+    const values = Array.from(entries)
+        .filter((entry) => !entry.classList.contains("separator") && entry.dataset.value !== undefined)
+        .map(entryText)
+        .filter(Boolean);
+    if (!values.length) return null;
+    if (isModelMenu(values)) return true;
+    const images = values.filter((value) => IMAGE_FILE_RE.test(value.trim())).length;
+    return images >= Math.max(1, Math.ceil(values.length * 0.6));
+}
+
 function armGalleryReveal(root) {
     if (!root) return;
     if (root.__lywRevealArmed) return;
+    // 普通菜单：直接放行，不藏、不轮询
+    if (galleryVerdict(root) === false) return;
     root.__lywRevealArmed = true;
     try { root.style.opacity = "0"; } catch (error) { /* ignore */ }
     // 菜单高度别乱收：把上限压小时，卡片区（四行 366px）会被一起压扁，
@@ -1946,10 +2142,17 @@ function armGalleryReveal(root) {
     const tick = (attempt) => {
         const body = root.querySelector(".lyw-lg-body");
         if (!body) {
+            // 条目插进来了、但压根不是图库（采样器 / CLIP 类型这类长菜单）：立刻揭开
+            if (root.querySelector(".litemenu-entry") && galleryVerdict(root) === false) {
+                show();
+                return;
+            }
             // watchMenus 的 MutationObserver 常常比 Proxy 钩子先跑一步：这时候菜单
             // 还是一条原生列表，没有卡片区、没有 data-lyw-show，判断「有没有缓存」会
             // 全部落空，于是立刻揭开 —— 用户看到的就是一排空卡。等改造完成再揭。
-            if ((attempt || 0) < 12) setTimeout(() => tick((attempt || 0) + 1), 30);
+            // 还有一点点可能「条目确实还没插进来」，但绝不为此多等：
+            // 最多 5 次 × 25ms ≈ 125ms，宁可早揭开也不让菜单卡着不弹
+            if ((attempt || 0) < 5) setTimeout(() => tick((attempt || 0) + 1), 25);
             else show();
             return;
         }
@@ -1989,15 +2192,22 @@ function armGalleryReveal(root) {
 
 function enhanceWithoutFlash(root, nodeHint, clickPoint) {
     if (!root) return;
-    if (!root.__lywRevealArmed) {
+    const reveal = () => {
+        try { root.__lywFinalize?.(); } catch (error) { /* ignore */ }
+        armGalleryReveal(root);
+        // 判成「不是图库」时 armGalleryReveal 会直接放行、不会再调 show()：
+        // 这里把之前为防闪而压下的透明度还回去，否则菜单会一直透明看不见
+        if (!root.__lywRevealArmed) {
+            try { root.style.opacity = ""; root.style.visibility = ""; } catch (error) { /* ignore */ }
+        }
+    };
+    // 只有像图库的菜单才值得先藏一帧；普通菜单（采样器 / CLIP 类型）藏一下就是白等
+    if (!root.__lywRevealArmed && galleryVerdict(root) !== false) {
         try { root.style.opacity = "0"; } catch (error) { /* ignore */ }
     }
     if (enhanced.has(root) || root.classList?.contains("lyw-lg-gallery")) {
         // 可能已经被别处的 MutationObserver 抢先改造过，这里补上最后一帧的定位
-        requestAnimationFrame(() => {
-            try { root.__lywFinalize?.(); } catch (error) { /* ignore */ }
-            armGalleryReveal(root);
-        });
+        requestAnimationFrame(reveal);
         return;
     }
     let done = false;
@@ -2008,18 +2218,13 @@ function enhanceWithoutFlash(root, nodeHint, clickPoint) {
         try { enhanceMenu(root, nodeHint, clickPoint); } catch (error) { noteLywError(error, "flash"); }
         // 等这一帧把网格排好、滚到选中项之后再显示菜单，
         // 否则会先看到「停在别的目录/顶部」，过一会儿才跳过去。
-        requestAnimationFrame(() => {
-            try { root.__lywFinalize?.(); } catch (error) { /* ignore */ }
-            armGalleryReveal(root);
-        });
+        requestAnimationFrame(reveal);
     };
 
     run();
     if (!done) {
-        requestAnimationFrame(run);
+        requestAnimationFrame(reveal);
         setTimeout(run, 50);
-        // 兜底：万一改造一直没机会执行，别让菜单永久透明
-        setTimeout(() => { try { root.style.opacity = ""; } catch (error) { /* ignore */ } }, 400);
     }
 }
 
@@ -2082,6 +2287,8 @@ app.registerExtension({
         }, 1200);
     },
 });
+
+
 
 
 

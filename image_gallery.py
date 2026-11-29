@@ -148,12 +148,41 @@ def _newest_preview(model_path):
 
     以前按扩展名固定顺序取第一张，替换过封面后仍会命中旧图，
     表现就是刷新多少次都还是老图。
+
+    另外基础模型页 / LoRA Manager 抓下来的封面是落在
+    `.<模型名>_preview/preview_1.jpeg` 这种目录里的，只看同目录同名图的话，
+    页面明明已经有封面，画廊这边还是「无预览」灰块。
     """
     stem, _ = os.path.splitext(model_path)
     best = None
     best_mtime = -1.0
     for ext in IMAGE_EXTS:
         for candidate in (stem + ext, stem + ".preview" + ext):
+            try:
+                mtime = os.path.getmtime(candidate)
+            except OSError:
+                continue
+            if mtime > best_mtime:
+                best = candidate
+                best_mtime = mtime
+    dirname = os.path.dirname(stem)
+    base = os.path.basename(stem)
+    # 目录里只要有图就算（这一整个目录就是给这个模型用的）；
+    # magicloradate 那种共用目录必须按文件名前缀挑，否则会串到别的模型身上。
+    for folder, prefix in (
+        (os.path.join(dirname, "." + base + "_preview"), ""),
+        (os.path.join(dirname, "magicloradate"), base),
+    ):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if prefix and not name.startswith(prefix):
+                continue
+            if os.path.splitext(name)[1].lower() not in IMAGE_EXTS:
+                continue
+            candidate = os.path.join(folder, name)
             try:
                 mtime = os.path.getmtime(candidate)
             except OSError:

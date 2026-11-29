@@ -8,6 +8,12 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.13
+
+- Text-view hover preview works again; models with no cover show nothing instead of an empty box
+- Base models accept a hand-picked cover, and the gallery card updates the moment the cover changes
+- Only base-model / LoRA pickers offer thumbnail view; other model lists stay in text view, and node menus open without a delay
+
 ### 1.0.12
 
 ### 1.0.11
@@ -22,6 +28,9 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 - Fetch info (single model, refreshes the card when done)
 - Open on Civitai / reveal the folder / copy the file path
+
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.10)</summary>
 
 ### 1.0.10
 
@@ -97,6 +106,8 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 ### 1.0.3
 
 - Initial public ComfyUI Registry release with groups, presets, Civitai metadata, Lora Manager integration, colors, chaining and i18n
+
+</details>
 
 **Main node UI**
 

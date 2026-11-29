@@ -2252,6 +2252,72 @@ async def base_model_save_notes(request):
     return web.json_response({"success": True, "notes": notes, "lm_sync": bool(lm_ok)})
 
 
+@PromptServer.instance.routes.post("/malora/base_models/upload_preview")
+async def base_model_upload_preview(request):
+    """手动上传基础模型封面。
+
+    存成同目录同名图（<模型名>.webp / .png 这类），基础模型页与画廊缩略图
+    读的是同一个位置，传完两边立刻能看到；顺手同步给 LoRA Manager。
+    """
+    try:
+        path = str(request.query.get("path") or "").strip()
+        if not path or not os.path.isfile(path):
+            return web.json_response({"success": False, "error": "模型文件未找到"}, status=404)
+        if not _base_preview_path(path):
+            return web.json_response({"success": False, "error": "路径不在基础模型目录内"}, status=400)
+        if os.path.splitext(path)[1].lower() not in _BASE_MODEL_EXTS:
+            return web.json_response({"success": False, "error": "不是模型文件"}, status=400)
+        raw = await request.read()
+        if not raw:
+            return web.json_response({"success": False, "error": "图片内容为空"}, status=400)
+        if len(raw) > 20 * 1024 * 1024:
+            return web.json_response({"success": False, "error": "图片不能超过 20MB"}, status=413)
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                fmt = str(im.format or "").upper()
+                im.verify()
+        except Exception:
+            return web.json_response({"success": False, "error": "不是可识别的图片文件"}, status=400)
+        ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}.get(fmt)
+        if not ext:
+            return web.json_response({"success": False, "error": "仅支持 PNG / JPG / WEBP"}, status=400)
+
+        model_dir = os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        destination = os.path.join(model_dir, stem + ext)
+        fd, temp_path = tempfile.mkstemp(prefix=".mpl-base-preview-", suffix=ext, dir=model_dir)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            # 旧的同名封面（别的扩展名）留着的话，页面按扩展名顺序可能还读到旧图，先清掉
+            for old_ext in _BASE_PREVIEW_EXTS:
+                if ".mp4" in old_ext:
+                    continue
+                old_path = os.path.join(model_dir, stem + old_ext)
+                if os.path.isfile(old_path) and os.path.normcase(old_path) != os.path.normcase(destination):
+                    try:
+                        os.remove(old_path)
+                    except OSError:
+                        pass
+            os.replace(temp_path, destination)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+        try:
+            _lm_push_preview(path, destination)
+        except Exception as e:
+            print(f"⚠️ [MA Loader] 基础模型封面同步到 Lora-Manager 失败: {e}")
+        # LM 的 replace-preview 可能把图统一转成 <name>.webp 并删掉刚写的 png，
+        # 所以这里按「现在磁盘上真实存在的那张」回给前端，别报一个已经不存在的路径。
+        final_preview = _base_preview_file(path) or destination
+        _BASE_LIST_CACHE["data"] = None
+        _BASE_LIST_CACHE["ts"] = 0.0
+        return web.json_response({"success": True, "preview": final_preview.replace("\\", "/")})
+    except Exception as e:
+        return web.json_response({"success": False, "error": f"上传封面失败: {e}"}, status=500)
+
+
 @PromptServer.instance.routes.post("/malora/base_models/thumbs")
 async def base_model_thumbs(request):
     """基础模型缩略图批量接口（data URI）。

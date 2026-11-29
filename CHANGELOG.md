@@ -1,0 +1,45 @@
+# 详细更新日志
+
+`README.md` / `README.zh.md` 里只保留「给别人看的简短公告」（最近三条，更早的折叠）。
+更细的改动、排查过程和实测数据记在这里，发布时 README 只抄摘要。
+
+---
+
+## 1.0.13
+
+### 文本模式悬停缩略图
+
+- 根因：浮层（`.lyw-lg-peek`）的监听只在 `syncGalleryBody` 里绑定，而这个函数只有「滚动加载更多 / 选中项在后一页」才会走到；菜单一打开、选中项本来在首屏时完全没绑定，文本模式于是没有任何悬停图
+- 修法：`addModelGallery` 建好卡片区就当场 `bindGalleryPeek`；`bindGalleryPeek` 加 `pointermove` 自愈（120ms 节流），`showPeek` 用离屏 `Image` 探图
+- 浮层兜底：`window.__lywPeekGuard` 监听 pointerdown / wheel / keydown / blur / visibilitychange，外加 MutationObserver，判据是「菜单根节点是否还在文档里」（不是「行元素是否 connected」，后者会误杀正常悬停）
+- 没图的模型：`hasNoPreview(file)` 命中就直接不弹；第一次遇到 404 时离屏探图失败 → `markNoPreview` 记 5 分钟并收起浮层，之后同一行连请求都不发。「无预览」文案与对应 CSS 已删除
+
+### 封面 → 画廊缩略图联动
+
+- 后端 `image_gallery.py::_newest_preview` 原来只认同目录 `xxx.webp` / `xxx.preview.webp`，基础模型页抓的封面落在 Lora Manager 约定目录 `.<模型名>_preview/preview_1.jpeg`，接口 404 导致卡片灰块。改为把同目录约定名、`.<stem>_preview/`（任意图名）、`magicloradate/`（按 stem 前缀）一起比 mtime 取最新
+- 前端缓存有多层（`previewState` 5 分钟、`thumbDataCache` 会话级、localStorage `lyw-lg-thumb-versions`、卡片 `dataset.lywNoimg`），新增 `window.__lywGalleryInvalidate(files)`：清缓存 + 重建已开菜单的图像节点 + `thumbEpoch` 自增；`reconcileThumbs` 允许首次有版本 / 仍挂无图占位时补图；无版本时 URL 带 `s<thumbSession>-<thumbEpoch>` 顶掉旧 404 缓存
+- `mplNotifyPreviewUpdated(paths)` 挂在这些动作之后：基础模型单条爬取、批量下载信息、信息窗爬取、补封面完成、基础模型页刷新、LoRA 元数据队列、批量编辑抓取、单条 LoRA 信息窗、预览图上传
+- 实测：更新前 `noimg=1` 接口 404 → 放封面 + invalidate 后 200 → 重开菜单仍有图 → 删封面 + invalidate 回到无图占位
+
+### 基础模型手动上传封面
+
+- 新接口 `POST /malora/base_models/upload_preview?path=<模型绝对路径>`：校验在基础模型目录内、扩展名合法、PNG/JPG/WEBP 且 ≤20MB；写入同目录 `<stem><ext>`，删掉其它扩展名同名旧封面（跳过 mp4），同步给 Lora Manager，清列表缓存
+- 坑：Lora Manager 会把图转成 `<stem>.webp` 并删掉刚写的 png，接口必须返回「实际存在的那张」，否则前端拿到 404
+- 前端：信息窗左栏无图时是虚线框「点击或拖入图片 / 上传封面」，有图时「替换封面」；卡片右键菜单也有「上传封面 / 替换封面」
+
+### 菜单延迟
+
+- 根因：插件对所有 `.litecontextmenu` 一律 `opacity:0` 藏起来，等 `.lyw-lg-body`（卡片区）出现再揭开；普通菜单（采样器、CLIP 类型、dtype）永远等不到，于是轮询 12×30ms ≈ 360ms 才显示
+- 修法：新增 `galleryVerdict(root)` 按条目值判断（模型扩展名 ≥60% 或图片扩展名 ≥60%）；不是图库的菜单不藏不轮询；等待上限降到 5×25ms；`enhanceWithoutFlash` 判为非图库时把透明度还原（否则菜单会一直是透明的）
+- 实测（点击 → `getComputedStyle` opacity 非 0）：sampler_name 41ms、CLIP type 28ms、ckpt 43ms、clip_name 46ms、vae_name 60ms、LoRA（836 项）137ms 建完 / 167ms 可见
+
+### 模式与外观
+
+- `allowThumbMode(widget, node)`：控件名 `lora_name` / `ckpt_name` / `unet_name`（或 `value.lora` 结构、节点类型含 Lora/Checkpoint/UNet/Diffusion）才允许缩略图模式，其余目录锁文本模式并隐藏模式按钮；`setViewMode` 加同样的拦截
+- 顺手补漏：文本模式下 `reconcileThumbs` 以前仍会把图挂上去下载，现在只记版本号
+- 选中边框：缩略图卡片 4px，文本模式行 2px（文本行高只有 30px，4px 像被框死）
+
+### 实测环境备注
+
+- 本机 ComfyUI 需重启才加载后端改动；前端 JS 只需浏览器硬刷
+- 真界面验证走无头 Chrome + CDP（`%TEMP%\lgprobe\*.py`）：建节点 → 算 widget 坐标 → 派发鼠标事件 → 读菜单 DOM
