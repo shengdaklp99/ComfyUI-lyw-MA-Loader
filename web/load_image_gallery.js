@@ -859,7 +859,7 @@ function ensureTools(root, head) {
     let tools = head.querySelector(".lyw-lg-tools");
     // 不支持缩略图的模型目录（CLIP / VAE / ControlNet…）固定文本模式
     if (root.dataset.lywThumbable === "0") root.dataset.lywMode = "text";
-    if (!root.dataset.lywMode) root.dataset.lywMode = loadViewMode();
+    if (!root.dataset.lywMode) root.dataset.lywMode = loadViewMode(root.dataset.lywKind);
     // 筛选框和这几个按钮排成一行：筛选占满剩余宽度，按钮贴在它右边
     let row = head.querySelector(".lyw-lg-toprow");
     if (!row) {
@@ -1299,8 +1299,15 @@ function saveSortConfig(config) {
     try { localStorage.setItem(SORT_KEY, JSON.stringify(config)); } catch (error) { /* ignore */ }
 }
 
-function loadViewMode() {
-    try { return localStorage.getItem(MODE_KEY) === "text" ? "text" : "thumb"; } catch (error) { return "thumb"; }
+// 默认模式：模型列表给文本模式（新装插件的人第一次打开就是纯文字，最快也最不容易
+// 踩到没封面的灰块）；选图（LoadImage）本来就是挑图，默认给缩略图。
+// 用户自己点过切换才会写进 localStorage，之后按他选的来。
+function loadViewMode(kind) {
+    try {
+        const saved = localStorage.getItem(MODE_KEY);
+        if (saved === "thumb" || saved === "text") return saved;
+    } catch (error) { /* ignore */ }
+    return kind === "image" ? "thumb" : "text";
 }
 
 function saveViewMode(mode) {
@@ -1924,7 +1931,7 @@ function addModelGallery(root, entries, values) {
     // 视图模式先定下来：工具条按钮的文字、卡片要不要建图都看它。
     // 不支持缩略图的目录（CLIP / VAE / ControlNet…）哪怕没有子目录、走不到工具条那段，
     // 也必须在这里就锁成文本模式。
-    root.dataset.lywMode = root.dataset.lywThumbable === "0" ? "text" : (root.dataset.lywMode || loadViewMode());
+    root.dataset.lywMode = root.dataset.lywThumbable === "0" ? "text" : (root.dataset.lywMode || loadViewMode("model"));
     if (root.dataset.lywMode === "text") root.__lywText = true;
     // 告诉两个界面翻译插件「这块别翻」：
     // ComfyUI-Chinese-Translation 认 tl-no-translate，Magic-Assistant 认 data-magic-i18n=manual。
@@ -1998,6 +2005,7 @@ function enhanceMenu(root, nodeHint, clickPoint) {
     enhanced.add(root);
     // 先定「这个菜单能不能用缩略图模式」，工具条（含模式按钮）在建的时候就要看它
     const imageMenu = !!(context && /^LoadImage/.test(String(context.node.type || context.node.comfyClass || "")));
+    root.dataset.lywKind = imageMenu ? "image" : "model";
     if (!imageMenu && modelMenu) {
         root.dataset.lywThumbable = allowThumbMode(context?.widget, node) ? "1" : "0";
     }

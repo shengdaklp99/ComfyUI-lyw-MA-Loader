@@ -5,6 +5,29 @@
 
 ---
 
+## 1.0.14
+
+### 新装默认文本模式
+
+- `loadViewMode(kind)`：`localStorage["lyw-lg-mode"]` 只有明确的 `thumb` / `text` 才作数；没有记录时按菜单类型给默认值 —— 模型列表 `text`（新装用户第一次打开就是纯文字，最快，也不会先看到一墙没封面的灰块），选图（LoadImage）`thumb`（本来就是挑图）。用户自己点过切换才会记住
+- 实测：全新 browser profile（等价新装）打开 LoRA 列表 `mode=text`、按钮「文本模式」、带 src 的缩略图 0 张；JS 点模式按钮 `text → thumb` 且写入 localStorage，菜单仍在、`opacity=1`；再点回 `text`；重开菜单仍是 `text`
+
+### 没有 MA 节点时，顶栏 LoRA 弹窗能直接建节点
+
+- 顶栏打开弹窗时若画布上没有加载器，内部用 `LiteGraph.createNode(NODE_NAME)` 造一个不入图的临时实例（`__mplEphemeral = true`）来承载列表；原来是只读
+- 新增 `mplPlaceEphemeralNode(node)`：`node.id = -1` → 位置换算到视口中央（`ds.convertOffsetToCanvas`）→ `graph.add(node)` → 选中、刷新 → 清掉 `__mplEphemeral`
+- 底部按钮在临时实例下显示「添加 MA 加载器到画布」且可点：点下去先落节点，再把 `selectedFiles` 走原有流程（preferred weight / txt 触发词）加进这个新节点；一个都没选时只落节点并提示，弹窗留着继续挑
+- 实测（画布清空 → 顶栏 → LoRA 模型 → 选 1 个 → 点按钮）：`graph._nodes.length` 0 → 1，节点 `type=MAPowerLoraLoader`、`ephemeral=false`、`loras=["bsk-a_v1_epoch14.safetensors"]`，弹窗关闭
+- 落点坑：`ds.convertOffsetToCanvas` 按 canvas 内部像素（含 DPR）算，结果会偏到视野外；改成用 CSS 尺寸自己解一次 `screen = (pos + offset) * scale`，并把节点自身尺寸算进去居中。实测三种视图（默认 / scale 0.7 平移 -300,-150 / scale 1.6 平移 400,300）节点中心屏坐标都正好落在画布中心 742,445
+
+### 顶栏 M 菜单点画布不关
+
+- 根因：只监听了 `mousedown`，而 LiteGraph 的 canvas 在 `pointerdown` 里 `preventDefault`，兼容的 mousedown 不会再发出来
+- 修法：capture 阶段同时监听 `pointerdown` 与 `mousedown`；`mplCloseTopbarMenu` 两个都解绑
+- 实测：打开 M 菜单 → 点空白画布 → 菜单被移除
+
+---
+
 ## 1.0.13
 
 ### 文本模式悬停缩略图

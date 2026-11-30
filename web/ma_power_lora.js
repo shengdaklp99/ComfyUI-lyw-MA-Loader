@@ -96,7 +96,7 @@ function mplOpenTopbarLoraModal() {
     let node = mplPickTopbarMaNode();
     if (!node) {
         // 画布上没有加载器节点时，用一个不入图的临时实例承载弹窗：
-        // 页面照样能浏览/搜索/看信息，只是「添加」按钮不可用
+        // 页面照样能浏览/搜索/看信息，点「添加」时会把它真正放进画布
         try {
             node = LiteGraph.createNode(NODE_NAME);
             if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
@@ -112,6 +112,46 @@ function mplOpenTopbarLoraModal() {
     node.showAddLoraModal({ fromTopbar: true, targetNodeId: node.id });
 }
 
+// 画布上没有 MA 加载器时，顶栏弹窗是用一个「不入图」的临时实例撑着的。
+// 用户点「添加」就把这个实例真正放进画布（落在视口中央），选中它。
+function mplPlaceEphemeralNode(node) {
+    if (!node || node.__mplEphemeral !== true) return node;
+    const graph = app && app.graph;
+    if (!graph) return node;
+    try {
+        let cx = 0;
+        let cy = 0;
+        try {
+            const canvas = app.canvas;
+            // 屏幕像素 → 画布坐标：(pos + offset) * scale = screen，反过来解一次。
+            // 不要用 convertOffsetToCanvas：它按 canvas 内部像素（含 DPR）算，
+            // 结果会偏到左边半屏，新节点就跑到视野外了。
+            const el = canvas?.canvas || canvas?.el;
+            const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            const scale = canvas?.ds?.scale || 1;
+            const offset = canvas?.ds?.offset || [0, 0];
+            const screenCx = rect ? rect.width / 2 : 450;
+            const screenCy = rect ? rect.height / 2 : 300;
+            cx = screenCx / scale - offset[0];
+            cy = screenCy / scale - offset[1];
+        } catch (e) { /* ignore */ }
+        const size = node.size || [360, 240];
+        node.pos = [Math.round(cx - size[0] / 2), Math.round(cy - size[1] / 2)];
+        node.id = -1;
+        delete node.__mplEphemeral;
+        graph.add(node);
+        try { app.canvas?.selectNode?.(node); } catch (e) { /* ignore */ }
+        try { node.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
+        try { graph.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
+        mplFlash("已添加 MA 加载器到画布", 2400);
+        return node;
+    } catch (error) {
+        console.error("[MA Loader] 把临时节点放进画布失败:", error);
+        node.__mplEphemeral = true;
+        return node;
+    }
+}
+
 // ===== 顶栏 M 图标菜单：基础模型 / LoRA 模型 / 设置 =====
 let _mplTopbarMenu = null;
 
@@ -119,6 +159,7 @@ function mplCloseTopbarMenu() {
     if (_mplTopbarMenu && _mplTopbarMenu.parentNode) _mplTopbarMenu.remove();
     _mplTopbarMenu = null;
     document.removeEventListener("mousedown", _mplTopbarMenuOutside, true);
+    document.removeEventListener("pointerdown", _mplTopbarMenuOutside, true);
     window.removeEventListener("blur", mplCloseTopbarMenu);
     window.removeEventListener("resize", mplCloseTopbarMenu);
 }
@@ -173,11 +214,15 @@ function mplOpenTopbarMenu(anchor) {
 
     item("layers", "基础模型", "Checkpoint / Diffusion 清单与信息", () => mplShowBaseModelsPage());
     item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", () => mplOpenTopbarLoraModal());
-    item("settings", "设置", "画廊开关等", () => mplShowManagerSettings());
+    item("settings", "设置", "画廊、筛选与视图开关", () => mplShowManagerSettings());
 
     document.body.appendChild(menu);
     _mplTopbarMenu = menu;
     setTimeout(() => {
+        // 只挂 mousedown 不够：LiteGraph 的 canvas 在 pointerdown 里就 preventDefault，
+        // 后续的 mousedown 兼容事件不会发出来，于是点空白画布关不掉这个菜单。
+        // pointerdown 补上，capture 阶段先于 canvas 处理。
+        document.addEventListener("pointerdown", _mplTopbarMenuOutside, true);
         document.addEventListener("mousedown", _mplTopbarMenuOutside, true);
         window.addEventListener("blur", mplCloseTopbarMenu);
         window.addEventListener("resize", mplCloseTopbarMenu);
@@ -11330,18 +11375,27 @@ app.registerExtension({
                     // 底部主按钮禁掉（用户要求先不点亮）
                     const applyBaseUi = () => {
                         // 顶栏入口在没有 MA 节点时也能打开本页（临时实例，不入图）：
-                        // 这时只浏览，不能添加
+                        // 这时点按钮 = 先把节点放进画布，所以按钮照常可点
                         const ephemeral = this.__mplEphemeral === true;
                         modeWrap.style.display = (baseMode || ephemeral) ? "none" : "flex";
                         addTargetWrap.style.display = (baseMode || ephemeral) ? "none" : "flex";
-                        if (baseMode || ephemeral) {
+                        if (baseMode) {
                             replaceTargetWrap.style.display = "none";
-                            addBtn.textContent = baseMode ? "基础模型不能添加" : "画布中没有 MA 加载器，无法添加";
+                            addBtn.textContent = "基础模型不能添加";
                             addBtn.disabled = true;
                             addBtn.style.background = "#3a3c46";
                             addBtn.style.boxShadow = "none";
                             addBtn.style.cursor = "default";
                             addBtn.style.color = "#8b8d9b";
+                        } else if (ephemeral) {
+                            // 画布上没有加载器：这个按钮就是「新建一个 MA 加载器」
+                            replaceTargetWrap.style.display = "none";
+                            addBtn.textContent = "添加 MA 加载器到画布";
+                            addBtn.disabled = false;
+                            addBtn.style.background = "#6c8cff";
+                            addBtn.style.boxShadow = "0 2px 10px rgba(108,140,255,0.3)";
+                            addBtn.style.cursor = "pointer";
+                            addBtn.style.color = "#fff";
                         } else {
                             addBtn.textContent = "添加选中 LoRA";
                             addBtn.disabled = false;
@@ -11370,7 +11424,7 @@ app.registerExtension({
                     };
                     const updateAddBtn = () => {
                         if (baseMode) { addBtn.textContent = "基础模型不能添加"; return; }
-                        if (this.__mplEphemeral === true) { addBtn.textContent = "画布中没有 MA 加载器，无法添加"; return; }
+                        if (this.__mplEphemeral === true) { addBtn.textContent = "添加 MA 加载器到画布"; return; }
                         if (actionMode === "replace" && pendingReplace) {
                             addBtn.textContent = selectedFiles.size > 0 ? "确认替换 LoRA" : "选择要替换成的 LoRA";
                         } else if (actionMode === "replace") {
@@ -11922,6 +11976,17 @@ app.registerExtension({
                     
                     // 添加按钮（合并窗口：按 actionMode 执行添加或替换）
                     addBtn.onclick = async () => {
+                        // 画布上没有加载器（临时实例）：按钮的作用就是新建一个。
+                        // 先把节点放进画布，之后照常把选中的 LoRA 加到这个新节点上。
+                        if (this.__mplEphemeral === true) {
+                            mplPlaceEphemeralNode(this);
+                            if (this.__mplEphemeral === true) return;   // 放不进画布就别继续
+                            try { applyBaseUi(); updateAddBtn(); } catch (e) { /* ignore */ }
+                            if (!selectedFiles.size) {
+                                mplFlash("已添加 MA 加载器，接着选中的 LoRA 会加进这个节点", 3600);
+                                return;
+                            }
+                        }
                         if (actionMode === "replace") {
                             if (!pendingReplace) { void mplAlert("请先在上方【替换目标】里选择要替换的 LoRA"); return; }
                             const first = Array.from(selectedFiles)[0];

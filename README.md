@@ -8,6 +8,12 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.14
+
+- Fresh installs start in text view: the model list opens as plain names, and thumbnail view is remembered once you switch to it. The image picker (LoadImage) still defaults to thumbnails
+- With no MA loader on the canvas, the top-bar "LoRA models" dialog is no longer read-only: its footer button creates a loader node in the middle of the view, and the LoRAs you selected are added to that new node
+- The top-bar M menu now closes when you click empty canvas
+
 ### 1.0.13
 
 - Text-view hover preview works again; models with no cover show nothing instead of an empty box
@@ -15,6 +21,9 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 - Only base-model / LoRA pickers offer thumbnail view; other model lists stay in text view, and node menus open without a delay
 
 ### 1.0.12
+
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.11)</summary>
 
 ### 1.0.11
 
@@ -28,9 +37,6 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 - Fetch info (single model, refreshes the card when done)
 - Open on Civitai / reveal the folder / copy the file path
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.10)</summary>
 
 ### 1.0.10
 
@@ -202,6 +208,23 @@ Node title, ports and dialogs follow the system language: `zh-*` systems show Ch
 ### Performance notes
 
 Only enabled LoRAs outside ignored groups are serialized into the node's stack. Disabled and ignored rows never reach the backend. LoRA tensors are cached by `(path, weight)` and unused entries are released after each run, so switching weights does not leak memory.
+
+### Top-bar icon (M)
+
+The **M** button opens **Base models / LoRA models / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
+
+<img src="docs/entry-m-menu.png" width="190" alt="Top-bar M menu"> <img src="docs/entry-base-models.png" width="380" alt="Base models page">
+
+### Model picker
+
+Clicking a model widget opens a list window with folder tabs, a search box and sorting (name or modified time, ascending/descending):
+
+- **Thumbnail view** — cover grid, thin green outline on the selected model
+- **Text view** — names only, no image requests: the fastest mode and the default for a fresh install; hovering a row shows a small cover, and models without one show nothing
+
+<img src="docs/view-thumb.png" width="330" alt="Thumbnail view"> <img src="docs/view-text.png" width="330" alt="Text view">
+
+Only base-model (Checkpoint / UNet) and LoRA lists can switch between the two; CLIP, VAE, ControlNet, upscale and the rest stay in text view.
 
 ## Installation
 
