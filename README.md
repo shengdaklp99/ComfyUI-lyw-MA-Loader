@@ -4,6 +4,8 @@ ComfyUI 的独立可视化 LoRA 加载器：把 LoRA 编成群组、管理预设
 
 English: [README.en.md](README.en.md)
 
+如果这个插件对你有帮助，欢迎点个 ⭐ **Star**，能让更多 ComfyUI 用户找到它。
+
 ## 更新介绍
 
 这里只记录重要更新，颜色、文案等小改动不写入。
@@ -272,7 +274,3 @@ git clone https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader.git
 ## 参与
 
 欢迎提 Issue 或 PR。
-
----
-
-如果这个插件对你有帮助，欢迎点个 ⭐ **Star**，能让更多 ComfyUI 用户找到它。

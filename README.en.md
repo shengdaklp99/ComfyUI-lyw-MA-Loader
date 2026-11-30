@@ -4,6 +4,8 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 中文说明：[README.md](README.md)
 
+If this plugin helps you, please consider giving it a ⭐ **Star** — it helps other ComfyUI users find it.
+
 ## Changelog
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
@@ -273,7 +275,3 @@ Requirements: ComfyUI with its bundled `torch`, `numpy` and `Pillow`. `opencv-py
 ## Contributing
 
 Issues and pull requests are welcome.
-
----
-
-If this plugin helps you, please consider giving it a ⭐ **Star** — it helps other ComfyUI users find it.
