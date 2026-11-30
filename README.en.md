@@ -123,11 +123,11 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 **Main node UI**
 
-![lyw-MA Loader node](docs/preview-node.png)
+<img src="docs/preview-node.png" width="520" alt="lyw-MA Loader node">
 
 **Add / Replace LoRA dialog**
 
-![Add or Replace LoRA dialog](docs/preview-lora-picker.png)
+<img src="docs/preview-lora-picker.png" width="520" alt="Add or Replace LoRA dialog">
 
 > The screenshots show the Chinese UI. The node follows the system language: Chinese systems show Chinese, every other system shows English.
 
@@ -275,3 +275,4 @@ Requirements: ComfyUI with its bundled `torch`, `numpy` and `Pillow`. `opencv-py
 ## Contributing
 
 Issues and pull requests are welcome.
+

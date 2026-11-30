@@ -122,11 +122,11 @@ English: [README.en.md](README.en.md)
 
 **主节点界面**
 
-![lyw-MA加载器节点](docs/preview-node.png)
+<img src="docs/preview-node.png" width="520" alt="lyw-MA 加载器节点">
 
 **添加 / 替换 LoRA 弹窗**
 
-![添加或替换 LoRA](docs/preview-lora-picker.png)
+<img src="docs/preview-lora-picker.png" width="520" alt="添加或替换 LoRA 弹窗">
 
 > 截图为中文界面。节点跟随系统语言：中文系统显示中文，其它系统显示英文。
 
@@ -274,3 +274,4 @@ git clone https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader.git
 ## 参与
 
 欢迎提 Issue 或 PR。
+
