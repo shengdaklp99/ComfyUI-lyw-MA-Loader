@@ -2,7 +2,7 @@
 
 ComfyUI 的独立可视化 LoRA 加载器：把 LoRA 编成群组、管理预设与收藏、抓取 Civitai 预览图与触发词，并可选与 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 互通。
 
-English: [README.zh.md](README.zh.md)
+English: [README.en.md](README.en.md)
 
 ## 更新介绍
 
