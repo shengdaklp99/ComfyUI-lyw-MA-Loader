@@ -4834,3 +4834,128 @@ async def delete_lora_complete(request):
     except Exception as e:
         print(f"删除LoRA文件时出错: {e}")
         return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+
+
+_EXIF_TEXT_TAGS = (0x010E, 0x9286, 0x9C9B, 0x9C9C, 0x9C9D, 0x9C9E)
+
+
+def _exif_user_comment_text(raw):
+    """EXIF UserComment 解码：优先给 piexif，退化成按前缀判断。"""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw.strip()
+    if not isinstance(raw, bytes):
+        return ""
+    try:
+        import piexif.helper  # type: ignore
+        got = piexif.helper.UserComment.load(raw)
+        if isinstance(got, str) and got.strip():
+            return got.strip()
+    except Exception:
+        pass
+    body = raw
+    if body[:8] == b"UNICODE\x00":
+        body = body[8:]
+        for enc in ("utf-16-be", "utf-16-le", "utf-8"):
+            try:
+                text = body.decode(enc, "ignore")
+                if text.strip():
+                    return text.strip()
+            except Exception:
+                continue
+        return ""
+    if body[:8] == b"ASCII\x00\x00\x00":
+        body = body[8:]
+    try:
+        return body.decode("utf-8", "ignore").strip()
+    except Exception:
+        return ""
+
+
+def _image_metadata_texts(raw: bytes) -> dict:
+    """从图片二进制里捞生成参数：PNG 的 tEXt/iTXt，JPEG/WEBP 的 EXIF 文本标签。"""
+    texts = {}
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            info = getattr(im, "info", None) or {}
+            for key in ("prompt", "workflow", "parameters", "Comment", "comment"):
+                val = info.get(key)
+                if isinstance(val, str) and val.strip():
+                    texts.setdefault(key, val)
+            exif_bytes = info.get("exif") or info.get("EXIF")
+            tags = {}
+            if isinstance(exif_bytes, bytes) and exif_bytes:
+                try:
+                    exif_obj = Image.Exif()
+                    exif_obj.load(exif_bytes)
+                    tags = dict(exif_obj)
+                    # UserComment / ImageDescription 常在 Exif 子 IFD（0x8769）里，
+                    # 只读第 0 层拿不到（WebP/JPEG 实测）
+                    try:
+                        sub = exif_obj.get_ifd(0x8769) or {}
+                        tags.update(sub)
+                    except Exception:
+                        pass
+                except Exception:
+                    tags = {}
+            else:
+                try:
+                    tags = dict(im.getexif())
+                    try:
+                        tags.update(im.getexif().get_ifd(0x8769) or {})
+                    except Exception:
+                        pass
+                except Exception:
+                    tags = {}
+            for tag in _EXIF_TEXT_TAGS:
+                val = tags.get(tag)
+                if val is None:
+                    continue
+                text = _exif_user_comment_text(val) if tag == 0x9286 else (
+                    val.decode("utf-8", "ignore").strip() if isinstance(val, bytes) else str(val).strip()
+                )
+                if not text:
+                    continue
+                if "<lora:" in text.lower() or text.lower().startswith("{") or "steps" in text.lower():
+                    texts.setdefault("prompt" if text.lstrip().startswith("{") else "parameters", text)
+    except Exception as e:
+        print(f"⚠️ [MA Loader] 读取图片元数据失败: {e}")
+    return texts
+
+
+@PromptServer.instance.routes.post("/malora/lora/string/media_meta")
+async def lora_string_media_meta(request):
+    """读一张图里的生成参数（PNG 文本块 / JPEG-WebP EXIF），交给前端抽 LoRA 串。
+
+    只读不写；前端拿到 prompt / workflow / parameters 原文后自己按节点与
+    <lora:…> 标签提取，这里不猜格式。
+    """
+    try:
+        raw = await request.read()
+        if not raw:
+            return web.json_response({"success": False, "error": "文件内容为空"}, status=400)
+        if len(raw) > 40 * 1024 * 1024:
+            return web.json_response({"success": False, "error": "文件超过 40MB"}, status=413)
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                fmt = str(im.format or "").upper()
+                im.verify()
+        except Exception:
+            return web.json_response({"success": False, "error": "不是可识别的图片"}, status=400)
+        texts = _image_metadata_texts(raw)
+        if not texts:
+            return web.json_response({
+                "success": False,
+                "format": fmt,
+                "error": "这张图里没有生成参数（可能被清理过元数据，或不是 ComfyUI 出的图）",
+            }, status=200)
+        return web.json_response({
+            "success": True,
+            "format": fmt,
+            "prompt": texts.get("prompt", ""),
+            "workflow": texts.get("workflow", ""),
+            "parameters": texts.get("parameters", ""),
+        })
+    except Exception as e:
+        return web.json_response({"success": False, "error": f"读取失败: {e}"}, status=500)

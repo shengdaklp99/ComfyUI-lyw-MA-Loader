@@ -1514,16 +1514,53 @@ function mplBigramScore(a, b) {
     }
     return (2 * overlap) / (a.total + b.total);
 }
+function mplLoraHeadText(value) {
+    // 名字「开头」的那部分（去掉目录前缀、通用词与尾部备注）：这部分才是真正的模型名
+    return mplLoraTokens(value).slice(0, 2).join("");
+}
 function mplLoraFuzzyEntries(list) {
     const cached = MPL_LORA_MATCH_CACHE.get(list);
     if (cached && cached.length === list.length) return cached.entries;
     const entries = list.map(name => ({
         name,
         profiles: mplLoraCompactVariants(name).map(mplBigramProfile),
+        compact: (mplLoraCompactVariants(name)[0] || ""),
+        head: mplBigramProfile(mplLoraHeadText(name)),
     }));
     MPL_LORA_MATCH_CACHE.set(list, { length: list.length, entries });
     return entries;
 }
+// 文件名里的「有辨识度」片段：≥3 个字母/数字，去掉 krea/loras/style/preview 这类通用词。
+// 用来补 bigram 相似度的短板 —— 例如「MGWR: M87 - v1.0」对 m87_lora_v1、
+// 「电影镜头zy_cinematic」对 zy_Cinematic_Shot_K2，字符相似度不高但关键片段能对上。
+const MPL_LORA_STOP_TOKENS = new Set([
+    "krea", "krea2", "k2", "k1", "lora", "loras", "lyco", "style", "sytle", "styles",
+    "model", "models", "preview", "safetensors", "the", "and", "for", "with", "from",
+    "v1", "v2", "v3", "v4", "c1", "c2", "st", "ep", "epoch", "final", "new", "test", "v10",
+    "ai", "xl", "sd", "hd", "4k", "8k", "2d", "3d", "anime", "detail", "slider",
+]);
+function mplLoraTokens(value) {
+    const base = String(value || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
+    const raw = (base.toLowerCase().match(/[a-z0-9]+/g) || []);
+    return raw
+        .filter(t => /[a-z]/.test(t))   // 纯数字（3000 / 8000 这类）没有辨识度，丢掉
+        .filter(t => !/^(?:st|c|v|s|ep|iter|step)\d+$/.test(t))  // st3000 / c16000 这类训练步数不算特征
+        .filter(t => t.length >= 3 || (t.length === 2 && /^[a-z]+$/.test(t)))
+        .filter(t => !MPL_LORA_STOP_TOKENS.has(t));
+}
+function mplLoraTokenScore(tokens, compact) {
+    if (!tokens.length || !compact) return { score: 0, hits: 0, tokLen: 0, tokens: [] };
+    const hitTokens = tokens.filter(t => compact.indexOf(t) >= 0);
+    if (!hitTokens.length) return { score: 0, hits: 0, tokLen: 0, tokens: [] };
+    return {
+        score: hitTokens.length / tokens.length,
+        hits: hitTokens.length,
+        tokLen: hitTokens.reduce((m, t) => Math.max(m, t.length), 0),
+        tokens: hitTokens,
+    };
+}
+
 function mplResolveLoraFileName(raw, options) {
     const wanted = String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
     if (!wanted) return { name: "", found: false };
@@ -1541,25 +1578,60 @@ function mplResolveLoraFileName(raw, options) {
         if (bySuffix) return { name: bySuffix, found: true };
 
         const targetProfiles = mplLoraCompactVariants(wanted).map(mplBigramProfile);
-        let best = null, bestScore = 0;
+        const targetHead = mplBigramProfile(mplLoraHeadText(wanted));
+        const targetTokens = mplLoraTokens(wanted);
+        const CAND_FLOOR = 0.50;   // 进入「相似选择建议」的下限
+        const AUTO_FLOOR = 0.83;   // 字符相似度达到这里就直接认定为本机文件
+        let best = null;
         const candidates = [];
         for (const entry of mplLoraFuzzyEntries(list)) {
-            let score = 0;
+            let fullBigram = 0;
             for (const a of targetProfiles) {
-                for (const b of entry.profiles) score = Math.max(score, mplBigramScore(a, b));
+                for (const b of entry.profiles) fullBigram = Math.max(fullBigram, mplBigramScore(a, b));
             }
-            if (score >= 0.80) candidates.push({ name: entry.name, score });
-            if (score > bestScore) {
-                bestScore = score;
-                best = entry.name;
+            // 开头那段（真正的模型名）权重远大于尾部备注（c1-st3000、style 之类）：
+            // 名字对不上、只是尾巴撞了的不该排在前面
+            const headBigram = mplBigramScore(targetHead, entry.head);
+            const bigram = targetHead.total > 0 && entry.head.total > 0
+                ? 0.72 * headBigram + 0.28 * fullBigram
+                : fullBigram;
+            const tok = mplLoraTokenScore(targetTokens, entry.compact);
+            const rec = {
+                name: entry.name,
+                score: Math.max(bigram, tok.score),
+                bigram,
+                hits: tok.hits,
+                tokLen: tok.tokLen,
+                digitHit: tok.tokens.some(t => /[0-9]/.test(t) && t.length >= 3),
+            };
+            if (rec.score < CAND_FLOOR) continue;
+            candidates.push(rec);
+            if (!best || rec.score > best.score
+                || (rec.score === best.score && (rec.hits > best.hits
+                    || (rec.hits === best.hits && (rec.tokLen > best.tokLen
+                        || (rec.tokLen === best.tokLen && rec.bigram > best.bigram)))))) {
+                best = rec;
             }
         }
-        if (best && bestScore >= 0.83) {
-            const top = candidates
-                .filter(c => c.score >= Math.max(0.80, bestScore - 0.08))
-                .sort((a, b) => b.score - a.score)
-                .slice(0, 5);
-            return { name: best, found: true, fuzzy: true, candidates: top };
+        const topCandidates = (limit) => candidates
+            .slice()
+            .sort((a, b) => b.score - a.score || b.hits - a.hits || b.tokLen - a.tokLen || b.bigram - a.bigram)
+            .filter(c => c.score >= Math.max(CAND_FLOOR, (best ? best.score : 1) - 0.20))
+            .slice(0, limit)
+            .map(c => ({ name: c.name, score: c.score }));
+        if (best) {
+            // 关键片段命中 ≥2 个（例如 zy + cinematic）视为可信；
+            // 只命中 1 个但带数字的片段（MGWR/M87 里的 m87）也够独特，直接认定；
+            // 纯靠字符相似度认定的，要求至少有 1 个关键片段对上（houtei99 对 houtei9 这种
+            // 只是名字长得像、其实是另一个文件的情况，只给建议不自动替换）
+            const auto = (best.bigram >= AUTO_FLOOR && best.hits >= 1)
+                || best.bigram >= 0.95
+                || (best.hits >= 2 && best.score >= 0.5)
+                || (best.hits === 1 && best.digitHit && targetTokens.length <= 2);
+            if (auto) {
+                return { name: best.name, found: true, fuzzy: true, candidates: topCandidates(6) };
+            }
+            return { name: wanted, found: false, candidates: topCandidates(6) };
         }
     }
     return { name: wanted, found: false };
@@ -1620,6 +1692,7 @@ function mplChooseLoraMatches(matches) {
             return b;
         };
         const cancel = mkBtn("取消", false);
+        const skip = mkBtn("保持原名（不匹配）", false);
         const ok = mkBtn("使用所选匹配", true);
         let settled = false;
         const finish = (value) => {
@@ -1634,6 +1707,16 @@ function mplChooseLoraMatches(matches) {
             else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); ok.click(); }
         };
         cancel.onclick = () => finish(false);
+        // 一键「不匹配」：全部按原始名称加入，不再逐条选
+        skip.onclick = () => {
+            selects.forEach(({ entry }) => {
+                entry._fuzzy = false;
+                entry._matchCandidates = [];
+                entry.name = entry._rawName;
+                entry._found = false;
+            });
+            finish(true);
+        };
         ok.onclick = () => {
             selects.forEach(({ entry, sel }) => {
                 const chosen = sel.value;
@@ -1650,6 +1733,7 @@ function mplChooseLoraMatches(matches) {
             finish(true);
         };
         row.appendChild(cancel);
+        row.appendChild(skip);
         row.appendChild(ok);
         box.append(head, msg, list, row);
         ["pointerdown", "mousedown", "click", "dblclick", "wheel"].forEach(ev => {
@@ -1704,6 +1788,327 @@ function mplParseLoraString(text, options) {
         });
     }
     return out;
+}
+
+// ===== 从图片元数据 / 工作流 JSON 里抽 LoRA（用于「LORA 串导入」）=====
+// 参考 ComfyMediaViewer 的解析口径：按节点类型、槽位字段、<lora:…> 标签三条路走，
+// 只收「真的启用」的槽位，最后统一成 <lora:名称:模型权重:CLIP权重>。
+const MPL_LORA_FILE_RE = /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i;
+const MPL_LORA_PLACEHOLDERS = ["none", "null", "nil", "undefined", "nan", "-", ""];
+
+function mplNumOrNull(value) {
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
+    if (typeof value === "string" && value.trim() !== "") {
+        const n = parseFloat(value);
+        return Number.isFinite(n) ? n : null;
+    }
+    return null;
+}
+
+function mplIsRealLoraName(value) {
+    const s = String(value == null ? "" : value).trim();
+    return !!s && MPL_LORA_PLACEHOLDERS.indexOf(s.toLowerCase()) < 0;
+}
+
+function mplLoraSlotOn(obj) {
+    for (const key of ["on", "enabled", "active", "switch"]) {
+        if (!(key in obj)) continue;
+        const v = obj[key];
+        if (v === false || v === 0) return false;
+        if (typeof v === "string" && /^(false|0|off|no)$/i.test(v.trim())) return false;
+    }
+    // WeiLin 堆 / 部分堆叠节点用 hidden=true 表示「在堆里但没生效」
+    const hidden = obj.hidden;
+    if (hidden === true || hidden === 1) return false;
+    if (typeof hidden === "string" && /^(true|1|yes|on)$/i.test(hidden.trim())) return false;
+    return true;
+}
+
+function mplLoraEntryFromObject(obj) {
+    if (!obj || typeof obj !== "object") return null;
+    // WeiLin 堆的 lora 是带扩展名的完整路径，name 只是去扩展名的显示名，优先用 lora
+    const rawName = obj.lora || obj.lora_name || obj.loraName || obj.name;
+    if (!mplIsRealLoraName(rawName)) return null;
+    if (!mplLoraSlotOn(obj)) return null;
+    const weight = mplNumOrNull(obj.strength_model != null ? obj.strength_model
+        : obj.strengthModel != null ? obj.strengthModel
+        : obj.strength != null ? obj.strength
+        : obj.weight != null ? obj.weight : obj.weight_model);
+    const clip = mplNumOrNull(obj.strength_clip != null ? obj.strength_clip
+        : obj.strengthClip != null ? obj.strengthClip
+        : obj.text_encoder_weight != null ? obj.text_encoder_weight
+        : obj.textEncoderWeight != null ? obj.textEncoderWeight
+        : obj.clipWeight != null ? obj.clipWeight : obj.clip_weight);
+    // 别名：lora 字段常被写成占位名（如 --preview），真正的模型名在 display_name 里
+    const alt = [];
+    ["display_name", "displayName", "name"].forEach((key) => {
+        const v = obj[key];
+        if (typeof v === "string" && v.trim() && v.trim() !== String(rawName).trim()) alt.push(v.trim());
+    });
+    return { name: String(rawName).trim(), weight, clipWeight: clip, alt };
+}
+
+function mplLoraTagsInText(text) {
+    const out = [];
+    if (typeof text !== "string" || !text) return out;
+    const re = /<lora:([^:>]+)(?::([^:>]+))?(?::([^:>]+))?>/gi;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        const name = String(m[1] || "").trim();
+        if (!mplIsRealLoraName(name)) continue;
+        out.push({ name, weight: mplNumOrNull(m[2]), clipWeight: mplNumOrNull(m[3]) });
+    }
+    return out;
+}
+
+function mplLoraStackEntries(value, sink) {
+    if (typeof value === "string") {
+        const s = value.trim();
+        if (!s.startsWith("[") && !s.startsWith("{")) return;
+        try { value = JSON.parse(s); } catch (e) { return; }
+    }
+    if (Array.isArray(value)) {
+        value.forEach((item) => { const e = mplLoraEntryFromObject(item); if (e) sink(e); });
+        return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value.__value__)) mplLoraStackEntries(value.__value__, sink);
+    if (Array.isArray(value.folders)) {
+        value.folders.forEach((folder) => {
+            if (folder && Array.isArray(folder.loras)) mplLoraStackEntries(folder.loras, sink);
+        });
+    }
+    if (Array.isArray(value.loras)) mplLoraStackEntries(value.loras, sink);
+}
+
+// API 格式（prompt）：每个节点 class_type + inputs
+function mplLorasFromApiPrompt(prompt) {
+    const out = [];
+    if (!prompt || typeof prompt !== "object" || Array.isArray(prompt)) return out;
+    for (const node of Object.values(prompt)) {
+        if (!node || typeof node !== "object" || Array.isArray(node)) continue;
+        const ct = String(node.class_type || "").toLowerCase();
+        const inputs = node.inputs && typeof node.inputs === "object" ? node.inputs : {};
+        const isLoraNode = ct.indexOf("lora") >= 0 && ct.indexOf("trigger") < 0;
+        if (isLoraNode) {
+            ["loras", "lora_stack", "lora_list", "lora串", "lora_data"].forEach((key) => {
+                if (key in inputs) mplLoraStackEntries(inputs[key], (e) => out.push(e));
+            });
+            // WeiLinPromptUI 的 Lora 堆：lora_str 是真正生效的清单（hidden=true 表示没启用的），
+            // temp_lora_str 是编辑器里的完整堆（含未启用副本），只在 lora_str 为空时兜底
+            if ("lora_str" in inputs) {
+                const active = [];
+                mplLoraStackEntries(inputs.lora_str, (e) => active.push(e));
+                if (active.length) {
+                    active.forEach((e) => out.push(e));
+                } else if ("temp_lora_str" in inputs) {
+                    mplLoraStackEntries(inputs.temp_lora_str, (e) => out.push(e));
+                }
+            } else if ("temp_lora_str" in inputs) {
+                mplLoraStackEntries(inputs.temp_lora_str, (e) => out.push(e));
+            }
+            Object.keys(inputs).forEach((key) => {
+                const val = inputs[key];
+                if (/^lora(_\d+)?$/i.test(key) && val && typeof val === "object") {
+                    const e = mplLoraEntryFromObject(val);
+                    if (e) out.push(e);
+                }
+            });
+            const slots = {};
+            Object.keys(inputs).forEach((key) => {
+                const val = inputs[key];
+                const m = /^lora_name(_\d+)?$/i.exec(key);
+                if (m && typeof val === "string") {
+                    if (!mplIsRealLoraName(val)) return;
+                    const sfx = m[1] || "";
+                    const on = inputs["lora_switch" + sfx] != null ? inputs["lora_switch" + sfx]
+                        : inputs["switch" + sfx] != null ? inputs["switch" + sfx] : inputs["enabled" + sfx];
+                    if (on === false || (typeof on === "string" && /^(false|0|off)$/i.test(on.trim()))) return;
+                    out.push({
+                        name: val.trim(),
+                        weight: mplNumOrNull(inputs["strength_model" + sfx]),
+                        clipWeight: mplNumOrNull(inputs["strength_clip" + sfx]),
+                    });
+                    return;
+                }
+                const dm = /^loras?\.(\d+)\.(lora_name|name|strength|strength_model|strength_clip|enabled|on)$/i.exec(key);
+                if (dm) {
+                    slots[dm[1]] = slots[dm[1]] || {};
+                    slots[dm[1]][dm[2].toLowerCase()] = val;
+                }
+            });
+            Object.keys(slots).forEach((idx) => {
+                const e = mplLoraEntryFromObject(slots[idx]);
+                if (e) out.push(e);
+            });
+        }
+        // 提示词/语法槽位里的 <lora:…>：只扫 lora 相关键与文本编码节点的 text
+        Object.keys(inputs).forEach((key) => {
+            const val = inputs[key];
+            if (typeof val !== "string" || val.indexOf("<lora:") < 0) return;
+            const keyLooksLora = /lora|lyco|wlr/i.test(key);
+            const nodeLooksText = ct.indexOf("textencode") >= 0 || ct.indexOf("prompt") >= 0 || ct.indexOf("clip") >= 0;
+            if (!keyLooksLora && !nodeLooksText) return;
+            mplLoraTagsInText(val).forEach((e) => out.push(e));
+        });
+    }
+    return out;
+}
+
+// UI 格式（workflow）：nodes[].type + widgets_values
+// 顺便算一遍「哪些节点真的接进了采样链」：静音(2)/忽略旁路(4) 的节点不生效，
+// 没接进采样器的 LoRA 节点也等于白加，都不该被导入。
+function mplWorkflowReachable(wf) {
+    const nodes = Array.isArray(wf && wf.nodes) ? wf.nodes : [];
+    const links = Array.isArray(wf && wf.links) ? wf.links : [];
+    if (!nodes.length || !links.length) return null;
+    const byId = new Map();
+    nodes.forEach((n) => { if (n && n.id != null) byId.set(String(n.id), n); });
+    const incoming = new Map();
+    let validLinks = 0;
+    links.forEach((l) => {
+        if (!Array.isArray(l) || l.length < 5) return;
+        const src = String(l[1]), dst = String(l[3]);
+        if (!incoming.has(dst)) incoming.set(dst, []);
+        incoming.get(dst).push(src);
+        validLinks += 1;
+    });
+    // 连线格式认不出（老版本对象形态等）时不做连通性判断，宁可多读也别漏读
+    if (!validLinks) return null;
+    const starts = nodes
+        .filter((n) => n && n.id != null && n.mode !== 2 && n.mode !== 4 && /sampler/i.test(String(n.type || "")))
+        .map((n) => String(n.id));
+    if (!starts.length) return null;
+    const seen = new Set();
+    const stack = starts.slice();
+    while (stack.length) {
+        const id = stack.pop();
+        if (seen.has(id)) continue;
+        const node = byId.get(id);
+        if (!node) continue;
+        if (node.mode === 4) {
+            // 忽略（旁路）：自己不生效，但上游仍然串过去
+            (incoming.get(id) || []).forEach((src) => { if (!seen.has(src)) stack.push(src); });
+            continue;
+        }
+        if (node.mode === 2) continue; // 静音：链路断在这里
+        seen.add(id);
+        (incoming.get(id) || []).forEach((src) => { if (!seen.has(src)) stack.push(src); });
+    }
+    return seen;
+}
+
+function mplLorasFromWorkflow(wf) {
+    const out = [];
+    if (!wf || typeof wf !== "object" || !Array.isArray(wf.nodes)) return out;
+    const reachable = mplWorkflowReachable(wf);
+    const looksLikeFile = (s) => MPL_LORA_FILE_RE.test(String(s).trim());
+    const walk = (val) => {
+        if (typeof val === "string") {
+            const s = val.trim();
+            if (s.startsWith("[") || s.startsWith("{")) {
+                let parsed = null;
+                try { parsed = JSON.parse(s); } catch (e) { parsed = null; }
+                if (parsed) { walk(parsed); return; }
+            }
+            mplLoraTagsInText(val).forEach((e) => out.push(e));
+            return;
+        }
+        if (Array.isArray(val)) {
+            for (let i = 0; i < val.length; i++) {
+                const item = val[i];
+                if (item && typeof item === "object") {
+                    if (Array.isArray(item.loras) || Array.isArray(item.folders)) { walk(item); continue; }
+                    const e = mplLoraEntryFromObject(item);
+                    if (e) out.push(e); else walk(item);
+                    continue;
+                }
+                if (typeof item === "string") {
+                    const s = item.trim();
+                    if (s.startsWith("{") || s.startsWith("[")) { walk(item); continue; }
+                }
+                if (typeof item !== "string" || !mplIsRealLoraName(item)) continue;
+                const weight = mplNumOrNull(val[i + 1]);
+                if (!looksLikeFile(item) && weight === null) continue;
+                if (typeof val[i - 1] === "boolean" && val[i - 1] === false) continue;
+                const clip = mplNumOrNull(val[i + 2]);
+                out.push({ name: item.trim(), weight, clipWeight: clip });
+                i += clip !== null ? 2 : weight !== null ? 1 : 0;
+            }
+            return;
+        }
+        if (val && typeof val === "object") Object.values(val).forEach(walk);
+    };
+    wf.nodes.forEach((node) => {
+        if (!node || typeof node !== "object") return;
+        // 静音 / 忽略（旁路）的节点不生效，别导入它的 LoRA
+        if (node.mode === 2 || node.mode === 4) return;
+        const type = String(node.type || "").toLowerCase();
+        if (type.indexOf("lora") < 0 || type.indexOf("trigger") >= 0) return;
+        const isWeiLin = /weilin/i.test(type);
+        if (isWeiLin) {
+            // WeiLinPromptUI 的 Lora 堆：widgets_values[0]=lora_str（生效清单）、[1]=temp_lora_str
+            // （编辑器完整堆，含未启用副本），只认前者，前者为空才退回后者
+            const wv = node.widgets_values;
+            if (Array.isArray(wv)) {
+                for (const cand of [wv[0], wv[1]]) {
+                    if (typeof cand !== "string" || !cand.trim()) continue;
+                    const list = [];
+                    mplLoraStackEntries(cand, (e) => list.push(e));
+                    if (list.length) {
+                        list.forEach((e) => out.push(e));
+                        break;
+                    }
+                }
+            } else if (typeof wv === "string") {
+                mplLoraStackEntries(wv, (e) => out.push(e));
+            }
+            return;
+        }
+        // 没接进采样链的 LoRA 节点也不导入；独立节点（LoraManager 等）放行
+        if (reachable && node.id != null && !/manager/i.test(type) && !reachable.has(String(node.id))) return;
+        walk(node.widgets_values);
+    });
+    return out;
+}
+
+function mplLorasFromJsonText(text) {
+    let data = null;
+    try { data = JSON.parse(String(text || "")); } catch (e) { return []; }
+    return mplMergeLoraEntries([].concat(mplLorasFromApiPrompt(data), mplLorasFromWorkflow(data)));
+}
+
+function mplMergeLoraEntries(list) {
+    const seen = new Map();
+    (list || []).forEach((e) => {
+        if (!e || !mplIsRealLoraName(e.name)) return;
+        const key = String(e.name).toLowerCase();
+        if (!seen.has(key)) {
+            seen.set(key, {
+                name: String(e.name).trim(), weight: e.weight, clipWeight: e.clipWeight,
+                alt: Array.isArray(e.alt) ? e.alt.slice() : [],
+            });
+            return;
+        }
+        const cur = seen.get(key);
+        if (cur.weight === null && e.weight !== null) cur.weight = e.weight;
+        if (cur.clipWeight === null && e.clipWeight !== null) cur.clipWeight = e.clipWeight;
+        if (Array.isArray(e.alt)) e.alt.forEach((a) => { if (cur.alt.indexOf(a) < 0) cur.alt.push(a); });
+    });
+    return Array.from(seen.values());
+}
+
+// 统一输出 <lora:名称:模型权重:CLIP权重>，两位小数；没有 CLIP 权重时跟随模型权重
+function mplFormatLoraString(entries) {
+    const fix = (v) => Number(Math.max(-10, Math.min(10, v))).toFixed(2);
+    return (entries || []).map((e) => {
+        const wNum = mplNumOrNull(e.weight);
+        const cNum = mplNumOrNull(e.clipWeight);
+        const weight = wNum === null ? 1 : wNum;
+        const clip = cNum === null ? weight : cNum;
+        const name = String(e.name || "").replace(/[<>:]/g, "").replace(/\\/g, "/").trim();
+        return `<lora:${name}:${fix(weight)}:${fix(clip)}>`;
+    }).join(" ");
 }
 
 // 唯一的「是否启用」判定：只有显式 false / 0 / "false" 等才算停用，缺省一律启用。
@@ -2616,13 +3021,14 @@ function mplClearLoraPreview() {
 const MPL_I18N_EN = {
     "添加": "Add",
     "群组": "Group",
-    "空群组": "Empty Group",
+    "空预设": "Empty Preset",
     "下载": "Download",
     "信息下载": "Info Download",
     "颜色": "Colors",
     "设置": "Settings",
     "预设分类": "Preset categories",
-    "收藏夹": "Favorites",
+    "LORA收藏夹": "LoRA Favorites",
+    "LORA串导入": "LoRA String Import",
     "触发词总开关：": "Trigger master: ",
     "开": "ON",
     "关": "OFF",
@@ -3447,10 +3853,10 @@ app.registerExtension({
                 };
                 footer.append(
                     createBtn("plus", mplT("添加"), "mpl-btn-add", () => this.showAddLoraModal()),
-                    createBtn("folderPlus", mplT("空群组"), "mpl-btn-preset", () => this.addFolder()),
+                    createBtn("paste", "LORA串导入", "mpl-btn-lorastring", () => this.showLoraStringModal()),
+                    createBtn("folderPlus", mplT("空预设"), "mpl-btn-preset", () => this.addFolder()),
                     createBtn("download", mplT("信息下载"), "mpl-btn-metadata", () => this.showBatchMetadataModal()),
                     createBtn("refresh", "一键补全", "mpl-btn-metadata", () => this.fetchAllLoraMetadata()),
-                    createBtn("paste", "LORA串", "mpl-btn-lorastring", () => this.showLoraStringModal()),
                     createBtn("palette", mplT("颜色"), "mpl-btn-icon", () => this.showColorPresetModal()),
                     createBtn("settings", mplT("设置"), "mpl-btn-icon", () => this.showSettingsModal())
                 );
@@ -3613,7 +4019,7 @@ app.registerExtension({
                     return { sec, list };
                 };
                 const presets = mkSection(mplT("预设分类"), () => this._mplNewPresetCategory(), "新建预设分类");
-                const favors = mkSection(mplT("收藏夹"), () => this._mplNewFavoriteCollection(), "新建收藏夹");
+                const favors = mkSection(mplT("LORA收藏夹"), () => this._mplNewFavoriteCollection(), "新建收藏夹");
                 presets.sec.classList.add("mpl-side-section-presets");
                 favors.sec.classList.add("mpl-side-section-favors");
                 presets.list.addEventListener("dragover", (e) => e.preventDefault());
@@ -4198,6 +4604,26 @@ app.registerExtension({
                 tip.style.cssText = "color:#929ca9;font-size:12px;line-height:1.5;";
                 body.appendChild(tip);
 
+                // 拖入 / 选择带 LoRA 信息的图片或工作流 JSON，自动填成 <lora:名称:模型权重:CLIP权重>
+                const drop = document.createElement("div");
+                drop.className = "mpl-lorastring-drop";
+                drop.style.cssText = "display:flex;align-items:center;gap:12px;padding:18px 18px;min-height:88px;box-sizing:border-box;border:2px dashed rgba(108,140,255,.55);border-radius:10px;background:#1b1d27;color:#9aa3b2;font-size:12px;line-height:1.5;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s;";
+                const dropIcon = document.createElement("span");
+                dropIcon.textContent = "⇪";
+                dropIcon.style.cssText = "font-size:28px;color:#8b9bff;line-height:1;";
+                const dropText = document.createElement("span");
+                dropText.textContent = "拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件";
+                dropText.style.cssText = "flex:1;min-width:0;font-size:14px;font-weight:700;color:#e7ebfa;line-height:1.6;letter-spacing:.2px;";
+                const dropStatus = document.createElement("span");
+                dropStatus.style.cssText = "color:#9aa3b2;font-size:12px;font-weight:600;white-space:nowrap;";
+                drop.append(dropIcon, dropText, dropStatus);
+                const fileInput = document.createElement("input");
+                fileInput.type = "file";
+                fileInput.multiple = true;
+                fileInput.accept = ".png,.webp,.jpg,.jpeg,.json,image/png,image/webp,image/jpeg,application/json";
+                fileInput.style.display = "none";
+                body.append(drop, fileInput);
+
                 const ta = document.createElement("textarea");
                 ta.style.cssText = "width:100%;height:108px;resize:vertical;background:#15161c;border:1px solid #3b3d49;border-radius:8px;color:#dfe3f2;font:12px/1.6 Consolas,monospace;padding:10px;box-sizing:border-box;";
                 ta.placeholder = "<lora:wlop_c1-st4000:0.40:0.40> <lora:light_c1-st2000:0.40:1.00>";
@@ -4286,6 +4712,94 @@ app.registerExtension({
                 ta.addEventListener("input", parseAndRender);
                 parseAndRender();
 
+                // —— 拖入/选择文件 → 解析出 LoRA 串 ——
+                const entriesFromFile = async (file) => {
+                    const fname = String(file.name || "");
+                    if (/\.json$/i.test(fname) || file.type === "application/json") {
+                        const text = await file.text();
+                        const entries = mplLorasFromJsonText(text);
+                        if (!entries.length) throw new Error("JSON 里没找到 LoRA 节点或 <lora:…> 标签");
+                        return entries;
+                    }
+                    const resp = await fetch("/malora/lora/string/media_meta", { method: "POST", body: file });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!data.success) throw new Error(data.error || "读取图片元数据失败");
+                    const entries = [];
+                    [data.prompt, data.workflow].forEach((t) => {
+                        if (t) entries.push(...mplLorasFromJsonText(t));
+                    });
+                    if (data.parameters) entries.push(...mplLoraTagsInText(data.parameters));
+                    if (!entries.length) throw new Error("图里有生成参数，但没找到 LoRA");
+                    return entries;
+                };
+                const applyFiles = async (files) => {
+                    const list = Array.from(files || []).filter(Boolean);
+                    if (!list.length) return;
+                    dropStatus.textContent = "解析中…";
+                    const collected = [];
+                    const errors = [];
+                    for (const file of list) {
+                        try {
+                            collected.push(...await entriesFromFile(file));
+                        } catch (e) {
+                            errors.push(`${file.name || "文件"}：${(e && e.message) || e}`);
+                        }
+                    }
+                    const merged = mplMergeLoraEntries(collected);
+                    if (!merged.length) {
+                        dropStatus.textContent = "";
+                        void mplAlert(errors.length ? errors.join("\n") : "没找到 LoRA 信息");
+                        return;
+                    }
+                    // 先按本机文件归一一次：不同目录别名（krea2\ 与 Krea2专用\）指向同一个
+                    // 本地文件时合并成一条，textarea 里的条数和下面「解析到 N 个」保持一致。
+                    // 占位名（--preview 这类）再退到 display_name 别名去找本地文件。
+                    const resolved = mplMergeLoraEntries(merged.map((e) => {
+                        const tries = [e.name].concat(Array.isArray(e.alt) ? e.alt : []).filter(Boolean);
+                        let picked = null;
+                        for (const cand of tries) {
+                            let r = null;
+                            try { r = mplResolveLoraFileName(cand); } catch (err) { r = null; }
+                            if (r && (r.found || (r.candidates && r.candidates.length))) {
+                                picked = { name: r.found ? r.name : cand, score: r.found ? 1 : 0 };
+                                break;
+                            }
+                        }
+                        return { name: (picked && picked.name) || e.name, weight: e.weight, clipWeight: e.clipWeight };
+                    }));
+                    ta.value = mplFormatLoraString(resolved);
+                    if (nameInput.dataset.mplAuto !== "0" && list.length === 1) {
+                        nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || "LORA串";
+                    }
+                    parseAndRender();
+                    dropStatus.textContent = `已解析 ${resolved.length} 个`;
+                    if (errors.length) void mplAlert(errors.join("\n"));
+                };
+                const setDropActive = (on) => {
+                    drop.style.borderColor = on ? "#8ea2ff" : "rgba(108,140,255,.55)";
+                    drop.style.background = on ? "#26304d" : "#1b1d27";
+                    drop.style.boxShadow = on ? "0 0 0 3px rgba(108,140,255,.28) inset" : "none";
+                };
+                drop.addEventListener("click", () => fileInput.click());
+                nameInput.addEventListener("input", () => { nameInput.dataset.mplAuto = "0"; });
+                fileInput.addEventListener("change", () => {
+                    const files = Array.from(fileInput.files || []);
+                    fileInput.value = "";
+                    void applyFiles(files);
+                });
+                ["dragenter", "dragover"].forEach((ev) => {
+                    drop.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); setDropActive(true); });
+                });
+                ["dragleave", "dragend"].forEach((ev) => {
+                    drop.addEventListener(ev, (e) => { e.preventDefault(); setDropActive(false); });
+                });
+                drop.addEventListener("drop", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDropActive(false);
+                    void applyFiles(e.dataTransfer && e.dataTransfer.files);
+                });
+
                 const btns = document.createElement("div");
                 btns.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap;";
                 const mkBtn = (text, primary, fn) => {
@@ -4316,11 +4830,11 @@ app.registerExtension({
                     this.loraData.folders.push({ name: presetName, loras: items });
                     this.renderEmbeddedList(); this.updateWidget();
                 };
-                btns.appendChild(mkBtn("取消", false, () => overlay.remove()));
+                btns.appendChild(mkBtn("取消", false, () => close()));
                 btns.appendChild(mkBtn("加入节点", true, async () => {
                     const items = await collect(); if (!items) return;
                     addToNode(nameInput.value.trim() || "LORA串", items);
-                    overlay.remove();
+                    close();
                 }));
                 body.appendChild(btns);
                 dlg.append(head, body);
@@ -4329,11 +4843,16 @@ app.registerExtension({
                 this.makeDialogDraggable(dlg, head);
                 ["pointerdown", "pointerup", "mousedown", "mouseup"].forEach(ev =>
                     dlg.addEventListener(ev, e => e.stopPropagation()));
-                overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
-                const onKey = (e) => {
-                    if (e.key === "Escape") { overlay.remove(); document.removeEventListener("keydown", onKey); }
+                // 只有「取消」「加入节点」「Esc」关窗；点画布空白 / 弹窗外不关，
+                // 免得编辑途中手滑点空把已经填好的内容弄丢。
+                const close = () => {
+                    document.removeEventListener("keydown", onKey, true);
+                    overlay.remove();
                 };
-                document.addEventListener("keydown", onKey);
+                const onKey = (e) => {
+                    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+                };
+                document.addEventListener("keydown", onKey, true);
                 setTimeout(() => { try { ta.focus(); } catch (e) {} }, 100);
             };
 
@@ -5235,6 +5754,12 @@ app.registerExtension({
                     .mpl-footer button svg { flex: 0 0 auto !important; }
                     .mpl-footer button span {
                         overflow: hidden; text-overflow: ellipsis;
+                    }
+                    /* 底部按钮挤不下时（窄节点）隐掉图标、收紧内边距，保证 7 个按钮的文字完整 */
+                    .mpl-footer { container-type: inline-size; }
+                    @container (max-width: 780px) {
+                        .mpl-footer button svg { display: none !important; }
+                        .mpl-footer button { font-size: 11.5px !important; padding-left: 4px !important; padding-right: 4px !important; gap: 0 !important; }
                     }
                     /* 大图预览遮罩圆角 */
                     .mpl-img-preview-overlay { background: rgba(10,11,16,0.82) !important; }
@@ -6575,6 +7100,7 @@ app.registerExtension({
 
                 const drag = (e) => {
                     if (!isDragging) return;
+                    if (!dialog.isConnected) { dragEnd(); return; }
 
                     e.preventDefault();
 
@@ -6654,10 +7180,13 @@ app.registerExtension({
 
                 titleBar.addEventListener("mousedown", dragStart);
                 titleBar.addEventListener("touchstart", dragStart);
-                document.addEventListener("mousemove", drag);
-                document.addEventListener("touchmove", drag);
-                document.addEventListener("mouseup", dragEnd);
-                document.addEventListener("touchend", dragEnd);
+                // 用 window 的捕获阶段监听：弹窗内部会对 mousedown/mouseup 做 stopPropagation
+                // （防止事件漏到画布），绑在 document 冒泡阶段会收不到 mouseup，导致拖拽松手后
+                // isDragging 一直是 true、窗口跟着鼠标跑。捕获阶段先于目标的 stopPropagation 执行。
+                window.addEventListener("mousemove", drag, true);
+                window.addEventListener("touchmove", drag, true);
+                window.addEventListener("mouseup", dragEnd, true);
+                window.addEventListener("touchend", dragEnd, true);
                 return () => {
                     isDragging = false;
                     titleBar.removeEventListener("mousedown", dragStart);
@@ -10425,42 +10954,8 @@ app.registerExtension({
                     }, false, 'download');
                 }
                 mkItem("在 Civitai 打开", () => {
-                    if (lora && lora.name) this.openLoraCivitai(lora.name);
+                    this.openLoraCivitai(lora && lora.name);
                 }, false, 'link');
-                // 本机有图、LM 那行却空着（或只存了远程链接）时，把图登记进 LM
-                mkItem("同步封面到 LoRA Manager", async () => {
-                    try {
-                        const resp = await api.fetchApi("/malora/previews/repair", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ kind: "lora" })
-                        });
-                        const data = await resp.json().catch(() => ({}));
-                        if (!resp.ok) {
-                            mplFlash("补封面没启动：" + ((data && data.error) || ("HTTP " + resp.status)), 4000);
-                            return;
-                        }
-                        mplFlash("开始补封面（后台进行）");
-                        const poll = async () => {
-                            try {
-                                const st = await (await api.fetchApi("/malora/previews/repair/status")).json();
-                                if (st && st.running) {
-                                    mplFlash(`补封面中 ${st.done}/${st.total}`, 3000);
-                                    setTimeout(poll, 2500);
-                                } else {
-                                    mplFlash(`补封面完成：成功 ${st ? st.ok : 0}，失败 ${st ? st.fail : 0}`, 4000);
-                                    mplThumbDropNulls();
-                                    mplNotifyPreviewUpdated(null);
-                                    this.renderEmbeddedList();
-                                    this.updateWidget();
-                                }
-                            } catch (e) { /* 忽略轮询错误 */ }
-                        };
-                        setTimeout(poll, 2000);
-                    } catch (e) {
-                        mplFlash("补封面失败：" + (e && e.message ? e.message : e), 4000);
-                    }
-                }, false, 'download');
                 mkItem("颜色设置", () => {
                     this.showLoraColorModal(lora);
                 }, false, 'palette');

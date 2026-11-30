@@ -8,22 +8,26 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.15
+
+- LoRA string import accepts a dropped image or workflow and fills in `<lora:name:model:clip>`, WeiLin stacks included
+- Missing files are matched by filename with the name's leading part weighted higher; near matches open a picker to confirm or keep the original
+
 ### 1.0.14
 
 - Fresh installs start in text view: the model list opens as plain names, and thumbnail view is remembered once you switch to it. The image picker (LoadImage) still defaults to thumbnails
 - With no MA loader on the canvas, the top-bar "LoRA models" dialog is no longer read-only: its footer button creates a loader node in the middle of the view, and the LoRAs you selected are added to that new node
 - The top-bar M menu now closes when you click empty canvas
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.13)</summary>
+
 ### 1.0.13
 
 - Text-view hover preview works again; models with no cover show nothing instead of an empty box
 - Base models accept a hand-picked cover, and the gallery card updates the moment the cover changes
 - Only base-model / LoRA pickers offer thumbnail view; other model lists stay in text view, and node menus open without a delay
-
-### 1.0.12
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.11)</summary>
 
 ### 1.0.11
 
@@ -142,6 +146,12 @@ Every LoRA is a row with a thumbnail, weight slider, note field, trigger-word bu
 - Drop a row onto a folder to move it inside; drop it on empty list space to move it back out
 - **Ignore a group**: its LoRAs stop participating in loading while each row keeps its own enable state. Un-ignore and everything comes back exactly as before. Ignored groups also do not take part in *Group* / *Extra group* operations
 
+### LoRA string import (image / workflow)
+
+Drop a generated image (PNG / WebP / JPG) or a workflow `.json` into the import dialog and the `<lora:name:model:clip>` string is filled in automatically — WeiLin LoRA stacks included, muted / bypassed / unconnected LoRA nodes skipped. Names that are not on disk are matched against your LoRA folder with the leading part of the filename weighted far higher; near matches open a picker where you can pick a local file, keep the original name, or skip matching entirely.
+
+<img src="docs/preview-lora-string.png" width="520" alt="LoRA string import dialog">
+
 ### Presets and favorites
 
 The left sidebar holds presets (multi-LoRA snapshots) and favorite collections. Drag a preset or favorite into the right-hand list and it is inserted exactly where you drop it — no more "always appended to the bottom". Single click still appends to the end.
@@ -185,8 +195,6 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 ### Lora Manager integration (optional)
 
 When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
-
-If Lora Manager shows some models without a cover, right-click a LoRA row and use **"Sync covers to LoRA Manager"** — the plugin re-registers the image already on disk.
 
 ### Colors
 
