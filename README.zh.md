@@ -1,278 +1,279 @@
 # ComfyUI-lyw-MA-Loader
 
-ComfyUI 的独立可视化 LoRA 加载器：把 LoRA 编成群组、管理预设与收藏、抓取 Civitai 预览图与触发词，并可选与 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 互通。
+A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups, manage presets and favorites, fetch Civitai previews and trigger words, and optionally stay in sync with [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager).
 
-English: [README.md](README.md)
+中文说明：[README.md](README.md)
 
-## 更新介绍
+## Changelog
 
-这里只记录重要更新，颜色、文案等小改动不写入。
+Only notable changes are listed here; minor visual or text tweaks are omitted.
 
 ### 1.0.15
 
-- 「LORA 串导入」支持拖入图片或工作流，自动填好 `<lora:名称:模型权重:CLIP权重>`，含 WeiLin LoRA 堆
-- 本地缺文件时按文件名匹配，**名字开头权重更高**；近似项弹窗可确认或保持原名
+- LoRA string import accepts a dropped image or workflow and fills in `<lora:name:model:clip>`, WeiLin stacks included
+- Missing files are matched by filename with the name's leading part weighted higher; near matches open a picker to confirm or keep the original
 
 ### 1.0.14
 
-- 新装默认文本模式：模型列表第一次打开是纯文字，自己点过「缩略图模式」才会记住；选图（LoadImage）仍默认缩略图，因为那是挑图
-- 画布上没有 MA 加载器时，顶栏「LoRA 模型」弹窗不再是只读的：点底部按钮直接新建一个节点放在视口中央，已经选中的 LoRA 会一起加进这个新节点
-- 顶栏 M 菜单现在点空白画布就会关闭
+- Fresh installs start in text view: the model list opens as plain names, and thumbnail view is remembered once you switch to it. The image picker (LoadImage) still defaults to thumbnails
+- With no MA loader on the canvas, the top-bar "LoRA models" dialog is no longer read-only: its footer button creates a loader node in the middle of the view, and the LoRAs you selected are added to that new node
+- The top-bar M menu now closes when you click empty canvas
 
 <details>
-<summary>更早的版本（1.0.3 – 1.0.13）</summary>
+
+<summary>Earlier versions (1.0.3 – 1.0.13)</summary>
 
 ### 1.0.13
 
-- 文本模式悬停能正常出缩略图，没图的模型不再弹空框
-- 基础模型可以手动上传封面，换完封面画廊里的卡片立刻跟着换
-- 只有基础模型 / LoRA 的列表能切缩略图模式，其余目录固定文本；节点菜单也不再慢半拍
+- Text-view hover preview works again; models with no cover show nothing instead of an empty box
+- Base models accept a hand-picked cover, and the gallery card updates the moment the cover changes
+- Only base-model / LoRA pickers offer thumbnail view; other model lists stay in text view, and node menus open without a delay
 
 ### 1.0.11
 
-**Civitai 信息抓取更稳了**
+**More reliable Civitai lookups**
 
-- 修了「明明 C 站上有，却提示查不到」：访问方式不对，直连卡到超时就被判成没有
-- hash 查不到时按文件名搜同名模型页，命中会标「按名字匹配」供核对
-- 确实不在 C 站的模型会记下来跳过，批量「下载信息」不再反复空跑
+- Fixed the occasional "it exists on Civitai but the plugin can't find it": a direct connection stalled until timeout and was treated as a miss
+- When the hash misses, the plugin now searches Civitai by filename and matches the model page; hits are labelled "matched by name"
+- Models that genuinely are not on Civitai are recorded and skipped, so bulk downloads stop retrying them
 
-**基础模型卡片加了右键菜单**
+**Context menu on base-model cards**
 
-- 爬取信息（只抓这一条，抓完自动刷新卡片）
-- 在 Civitai 查看 / 打开所在文件夹 / 复制文件路径
+- Fetch info (single model, refreshes the card when done)
+- Open on Civitai / reveal the folder / copy the file path
 
 ### 1.0.10
 
-**拖动画布更顺**
+**Smoother canvas**
 
-- 去掉了两处拖住整个画布的模糊效果（拖图遮罩、画廊卡片名称条），拖拽和缩放不再掉帧
-- 节点不再每 600ms 自查一次布局，改成只在真正需要时（改尺寸、切换、载入工作流）才校正
+- Removed both full-canvas blur effects (drag-and-drop mask, gallery name bar), so panning and zooming no longer stutter
+- Nodes no longer re-check their layout every 600 ms; correction only happens when something actually changed (resize, toggle, workflow load)
 
-**预览图更轻更快**
+**Lighter, faster previews**
 
-- 列表行、编辑弹窗、悬停大图都改用小尺寸缩略图（72 / 272 / 320 像素），走插件自己的缓存，不再反复拉原图
-- 悬停预览更稳：滚动列表不会误关，换行也不会串到别人身上
+- List rows, the edit dialog and the hover preview now use small cached thumbnails (72 / 272 / 320 px) from the plugin's own cache instead of full-size images
+- Hover preview is more reliable: scrolling the list no longer closes it, and switching rows no longer leaks it onto a neighbour
 
-**列表滚动不再拖累画布**
+**List scrolling no longer repaints the canvas**
 
-- 面板内部滚动和重排只在面板内发生，不会再带着画布一起重画
+- Scrolling and reflow inside the panel stay inside the panel
 
-**新增「基础模型」页**
+**New "Base models" page**
 
-- 顶栏 M 图标点开：**基础模型 / LoRA 模型 / 设置** 三项。基础模型页能浏览所有 checkpoints、diffusion_models，按文件夹、排序、搜索，打开即聚焦搜索框，并记住上次停留的目录
-- 信息窗和 LoRA 那套一致：左边预览，右边文件名、位置（点一下就在资源管理器里定位到该模型）、Civitai 模型页按钮，备注可以直接改
-- 标题显示 Civitai 模型页名（比如「MOSS Image」），还没下载信息的就显示文件名
-- 只装本插件也能下载 Civitai 信息；装了 Lora Manager 的话，写入后立刻同步过去，两边名字、预览、备注一致
-- 批量「下载信息」只补真正缺的，Civitai 上查不到这条记录的（本地量化/合并版）会标出来并跳过，不再反复空跑
+- Click the M icon in the top bar: **Base models / LoRA models / Settings**. The base-model page lists every checkpoint and diffusion_model, with folders, sorting and search; it focuses the search box on open and remembers your last folder
+- The info dialog mirrors the LoRA one: preview on the left; file name, location (one click reveals the file in Explorer), a Civitai model-page button, and an editable note on the right
+- The title shows the Civitai model name (e.g. "MOSS Image"), falling back to the file name when no metadata has been downloaded yet
+- Metadata downloads work with this plugin alone; if Lora Manager is installed, changes are pushed to it immediately so names, previews and notes match in both UIs
+- Bulk "download info" only fetches what is really missing; files whose hash Civitai does not know (local quantized/merged builds) are flagged and skipped instead of retried forever
 
-**设置页**
+**Settings page**
 
-- 新增「是否启用画廊」开关，关掉后完全回到原生 LoRA 选择弹窗
+- New "enable gallery" toggle; turn it off to fall back to ComfyUI's native LoRA picker
 
-**顺手的小改进**
+**Small extras**
 
-- LoRA 行右键菜单在「爬取信息」下面加了「单独爬取」：选中多行时，只补右键这一条的信息和预览
+- The LoRA row context menu now has "Fetch this one" under "Fetch info": with several rows selected it fetches only the right-clicked LoRA's metadata and preview
 
 ### 1.0.9
 
-- LoRA 编辑弹窗新增预览缩略图，可点击或拖入图片上传/替换
-- 新节点默认使用滑条权重控件，并默认隐藏 CLIP 与推荐权重列
-- LoRA 行右键菜单新增「编辑信息」
-- 顶部工具栏新增 MA 按钮，用于打开添加/替换 LoRA 窗口；加入位置显示目标节点名，并提供仅顶部入口可用的跳转到节点按钮
-- 新增“加载时标题背景颜色”：未忽略且组内有启用 LoRA 时，群组标题栏背景使用单独颜色
+- The LoRA edit dialog now shows a preview thumbnail and supports click/drag image upload or replacement
+- New nodes default to the slider weight control with the CLIP and recommended-weight columns hidden
+- Added "Edit info" to the LoRA row context menu
+- Added a top toolbar MA button that opens the Add/Replace LoRA dialog, shows the target node name, and provides a jump-to-node button for topbar launches
+- Added a global header background color for groups that are not ignored and contain enabled LoRAs
 
 ### 1.0.8
 
-- LORA 串导入会忽略 krea2、k2、anima 等常见个人前缀，并容忍轻微文件名差异（含 1/i/I/l/L、0/o/O 识别差异）；近似匹配会弹窗选择本地候选
-- 替换 LoRA 时会重新同步新文件的触发词、备注和推荐权重，同时保留模型/CLIP 权重与启用状态
-- 拖动 LoRA 时，文件夹上/下边缘和文件夹之间更容易作为插入落点，文件夹头部中间仍然拖入组内
-- 文件夹忽略改为划掉的眼睛图标，并可在全局颜色里分别设置忽略时颜色和未忽略颜色
+- LORA string import now ignores common personal prefixes (krea2, k2, anima) and tolerates small filename differences, including OCR-confusable 1/i/I/l/L and 0/o/O; near matches open a picker with local candidates
+- Replacing a LoRA now resyncs trigger words, note, and recommended weight from the new file while keeping model/CLIP weights and enabled state
+- Dragging LoRAs now treats folder top/bottom edges and inter-folder gaps as easier insert targets, while the header center still drops into the folder
+- Folder ignore now uses a crossed-out eye icon and supports separate global colors for ignored and normal states
 
 ### 1.0.7
 
-- 兼容 ComfyUI 桌面端：预设、文件夹、权重和元数据操作中的原生 prompt/confirm/alert 全部改为页面内弹窗
+- Added ComfyUI Desktop compatibility by replacing native prompt/confirm/alert dialogs with in-page dialogs across presets, folders, weights, and metadata actions
 
 ### 1.0.5
 
-- 新增作者推荐权重：行内标签、一键补全统计与单击套用
-- 所有信息爬取入口都会检测并保存推荐权重，新添加的 LoRA 会继承已保存值
-- LoRA 信息窗口显示推荐权重；LORA 串导入同步触发词与推荐权重
-- 信息管理只列出「Civitai 有推荐、本地未保存」的待处理项，没有推荐权重的不再出现
-- 布局设置新增「隐藏推荐权重列」选项
+- Added author recommended weights: row badges, metadata refresh statistics, and one-click apply
+- Recommended weights are detected and saved from every metadata crawl path; newly added LoRAs inherit saved values
+- The LoRA info dialog shows recommended weight; LORA string imports sync trigger words and recommended weights
+- The metadata manager only lists LoRAs whose Civitai info has a recommendation but local info does not; items without one are skipped
+- Added a layout option to hide the recommended-weight column
 
 ### 1.0.4
 
-- 设置里新增预设与收藏的导入/导出
-- 触发词开关改为右键；多触发词可逐项屏蔽，按钮只预览已启用的词
-- 文件夹忽略改为独立眼睛按钮，左键标题改为折叠/展开
-- CLIP 权重支持跟随模型权重或独立自定义
-- 新增当前工作流全部 LoRA 的一键补全
-- 文件夹右键新增「保存为预设组」
-- LoRA 添加窗口新增目标群组选择
-- 新增布局守护，节点拉宽后内嵌面板不再被压窄
-- 布局设置新增「隐藏 CLIP 权重列」选项
+- Added preset and favorites export/import in Settings
+- Trigger-word toggling moved to right-click; multi-word triggers support per-word blocking and only enabled words are previewed
+- Folder ignore now uses a dedicated eye button; clicking the folder title collapses or expands it
+- Added CLIP weight follow/custom modes
+- Added one-click metadata refresh for all LoRAs in the current workflow
+- Added "Save as preset group" to the folder context menu
+- Added target-group selection in the Add LoRA dialog
+- Added a layout guard that keeps the embedded panel aligned with the node width
+- Added a layout option to hide the CLIP weight column
 
 ### 1.0.3
 
-- 首次发布到 ComfyUI Registry，包含群组、预设、Civitai 信息、Lora Manager 互通、颜色、链式输出和多语言等主要功能
+- Initial public ComfyUI Registry release with groups, presets, Civitai metadata, Lora Manager integration, colors, chaining and i18n
 
 </details>
 
-**主节点界面**
+**Main node UI**
 
-![lyw-MA加载器节点](docs/preview-node.png)
+![lyw-MA Loader node](docs/preview-node.png)
 
-**添加 / 替换 LoRA 弹窗**
+**Add / Replace LoRA dialog**
 
-![添加或替换 LoRA](docs/preview-lora-picker.png)
+![Add or Replace LoRA dialog](docs/preview-lora-picker.png)
 
-> 截图为中文界面。节点跟随系统语言：中文系统显示中文，其它系统显示英文。
+> The screenshots show the Chinese UI. The node follows the system language: Chinese systems show Chinese, every other system shows English.
 
-## 致谢
+## Credits
 
-本插件基于 [ComfyUI-ZML-Image](https://github.com/zml-w/ComfyUI-ZML-Image)（作者：[**zml-w**](https://github.com/zml-w)）、[ComfyUI-Magic-Assistant](https://github.com/shigjfg/ComfyUI-Magic-Assistant)（作者：[**shigjfg**](https://github.com/shigjfg)）修改开发，参考了 [ComfyUI-Lora-Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)（作者：[**willmiao**](https://github.com/willmiao)）。向各位原作者致谢，同时感谢群友 **you** 参与问题修复、新增功能并提供优化建议。
+This plugin is developed on top of [ComfyUI-ZML-Image](https://github.com/zml-w/ComfyUI-ZML-Image) (author: [**zml-w**](https://github.com/zml-w)) and [ComfyUI-Magic-Assistant](https://github.com/shigjfg/ComfyUI-Magic-Assistant) (author: [**shigjfg**](https://github.com/shigjfg)), and references [ComfyUI-Lora-Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) (author: [**willmiao**](https://github.com/willmiao)). Thanks to all the original authors, and to group friend **you** for contributing bug fixes, new features, and improvement suggestions.
 
-## 功能
+## Features
 
-### 可视化 LoRA 列表
+### Visual LoRA list
 
-每一行包含缩略图、权重滑条、备注输入、触发词按钮和启用开关。点击整行即可决定它是否参与加载，停用后整行变暗。权重、备注和触发词都会存进工作流，所以每个画布各自独立。
+Every LoRA is a row with a thumbnail, weight slider, note field, trigger-word button and an enable toggle. Click a row to include/exclude it from loading; the row is dimmed when disabled. Weights, notes and trigger words are stored in the workflow, so each canvas keeps its own setup.
 
-### 群组（文件夹）
+### Folders (groups)
 
-- 把选中的 LoRA 收进一个群组
-- 拖动行或群组标题右侧空白处即可自由排序，**松手位置就是落点**，会显示蓝色插入线
-- 把行拖到群组上即可移入组内；拖到列表空白处则移回根列表
-- **忽略群组**：组内 LoRA 不再参与加载，但每一行自己的勾选状态原样保留；取消忽略后完全恢复。被忽略的群组也不参与「组成文件夹 / 额外群组」
+- Group any selection of LoRAs into a folder
+- Drag a row or a folder title's blank area to reorder freely — the position under the mouse pointer is the exact drop position, with a blue insertion line
+- Drop a row onto a folder to move it inside; drop it on empty list space to move it back out
+- **Ignore a group**: its LoRAs stop participating in loading while each row keeps its own enable state. Un-ignore and everything comes back exactly as before. Ignored groups also do not take part in *Group* / *Extra group* operations
 
-### LORA 串导入（图片 / 工作流）
+### LoRA string import (image / workflow)
 
-把出图（PNG / WebP / JPG）或工作流 `.json` 拖进导入弹窗，就会自动填好 `<lora:名称:模型权重:CLIP权重>`：支持 WeiLin LoRA 堆，静音、旁路、没接进采样链的节点会被跳过。本地没有的名字会按文件名去 LoRA 目录里找，**名字开头**的权重远大于尾部备注；近似项会弹窗，让你选本地文件、保持原名或直接不匹配。
+Drop a generated image (PNG / WebP / JPG) or a workflow `.json` into the import dialog and the `<lora:name:model:clip>` string is filled in automatically — WeiLin LoRA stacks included, muted / bypassed / unconnected LoRA nodes skipped. Names that are not on disk are matched against your LoRA folder with the leading part of the filename weighted far higher; near matches open a picker where you can pick a local file, keep the original name, or skip matching entirely.
 
-<img src="docs/preview-lora-string.png" width="520" alt="LORA 串导入弹窗">
+<img src="docs/preview-lora-string.png" width="520" alt="LoRA string import dialog">
 
-### 预设与收藏
+### Presets and favorites
 
-左侧栏存放预设（多条 LoRA 的快照）和收藏夹。把预设或收藏拖到右侧列表，会精确插到你松开鼠标的位置，不再一律追加到末尾；单击条目仍然是追加到末尾。
+The left sidebar holds presets (multi-LoRA snapshots) and favorite collections. Drag a preset or favorite into the right-hand list and it is inserted exactly where you drop it — no more "always appended to the bottom". Single click still appends to the end.
 
-### 多选与批量操作
+### Multi-select and batch operations
 
-右键任意一行：
+Right-click any row to:
 
-| 操作      | 行为                  |
-| ------- | ------------------- |
-| 替换 LoRA | 更换模型文件，保留位置与设置      |
-| 复制 LoRA | 把选中行复制到根列表末尾        |
-| 组成文件夹   | 把选中行移入新群组（原位置清空）    |
-| 额外群组    | 把选中行复制进新群组，原条目保留    |
-| 爬取信息    | 批量抓取所选行的 Civitai 信息 |
-| 单独爬取    | 选中多行时，只抓取右键这一行的信息   |
-| 颜色设置    | 单行配色                |
-| 删除      | 删除该行                |
+| Action          | Behavior                                                              |
+| --------------- | --------------------------------------------------------------------- |
+| Replace LoRA    | Swap the model file, keep position and settings                       |
+| Duplicate LoRA  | Copy the selected rows to the end of the root list                    |
+| Group selection | Move the selected rows into a new folder (original positions cleared) |
+| Extra group     | Copy the selected rows into a new folder, originals untouched         |
+| Fetch info      | Batch-fetch Civitai metadata for the selection                        |
+| Fetch this one  | With multiple rows selected, fetch only the right-clicked row         |
+| Colors          | Per-row color settings                                                |
+| Delete          | Remove the row                                                        |
 
-### Civitai 信息与预览
+### Civitai metadata and previews
 
-触发词与预览图先按 SHA256 到 Civitai 查询，查不到再按文件名搜索同名模型页（这类命中会标注「按名字匹配」），结果保存到模型同目录（`<模型>.txt`、`<模型>.png/.jpg/.webp`）以及 `<模型>.metadata.json` 附属文件。内置信息管理弹窗支持：
+Trigger words and preview images are resolved by SHA256 against Civitai; when the hash misses, the plugin searches Civitai by filename and matches the model page (such hits are labelled **matched by name**). Results are saved next to the model file (`<model>.txt`, `<model>.png/.jpg/.webp`), together with a `<model>.metadata.json` sidecar. A built-in info manager can:
 
-- 按范围 / 文件夹 / 当前选择批量补全缺失信息
-- 重新检查来源、更新已有信息
-- **未找到来源**的条目单独归类，不混进补全结果
-- 确实不在 Civitai 上的模型会被记录下来，批量补全时直接跳过，不再反复请求
-- 遇到 Civitai 限流会自动暂停，避免反复撞墙
+- batch fill missing info for the whole scope, a folder, or the current selection
+- re-check sources, or update existing info
+- keep **not found** items in their own category instead of polluting the fill results
+- record models that genuinely are not on Civitai and skip them in later bulk runs
+- pause automatically when Civitai rate-limits the requests
 
-### 基础模型页
+### Base models page
 
-节点标题栏的 M 图标点开是个小菜单：**基础模型 / LoRA 模型 / 设置**。基础模型页会列出 `models` 下所有 checkpoint 和 diffusion_model：
+The M icon in the node title bar opens a small menu: **Base models / LoRA models / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
 
-- 缩略图网格、文件夹、排序、搜索框（打开就聚焦）
-- 记住上次停留的文件夹
-- 信息窗和 LoRA 那套一致：预览、文件名、位置（点一下在资源管理器里定位）、Civitai 模型页按钮、可编辑的备注
-- 下载过信息后标题显示 Civitai 模型页名，没有就显示文件名
-- 「下载信息」不用装 Lora Manager 也能用；装了的话结果会立刻推过去，两边一致
-- 卡片右键菜单：**爬取信息**（只抓这一条，抓完自动刷新）、在 Civitai 查看、打开所在文件夹、复制文件路径
+- grid of previews, folders, sorting, and a search box that is focused as soon as the page opens
+- remembers the folder you were in when you come back
+- an info dialog like the LoRA one: preview, file name, location (click to reveal the file in Explorer), a Civitai model-page button, and an editable note
+- the title is the Civitai model name once metadata is downloaded, otherwise the file name
+- "Download info" works standalone; with Lora Manager installed the result is pushed to it right away, so both UIs agree
+- per-card context menu: **Fetch info** (single model, refreshes the card when done), open on Civitai, reveal the folder, copy the file path
 
-### 与 Lora Manager 互通（可选）
+### Lora Manager integration (optional)
 
-安装了 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 时，复用它的 sidecar 格式和下载接口，两边显示的预览、标题、触发词保持一致；这里写进去的东西（包括基础模型和备注）会**立即推送**给它，不用再等它重扫。未安装则回退到插件自身的爬取，同样能下载预览图和触发词。
+When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
 
-### 颜色设置
+### Colors
 
-单条 LoRA 和单个文件夹都可设配色，每种都有两种模式：
+Per-LoRA and per-folder colors, each with two modes:
 
-- **跟随全局**：使用全局默认色，全局改动时一起变
-- **独立固定**：只用自己的颜色，不受全局改动影响
+- **Follow global** — the item uses the global default and changes with it
+- **Fixed** — the item keeps its own colors regardless of global changes
 
-所选模式随工作流保存。
+The chosen mode is stored with the workflow.
 
-### 链式输出
+### Chain output
 
-`lora串输出` 可以接到下一个加载器。整条链只有末端节点真正应用 LoRA，模型只打一次补丁。`触发词输出` 会输出实际加载成功的 LoRA 的合并触发词。
+`lora串输出` can be connected to another loader. Only the terminal loader applies LoRAs, so one model is patched once for the whole chain. Use `触发词输出` to emit the merged trigger words of the LoRAs that actually loaded.
 
-### 语言
+### Language
 
-节点标题、端口与弹窗跟随系统语言：`zh-*` 显示中文，其余一律英文。测试时可在浏览器控制台执行 `localStorage.setItem("MPL_LANG", "en")`（或 `"zh"`）强制切换。
+Node title, ports and dialogs follow the system language: `zh-*` systems show Chinese, everything else shows English. You can force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
 
-### 性能说明
+### Performance notes
 
-只有「启用且不在忽略群组内」的 LoRA 会被序列化进节点数据，停用和忽略的行完全不会送到后端。LoRA 张量按 `(路径, 权重)` 缓存，每次执行后释放未使用的条目，因此反复调权重不会累积占用。
+Only enabled LoRAs outside ignored groups are serialized into the node's stack. Disabled and ignored rows never reach the backend. LoRA tensors are cached by `(path, weight)` and unused entries are released after each run, so switching weights does not leak memory.
 
-### 顶栏图标（M）
+### Top-bar icon (M)
 
-顶栏 **M** 按钮 → **基础模型 / LoRA 模型 / 设置**，画布上没有节点也能用：点 LoRA 模型弹窗底部的按钮，会直接在视口中央新建一个节点，已选中的 LoRA 一起放进去。
+The **M** button opens **Base models / LoRA models / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
 
-<img src="docs/entry-m-menu.png" width="190" alt="顶栏 M 菜单"> <img src="docs/entry-base-models.png" width="380" alt="基础模型页">
+<img src="docs/entry-m-menu.png" width="190" alt="Top-bar M menu"> <img src="docs/entry-base-models.png" width="380" alt="Base models page">
 
-### 模型选择窗口
+### Model picker
 
-点模型控件打开的是列表窗口，顶部有目录按钮、搜索框和排序（名称 / 修改时间，正序 / 倒序）：
+Clicking a model widget opens a list window with folder tabs, a search box and sorting (name or modified time, ascending/descending):
 
-- **缩略图模式**：封面网格，选中项一圈细绿边
-- **文本模式**：只有名字，不请求图片，最快，新装默认；悬停浮出小封面，没图的模型什么都不弹
+- **Thumbnail view** — cover grid, thin green outline on the selected model
+- **Text view** — names only, no image requests: the fastest mode and the default for a fresh install; hovering a row shows a small cover, and models without one show nothing
 
-<img src="docs/view-thumb.png" width="330" alt="缩略图模式"> <img src="docs/view-text.png" width="330" alt="文本模式">
+<img src="docs/view-thumb.png" width="330" alt="Thumbnail view"> <img src="docs/view-text.png" width="330" alt="Text view">
 
-只有基础模型（Checkpoint / UNet）和 LoRA 能切这两种模式，CLIP、VAE、ControlNet、放大模型等固定文本。
+Only base-model (Checkpoint / UNet) and LoRA lists can switch between the two; CLIP, VAE, ControlNet, upscale and the rest stay in text view.
 
-## 安装
+## Installation
 
 ```bash
 cd ComfyUI/custom_nodes
 git clone https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader.git
 ```
 
-重启 ComfyUI，节点位于 **✨ Magic Assistant → lyw-MA加载器**。
+Restart ComfyUI. The node appears under **✨ Magic Assistant → lyw-MA Loader**.
 
-依赖：ComfyUI 自带的 `torch`、`numpy`、`Pillow` 即可；`opencv-python` 为可选项，仅用于从视频预览提取首帧。
+Requirements: ComfyUI with its bundled `torch`, `numpy` and `Pillow`. `opencv-python` is optional and only used to extract the first frame from video previews.
 
-## 快速上手
+## Quick start
 
-1. 添加 **lyw-MA加载器** 并连接 `model`
-2. 点底部「添加」加入 LoRA，或从左侧预设/收藏拖入
-3. 点行切换是否加载，行内调整权重与备注
-4. 右键行进行批量操作
-5. 想管基础模型：点节点标题栏的 **M** 图标 → **基础模型**（浏览、下信息、改备注）
-6. 需要触发词就接 `触发词输出`
+1. Add **lyw-MA Loader** and connect `model`.
+2. Click **Add** to append LoRAs, or drag presets/favorites from the sidebar.
+3. Click a row to toggle loading; adjust weight and note inline.
+4. Right-click a row for batch operations.
+5. To manage base models, click the **M** icon in the node title bar → **Base models** (browse, download info, edit notes).
+6. Optionally connect the trigger-word output to a text encoder.
 
-## 端口说明
+## Node reference
 
-| 端口        | 方向     | 说明               |
-| --------- | ------ | ---------------- |
-| `model`   | 输入     | 要打补丁的模型          |
-| `lora串接受` | 输入（可选） | 来自上游加载器的 LoRA 串  |
-| `model`   | 输出     | 打完补丁的模型          |
-| `触发词输出`   | 输出     | 已加载 LoRA 的合并触发词  |
-| `lora串输出` | 输出     | 交给下一个加载器的 LoRA 串 |
+| Port      | Direction        | Description                          |
+| --------- | ---------------- | ------------------------------------ |
+| `model`   | input            | Model to patch                       |
+| `lora串接受` | input (optional) | LoRA chain from an upstream loader   |
+| `model`   | output           | Patched model                        |
+| `触发词输出`   | output           | Merged trigger words of loaded LoRAs |
+| `lora串输出` | output           | LoRA chain for the next loader       |
 
-## 常见问题
+## Troubleshooting
 
-- **英文系统下节点标题仍是中文**：ComfyUI 在启动时缓存 `/i18n`，重启 ComfyUI 后强制刷新浏览器（Ctrl+Shift+R）
-- **排队时报 "Missing LoRA file(s)"**：工作流引用的模型已被删除，节点会在执行前校验
-- **预览图不显示**：先跑一次信息管理，或确认预览文件与模型放在同一目录
+- **Node title stays Chinese on an English system** — ComfyUI caches `/i18n` at startup; restart ComfyUI, then hard-refresh the browser (Ctrl+Shift+R).
+- **"Missing LoRA file(s)" on queue** — the workflow references a model that no longer exists; the node validates the stack before running.
+- **Preview not showing** — run the info manager once, or check that the preview file sits next to the model.
 
-## 参与
+## Contributing
 
-欢迎提 Issue 或 PR。
+Issues and pull requests are welcome.
 
 ---
 
-如果这个插件对你有帮助，欢迎点个 ⭐ **Star**，能让更多 ComfyUI 用户找到它。
+If this plugin helps you, please consider giving it a ⭐ **Star** — it helps other ComfyUI users find it.
