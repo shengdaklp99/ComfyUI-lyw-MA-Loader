@@ -10,20 +10,27 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.16
+
+- Top-bar M menu gains **LoRA string import**; when the canvas holds several loaders you can choose which one to add to
+- Sharper image parsing: LoRAs are read even from Civitai-Saver images that only store hashes; muted, bypassed or unconnected nodes are ignored
+- "Find missing LoRA links" shows up to 3 RED/Civitai candidates with a similarity score, 100% same-name hits highlighted, one click to open or copy
+- The import dialog remembers its position; links open in your default browser
+
 ### 1.0.15
 
 - LoRA string import accepts a dropped image or workflow and fills in `<lora:name:model:clip>`, WeiLin stacks included
 - Missing files are matched by filename with the name's leading part weighted higher; near matches open a picker to confirm or keep the original
+
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.14)</summary>
 
 ### 1.0.14
 
 - Fresh installs start in text view: the model list opens as plain names, and thumbnail view is remembered once you switch to it. The image picker (LoadImage) still defaults to thumbnails
 - With no MA loader on the canvas, the top-bar "LoRA models" dialog is no longer read-only: its footer button creates a loader node in the middle of the view, and the LoRAs you selected are added to that new node
 - The top-bar M menu now closes when you click empty canvas
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.13)</summary>
 
 ### 1.0.13
 
@@ -150,7 +157,9 @@ Every LoRA is a row with a thumbnail, weight slider, note field, trigger-word bu
 
 ### LoRA string import (image / workflow)
 
-Drop a generated image (PNG / WebP / JPG) or a workflow `.json` into the import dialog and the `<lora:name:model:clip>` string is filled in automatically — WeiLin LoRA stacks included, muted / bypassed / unconnected LoRA nodes skipped. Names that are not on disk are matched against your LoRA folder with the leading part of the filename weighted far higher; near matches open a picker where you can pick a local file, keep the original name, or skip matching entirely.
+Drop a generated image (PNG / WebP / JPG) or a workflow `.json` into the import dialog and the `<lora:name:model:clip>` string is filled in automatically — WeiLin LoRA stacks included, muted / bypassed / unconnected LoRA nodes skipped (Civitai-Saver images that only store LoRA hashes work too). Names that are not on disk are matched against your LoRA folder with the leading part of the filename weighted far higher; near matches open a picker where you can pick a local file, keep the original name, or skip matching entirely.
+
+The dialog remembers where you left it, and when the canvas holds several loaders you pick which one to add to. For files still missing, "Find missing LoRA links" lists 3 RED/Civitai candidates with a similarity score (100% same-name highlighted) to open or copy.
 
 <img src="docs/preview-lora-string.png" width="520" alt="LoRA string import dialog">
 
@@ -185,7 +194,7 @@ Trigger words and preview images are resolved by SHA256 against Civitai; when th
 
 ### Base models page
 
-The M icon in the node title bar opens a small menu: **Base models / LoRA models / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
+The M icon in the node title bar opens a small menu: **Base models / LoRA models / LoRA string import / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
 
 - grid of previews, folders, sorting, and a search box that is focused as soon as the page opens
 - remembers the folder you were in when you come back
@@ -221,7 +230,7 @@ Only enabled LoRAs outside ignored groups are serialized into the node's stack. 
 
 ### Top-bar icon (M)
 
-The **M** button opens **Base models / LoRA models / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
+The **M** button opens **Base models / LoRA models / LoRA string import / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
 
 <img src="docs/entry-m-menu.png" width="190" alt="Top-bar M menu"> <img src="docs/entry-base-models.png" width="380" alt="Base models page">
 

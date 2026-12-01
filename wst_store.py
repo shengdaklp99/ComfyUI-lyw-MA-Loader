@@ -1,9 +1,9 @@
 """模型微型缩略图统一仓库（WST）。
 
 画廊卡片、MA-Loader 行内小图的缩略图都落在同一个目录，
-默认 E:\\ComfyUI-aki-v1.3\\models\\wst，可在插件根目录 wst_config.json 里改：
+默认 <ComfyUI>\\models\\wst，可在插件根目录 wst_config.json 里改：
 
-    {"dir": "E:\\ComfyUI-aki-v1.3\\models\\wst"}
+    {"dir": "<ComfyUI>\\models\\wst"}
 
 文件命名由「源图绝对路径 + 修改时间 + 宽度」算出来，所以同一张预览图在
 96px 宽下只存一份，画廊和 MA-Loader 共用；源图换了会算出新文件名。

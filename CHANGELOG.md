@@ -5,6 +5,36 @@
 
 ---
 
+## 1.0.16：M 菜单加 LORA 串导入、解析纠偏、缺失 LoRA 下载入口
+
+### 入口与弹窗
+
+- 顶栏 M 菜单顺序改为「基础模型 / LoRA 模型 / LORA串导入 / 设置」；没有 MA 节点时先用临时实例撑开弹窗，点「加入节点」才落地
+- 「LORA串导入」弹窗记住位置（`MA_LORA_STRING_WIN`），拖拽结束和关闭都保存，重开按视口夹取恢复
+- 画布上有多个 MA 加载器时，弹窗多出「添加到」下拉（显示编号、已有组数、画布位置），默认选中当前节点，加入时只写选中那个节点
+
+### 出图解析
+
+- Civitai-Saver 存的图：后端 `_image_metadata_texts` 读 JPEG/WebP 第 0 层 IFD 里以 `prompt:` / `workflow:` 开头的字符串，前端新增 `mplLorasFromHashesText`，认 `Hashes: {"LORA:名称":"hash"}` 与 A1111 的 `Lora hashes:`，权重未知按 1.00
+- 可达性收缩到只豁免 `/weilin/i`：`Lora Loader (LoraManager)` 这类未接进采样链的节点不再计入（实测 27 条 → 正确 14 条），API 与 workflow 两分支同口径
+- `mplLorasFromJsonText` 恢复「API ∪ workflow」，避免 API 分支过滤掉 WeiLin 堆导致整条丢失
+
+### 缺失 LoRA 下载入口
+
+- 只查 RED/C站，最多 3 条候选；按 `modelVersions` 全版本挑主文件，用 bigram Dice 算相似度，按相似度排序
+- 100% 同名用绿色描边徽标 + 提亮文件名；「使用所选匹配」绿色、「保持原名（不匹配）」琥珀；删掉「抓取保持原名的 LoRA 链接」按钮
+- 每行只留一个入口（有 RED 站就开 RED，否则 C站），旁边复制同一链接；底部「各站搜索」按原始文件名（含扩展名）拼 URL，含 RED/C站、魔塔、抱脸、civarchive
+- 多个查询词并发、多个缺失 LoRA 同时搜 3 个：单个未定位项冷启动约 0.1–0.3 秒
+- 撤掉试过的「C站/RED 无 100% 时自动补其他站候选」：档案站命中率低、还拖慢搜索，相关前端入口与开关已删；后端 `/malora/lora/file_search`、`/malora/lora/web_search` 保留但前端不调用
+
+### 后端
+
+- `POST /malora/system/open_url`：只放行 http/https + 域名白名单（civitai / red / modelscope / huggingface / civarchive / civitaiarchive），非法返回 400，线程里 `webbrowser.open` 用系统默认浏览器打开
+- `POST /malora/lora/file_search`：CivArchive 按文件名找同名文件（`/api/search?q=&kind=file` 优先，页面兜底），再读 `/sha256/<hash>` 页取抱脸/魔塔/C站镜像；1 小时缓存
+- `POST /malora/lora/web_search`：抱脸按最辨识 token 搜仓库再查 `?blobs=true`，只返回文件名完全一致的条目；10 分钟缓存
+
+---
+
 ## 1.0.15：LORA 串导入支持拖入图片 / 工作流
 
 ### 新增拖入区

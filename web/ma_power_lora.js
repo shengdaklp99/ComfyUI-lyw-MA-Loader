@@ -3,6 +3,158 @@ import { api } from "../../scripts/api.js";
 
 const NODE_NAME = "MAPowerLoraLoader";
 
+// 本机补丁：链接统一用「系统默认浏览器」打开 + 复制按钮
+async function mplOpenInDefaultBrowser(url) {
+    try {
+        const resp = await api.fetchApi("/malora/system/open_url", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url }),
+        });
+        const d = await resp.json();
+        if (!d.success) throw new Error(d.error || "打开失败");
+    } catch (e) {
+        // 后端不可用时（如 ComfyUI 未重启），退回当前浏览器新标签，保证能用
+        window.open(url, "_blank", "noopener");
+    }
+}
+function mplMakeLinkButton(label, url, primary) {
+    const a = document.createElement("button");
+    a.textContent = label;
+    a.title = url;
+    a.style.cssText = "border:1px solid " + (primary ? "#4a6ca8" : "#3a4054") +
+        ";border-radius:4px;background:" + (primary ? "#1c2740" : "#222838") +
+        ";color:#9fc0ff;font-size:11px;padding:2px 7px;cursor:pointer;font-weight:700;";
+    a.onclick = (e) => { e.stopPropagation(); void mplOpenInDefaultBrowser(url); };
+    return a;
+}
+// 本机补丁：精确的 LoRA 名字 → RED 站候选搜索
+// 要点：①整串 query 会被 RED 的模糊匹配拆词（"NV KR2 Kimokawa" 只按 "nv" 命中一堆无关），
+//       必须取最有辨识度的 token 单搜；②按底座/名字/标签做本地评分，优先 Krea 2 同底座，
+//       过滤只沾通用词（krea2/style/lora）的噪声。
+const MPL_GENERIC_LORA_WORDS = new Set([
+    "krea", "krea2", "krea 2", "krea2turbo", "style", "lora", "model", "base", "v1", "v2", "v3",
+    "epoch", "c1", "st", "safetensors", "anime", "the", "and", "for", "il", "xl",
+    "moss", "flux", "illustrious", "noobai", "sd", "sdxl", "turbo", "rank", "fp16", "fp8",
+]);
+function mplLoraSearchQueries(name) {
+    const base = String(name || "").split(/[/\\]/).pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
+        .replace(/\s*(c1|ep|epoch|st)\s*-?\s*\d+\s*$/i, "")
+        .replace(/\s*(rank|r)\s*-?\s*\d+\s*$/i, "")
+        .replace(/[_-]+/g, " ").trim();
+    const tokens = base.split(/\s+/).filter(t => t.length >= 2 && !MPL_GENERIC_LORA_WORDS.has(t.toLowerCase()));
+    // 优先返回最具辨识度的单个 token（最长），其次返回整串兜底
+    const uniq = Array.from(new Set(tokens));
+    uniq.sort((a, b) => b.length - a.length);
+    const list = uniq.slice(0, 2);
+    if (base.trim()) list.push(base.trim());
+    return Array.from(new Set(list));
+}
+async function mplSearchLoraCandidates(name) {
+    const queries = mplLoraSearchQueries(name);
+    const all = [];
+    const seen = new Set();
+    // 多个查询词并发跑，别一个接一个等（慢的话用户宁愿不搜）
+    const runQuery = async (q) => {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 8000);
+        try {
+            const resp = await fetch("https://civitai.red/api/v1/models?query=" + encodeURIComponent(q) + "&limit=10", { signal: ctl.signal });
+            const data = await resp.json();
+            (data.items || []).forEach(m => {
+                if (seen.has(m.id)) return;
+                seen.add(m.id);
+                const versions = Array.isArray(m.modelVersions) ? m.modelVersions : [];
+                const mv = versions[0] || {};
+                // 一个模型页常有多个版本（v1 / v2 / epoch 系列…），缺的可能在非第一个版本里。
+                // 逐个版本取它的下载文件名，挑和缺失名字最像的那个版本。
+                const pickFileOf = (v) => {
+                    const files = Array.isArray(v && v.files) ? v.files : [];
+                    return files.find(f => f && f.primary)
+                        || files.find(f => f && String(f.type || "").toLowerCase() === "model")
+                        || files[0] || {};
+                };
+                let bestVersion = null;
+                versions.forEach(v => {
+                    const f = pickFileOf(v);
+                    const fn = String(f.name || f.fileName || "");
+                    const sim = mplNameSimilarity(name, fn || String(v.name || "") || String(m.name || ""));
+                    if (!bestVersion || sim > bestVersion.sim) {
+                        bestVersion = { sim, fileName: fn, versionName: String(v.name || ""), baseModel: String(v.baseModel || "") };
+                    }
+                });
+                if (!bestVersion) {
+                    bestVersion = { sim: mplNameSimilarity(name, String(m.name || "")), fileName: "", versionName: "", baseModel: "" };
+                }
+                const hay = (String(m.name || "") + " " + (m.tags || []).join(" ")).toLowerCase();
+                // 评分：查询 token 命中名字/标签 + Krea2 底座加分 + 显式 LoRA 类型加分
+                let score = 0;
+                queries.slice(0, 2).forEach(tk => {
+                    const t = tk.toLowerCase();
+                    if (String(m.name || "").toLowerCase().indexOf(t) >= 0) score += 4;
+                    else if (hay.indexOf(t) >= 0) score += 2;
+                });
+                const baseStr = bestVersion.baseModel || String(mv.baseModel || "");
+                if (/krea\s*2/i.test(baseStr)) score += 3;
+                const types = versions.map(v => String(v.type || "").toLowerCase());
+                if (types.includes("lora")) score += 1;
+                all.push({
+                    id: m.id, name: m.name, score, baseModel: baseStr,
+                    type: types[0] || mv.type || "LoRA",
+                    // 真正下载下来的文件名（C站 API 的 files[]，比标题更能对上本机缺的那个）；
+                    // 少数模型 files 为空，只有标题，这时退回版本名。
+                    fileName: bestVersion.fileName,
+                    versionName: bestVersion.versionName,
+                    sim: bestVersion.sim,
+                    red: "https://civitai.red/models/" + m.id,
+                    civitai: "https://civitai.com/models/" + m.id,
+                });
+            });
+        } catch (e) { /* 单个 query 失败不影响其它 */ }
+        finally { clearTimeout(timer); }
+    };
+    await Promise.all(queries.map(runQuery));
+    all.sort((a, b) => (b.sim || 0) - (a.sim || 0) || b.score - a.score);
+    // 只留有实质相关性的（命中过查询词），最多 3 条
+    return all.filter(x => x.score >= 2).slice(0, 3);
+}
+
+// 注：曾经试过「C站/RED 没有 100% 时去 CivArchive/抱脸 自动补一条」，
+// 实测基本命中不到同名文件、还拖慢搜索，已按用户要求撤掉，只保留面板底部的手动「各站搜索」入口。
+
+
+// 两个 LoRA 名字的相似度（0~1）：给面板里的「百分比」用，按字符 bigram 做 Dice 系数。
+// 不套用本机匹配那套「关键片段命中 / 头部加权」的算法——那套是用来做唯一性判定的，
+// 拿来算百分比会出现「只命中一个 token 也 100%」的假高分；这里保持“名字整体像不像”的口径。
+function mplNameSimilarity(a, b) {
+    const norm = (v) => String(v || "")
+        .replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
+        .toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+    const A = norm(a), B = norm(b);
+    if (!A || !B) return 0;
+    return mplBigramScore(mplBigramProfile(A), mplBigramProfile(B));
+}
+function mplMakeCopyButton(url) {
+    const b = document.createElement("button");
+    b.textContent = "📋";
+    b.title = "复制此链接（可自己粘贴到任意浏览器）\n" + url;
+    b.style.cssText = "border:1px solid #3a4054;border-radius:4px;background:#222838;color:#b9c6e8;font-size:11px;padding:2px 6px;cursor:pointer;";
+    b.onclick = async (e) => {
+        e.stopPropagation();
+        try { await navigator.clipboard.writeText(url); b.textContent = "✓"; }
+        catch (err) {
+            const ta = document.createElement("textarea");
+            ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0";
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand("copy"); b.textContent = "✓"; } catch (e2) {}
+            ta.remove();
+        }
+        setTimeout(() => { b.textContent = "📋"; }, 1200);
+    };
+    return b;
+}
+
 // ---------------------------------------------------------------------------
 // Debug switch (frontend)
 // ---------------------------------------------------------------------------
@@ -112,6 +264,37 @@ function mplOpenTopbarLoraModal() {
     node.showAddLoraModal({ fromTopbar: true, targetNodeId: node.id });
 }
 
+// 顶栏 M 菜单里的「LORA 串导入」：和 LoRA 模型一样，画布没有 MA 加载器时用临时实例撑着，
+// 加入节点时再把它真正放进画布中央。
+function mplOpenTopbarLoraString() {
+    const maNodes = mplMaNodes();
+    let node = mplPickTopbarMaNode();
+    if (!node) {
+        try {
+            node = LiteGraph.createNode(NODE_NAME);
+            if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
+            if (node) node.__mplEphemeral = true;
+        } catch (e) {
+            node = null;
+        }
+    }
+    if (!node) {
+        void mplAlert("无法打开 LORA 串导入");
+        return;
+    }
+    if (node.__mplEphemeral && typeof node.updateWidget === "function") {
+        const origUpdate = node.updateWidget.bind(node);
+        node.updateWidget = function(...args) {
+            const r = origUpdate(...args);
+            mplPlaceEphemeralNode(node);
+            return r;
+        };
+    }
+    // 画布上有多个 MA 加载器时，弹窗里给出「添加到哪个加载器」下拉
+    const targets = maNodes.indexOf(node) >= 0 ? maNodes.slice() : (maNodes.length ? maNodes.concat([node]) : [node]);
+    node.showLoraStringModal({ targets: targets.length > 1 ? targets : null });
+}
+
 // 画布上没有 MA 加载器时，顶栏弹窗是用一个「不入图」的临时实例撑着的。
 // 用户点「添加」就把这个实例真正放进画布（落在视口中央），选中它。
 function mplPlaceEphemeralNode(node) {
@@ -214,6 +397,7 @@ function mplOpenTopbarMenu(anchor) {
 
     item("layers", "基础模型", "Checkpoint / Diffusion 清单与信息", () => mplShowBaseModelsPage());
     item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", () => mplOpenTopbarLoraModal());
+    item("paste", "LORA串导入", "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", () => mplOpenTopbarLoraString());
     item("settings", "设置", "画廊、筛选与视图开关", () => mplShowManagerSettings());
 
     document.body.appendChild(menu);
@@ -1693,7 +1877,11 @@ function mplChooseLoraMatches(matches) {
         };
         const cancel = mkBtn("取消", false);
         const skip = mkBtn("保持原名（不匹配）", false);
+        // 「保持原名」是另一条出路，用琥珀色区分开：蓝色取消 / 琥珀保持原名 / 绿色使用匹配
+        skip.style.cssText += "border-color:#c98b3f;background:#33261a;color:#ffd79a;font-weight:600;";
         const ok = mkBtn("使用所选匹配", true);
+        // 与左边的「保持原名」区分：这个按钮改成绿色强调（蓝色是插件通用主色，容易混淆）
+        ok.style.cssText += "border-color:#3ddc84;background:#1f3d2b;color:#a9f7c3;font-weight:700;box-shadow:0 0 8px rgba(61,220,132,.25);";
         let settled = false;
         const finish = (value) => {
             if (settled) return;
@@ -1732,6 +1920,8 @@ function mplChooseLoraMatches(matches) {
             });
             finish(true);
         };
+        // 必须按 append 顺序：cancel / skip / ok（insertBefore 在 ok 未挂载时会抛 NotFoundError，
+        // 导致 mplChooseLoraMatches 整体抛异常 → 「加入节点」无反应）
         row.appendChild(cancel);
         row.appendChild(skip);
         row.appendChild(ok);
@@ -1861,6 +2051,38 @@ function mplLoraTagsInText(text) {
     return out;
 }
 
+// Civitai-Saver / A1111 出图的参数里没有 <lora:…> 标签，LoRA 名字只出现在哈希行：
+//   Hashes: {"LORA:krea2\\light_c1-st7000.safetensors":"09bac46241", ...}
+//   Lora hashes: "foo: 1111, bar: 2222"
+// 权重这时读不到，统一按 1.00 处理（后面照常按本机文件补全路径与近似匹配）。
+function mplLorasFromHashesText(text) {
+    const out = [];
+    if (typeof text !== "string" || !text) return out;
+    const push = (name) => {
+        const n = String(name || "").trim()
+            .replace(/^LORA:/i, "")
+            .replace(/\\\\/g, "\\")
+            .replace(/^["']|["']$/g, "");
+        if (!mplIsRealLoraName(n)) return;
+        out.push({ name: n, weight: 1.0, clipWeight: null });
+    };
+    const jsonMatch = text.match(/Hashes\s*:\s*\{[^{}]*\}/i);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0].replace(/^Hashes\s*:\s*/i, ""));
+            Object.keys(obj || {}).forEach((k) => { if (/^LORA:/i.test(k)) push(k); });
+        } catch (e) { /* ignore */ }
+    }
+    const legacy = text.match(/Lora hashes\s*:\s*"([^"]*)"/i);
+    if (legacy) {
+        legacy[1].split(/[,;]/).forEach((pair) => {
+            const idx = pair.lastIndexOf(":");
+            push(idx > 0 ? pair.slice(0, idx) : pair);
+        });
+    }
+    return out;
+}
+
 function mplLoraStackEntries(value, sink) {
     if (typeof value === "string") {
         const s = value.trim();
@@ -1885,11 +2107,39 @@ function mplLoraStackEntries(value, sink) {
 function mplLorasFromApiPrompt(prompt) {
     const out = [];
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt)) return out;
-    for (const node of Object.values(prompt)) {
+    // 本机补丁（对齐 CMV/工作流口径）：API prompt 里也可能同时存着几套 LoRA 串，
+    // 其中不少节点根本没接进采样链=草稿/废节点。从采样器沿 inputs 反向追溯可达集合，
+    // 只收可达的 LoRA 节点——否则同一张图 workflow 分支得 6 个、API 分支得 27 个。
+    const apiReachable = (() => {
+        const byId = new Map();
+        Object.entries(prompt).forEach(([id, n]) => { if (n) byId.set(String(id), n); });
+        const starts = Object.entries(prompt)
+            .filter(([, n]) => n && /sampler|ksampler/i.test(String(n.class_type || "")))
+            .map(([id]) => String(id));
+        if (!starts.length) return null;
+        const seen = new Set();
+        const stack = starts.slice();
+        while (stack.length) {
+            const id = stack.pop();
+            if (seen.has(id)) continue;
+            const n = byId.get(id);
+            if (!n) continue;
+            seen.add(id);
+            Object.values(n.inputs || {}).forEach((v) => {
+                if (Array.isArray(v) && typeof v[0] === "string" && !seen.has(v[0])) stack.push(v[0]);
+            });
+        }
+        return seen;
+    })();
+    for (const [nodeId, node] of Object.entries(prompt)) {
         if (!node || typeof node !== "object" || Array.isArray(node)) continue;
         const ct = String(node.class_type || "").toLowerCase();
         const inputs = node.inputs && typeof node.inputs === "object" ? node.inputs : {};
         const isLoraNode = ct.indexOf("lora") >= 0 && ct.indexOf("trigger") < 0;
+        // 没接进采样链的 LoRA 节点不导入；文本类节点仍照常扫 <lora:> 标签
+        // 只有 WeiLin 堆这种 UI-only 组件放行（API 可达链里不出现，但它的 lora_str 是真实生效清单）
+        if (isLoraNode && apiReachable && !apiReachable.has(String(nodeId))
+            && !/weilin/i.test(ct)) continue;
         if (isLoraNode) {
             ["loras", "lora_stack", "lora_list", "lora串", "lora_data"].forEach((key) => {
                 if (key in inputs) mplLoraStackEntries(inputs[key], (e) => out.push(e));
@@ -2065,8 +2315,9 @@ function mplLorasFromWorkflow(wf) {
             }
             return;
         }
-        // 没接进采样链的 LoRA 节点也不导入；独立节点（LoraManager 等）放行
-        if (reachable && node.id != null && !/manager/i.test(type) && !reachable.has(String(node.id))) return;
+        // 没接进采样链的 LoRA 节点不导入（含 Lora Loader (LoraManager) 这种：
+        // 图里常留着没接线的备用堆，mode 是 0 但输出根本没进采样器，不是实际加载的）。
+        if (reachable && node.id != null && !reachable.has(String(node.id))) return;
         walk(node.widgets_values);
     });
     return out;
@@ -2075,7 +2326,14 @@ function mplLorasFromWorkflow(wf) {
 function mplLorasFromJsonText(text) {
     let data = null;
     try { data = JSON.parse(String(text || "")); } catch (e) { return []; }
-    return mplMergeLoraEntries([].concat(mplLorasFromApiPrompt(data), mplLorasFromWorkflow(data)));
+    const fromApi = mplLorasFromApiPrompt(data);
+    const fromWf = mplLorasFromWorkflow(data);
+    // 本机补丁：API prompt 分支带采样链可达性过滤（与看图插件口径一致，只含真正生效的 LoRA），
+    // workflow 分支会因草稿/未接线的 LoraManager 节点多读出一批（实测 6 个 → 27 个）。
+    // 但两边取并集：WeiLin 堆是 UI-only 节点，API 可达性里本来就不出现，按「只保留 API 出现过的名字」
+    // 会把 WeiLin 堆独有的 LoRA（如 Krea2专用/krea2_houtei99_sytle_c1-st3000）整条丢掉。
+    // 草稿节点由 mplLorasFromWorkflow 自己的 mode / 连通性过滤处理，这里不再交集。
+    return mplMergeLoraEntries([].concat(fromApi, fromWf));
 }
 
 function mplMergeLoraEntries(list) {
@@ -3639,7 +3897,7 @@ app.registerExtension({
                         showWeightValue: true,
                         snapToZero: true,
                         hideClip: true,
-                        hideRecWeight: true,
+                        hideRecWeight: false,   // 本机补丁：恢复1.0.6默认显示推荐权重列（上游1.0.15默认true隐藏）
                     };
                     this.layoutSettings = (saved && typeof saved === "object")
                         ? Object.assign({}, defaults, saved)
@@ -4583,7 +4841,10 @@ app.registerExtension({
 
             // ===== LORA 串导入：<lora:名称:模型权重:CLIP权重> =====
             // 解析后逐行显示「名字 + M/C 两个权重」，直接加入节点。
-            nodeType.prototype.showLoraStringModal = function() {
+            nodeType.prototype.showLoraStringModal = function(modalOptions) {
+                const opts = modalOptions || {};
+                const targetNodes = (Array.isArray(opts.targets) ? opts.targets : []).filter(
+                    (n) => n && typeof n === "object");
                 const old = document.querySelector(".mpl-lorastring-overlay");
                 if (old) old.remove();
 
@@ -4641,9 +4902,63 @@ app.registerExtension({
                 nameRow.append(nameLab, nameInput);
                 body.appendChild(nameRow);
 
-                const count = document.createElement("div");
-                count.style.cssText = "color:#9aa3b2;font-size:12px;";
-                body.appendChild(count);
+                // 画布上有多个 MA 加载器时：选「加入节点」要加到哪一个
+                let targetSel = null;
+                const targetList = targetNodes.length > 1 ? targetNodes : null;
+                if (targetList) {
+                    const targetRow = document.createElement("div");
+                    targetRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+                    const targetLab = document.createElement("span");
+                    targetLab.textContent = "添加到";
+                    targetLab.style.cssText = "color:#929ca9;";
+                    const sel = document.createElement("select");
+                    sel.style.cssText = "flex:1;min-width:180px;background:#15161c;border:1px solid #3b3d49;border-radius:7px;color:#e8e8ee;padding:6px 9px;";
+                    targetList.forEach((n, i) => {
+                        const op = document.createElement("option");
+                        // LiteGraph 的 pos 是 Float32Array（不是普通数组），Array.isArray 判断会落空
+                        const pos = n.pos && n.pos.length >= 2 ? [Number(n.pos[0]), Number(n.pos[1])] : null;
+                        const nm = String(n.title || "").trim();
+                        const groups = ((n.loraData && n.loraData.folders) || []).length;
+                        op.value = String(i);
+                        op.textContent = "MA 加载器 #" + (n.id == null ? "?" : n.id)
+                            + (nm ? "（" + nm + "）" : "")
+                            + (groups ? "　已有 " + groups + " 组" : "")
+                            + (pos ? "　位置 " + Math.round(pos[0]) + "," + Math.round(pos[1]) : "");
+                        if (n === this) op.selected = true;
+                        sel.appendChild(op);
+                    });
+                    // 选中的目标若还是「不入图」的临时实例，加入时会自动落到画布中央
+                    sel.onchange = () => {
+                        const pick = targetList[Number(sel.value)];
+                        if (pick && pick.__mplEphemeral && typeof pick.updateWidget === "function"
+                            && !pick.__mplEphemeralHooked) {
+                            const origUpdate = pick.updateWidget.bind(pick);
+                            pick.updateWidget = function(...args) {
+                                const r = origUpdate(...args);
+                                mplPlaceEphemeralNode(pick);
+                                return r;
+                            };
+                            pick.__mplEphemeralHooked = true;
+                        }
+                    };
+                    targetSel = sel;
+                    targetRow.append(targetLab, sel);
+                    body.appendChild(targetRow);
+                }
+
+                const countRow = document.createElement("div");
+                countRow.style.cssText = "display:flex;align-items:center;gap:8px;min-height:22px;";
+                const count = document.createElement("span");
+                count.style.cssText = "color:#9aa3b2;font-size:12px;flex:1;min-width:0;";
+                // 本机补丁：缺失 LoRA 一键抓 C站/RED站链接按钮（放在统计文字同行右侧空白处）
+                const findLinksBtn = document.createElement("button");
+                findLinksBtn.textContent = "🔗 查找缺失 LoRA 链接";
+                findLinksBtn.title = "对本机未定位的 LoRA 自动搜索 C站/RED站，按 LoRA 分组给出链接，点开即可下载";
+                findLinksBtn.style.cssText = "flex:none;padding:3px 8px;border:1px solid #4a6ca8;border-radius:5px;background:#1c2740;color:#9fc0ff;font:11px system-ui,sans-serif;cursor:pointer;white-space:nowrap;";
+                findLinksBtn.style.display = "none";  // 有缺失时才显示
+                countRow.appendChild(count);
+                countRow.appendChild(findLinksBtn);
+                body.appendChild(countRow);
 
                 const list = document.createElement("div");
                 list.style.cssText = "flex:1 1 auto;min-height:80px;max-height:38vh;overflow:auto;background:#16171d;border:1px solid #33353f;border-radius:8px;padding:6px;";
@@ -4704,6 +5019,8 @@ app.registerExtension({
                     count.textContent = "解析到 " + parsed.length + " 个 LoRA，本机定位 " + ok + " 个" +
                         (parsed.length - ok ? "（未定位的会保留，加载时按缺失提示）" : "") +
                         (fuzzy ? `；近似匹配 ${fuzzy} 个，加入时会确认` : "");
+                    // 有未定位的 LoRA 才显示「查找链接」按钮
+                    findLinksBtn.style.display = parsed.length - ok > 0 ? "" : "none";
                 };
                 const parseAndRender = () => {
                     parsed = mplParseLoraString(ta.value);
@@ -4711,6 +5028,152 @@ app.registerExtension({
                 };
                 ta.addEventListener("input", parseAndRender);
                 parseAndRender();
+
+                // 本机补丁：点击「查找缺失 LoRA 链接」→ 对每个未定位的 LoRA 抓 C站/RED站候选链接
+                // RED 站 API 支持 CORS(*)，前端可直接 fetch；C站链接用同一 model id 拼出。
+                const mplCleanLoraQuery = (name) => String(name || "")
+                    .split(/[/\\]/).pop().replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
+                    .replace(/[_-]+/g, " ").replace(/\s*(c1|ep|epoch|st)\s*-?\s*\d+\s*$/i, "")
+                    .replace(/\s+/g, " ").trim();
+                findLinksBtn.onclick = async () => {
+                    const missing = parsed.filter(x => x.enabled !== false && !x._found);
+                    if (!missing.length) { void mplAlert("当前没有未定位的 LoRA"); return; }
+                    findLinksBtn.disabled = true;
+                    const oldTxt = findLinksBtn.textContent;
+                    findLinksBtn.textContent = "搜索中…";
+                    const results = [];
+                    // 每个缺失 LoRA 独立搜索；同时跑 3 个，别一条一条排队
+                    const searchOne = async (item) => {
+                        const rawName = item._rawName || item.alt?.[0] || item.name;
+                        const q = (mplLoraSearchQueries(rawName)[0]) || rawName;
+                        let candidates = [];
+                        try {
+                            candidates = await mplSearchLoraCandidates(rawName);
+                        } catch (e) {
+                            candidates = [{ error: String(e?.message || e) }];
+                        }
+                        // 只查 C站/RED（其他站实测很难命中同名文件，不再自动补第 4 条）
+                        return { name: item.name, raw: rawName, query: q, candidates };
+                    };
+                    for (let i = 0; i < missing.length; i += 3) {
+                        const batch = missing.slice(i, i + 3);
+                        const rs = await Promise.all(batch.map(searchOne));
+                        rs.forEach(r => results.push(r));
+                    }
+                    findLinksBtn.disabled = false;
+                    findLinksBtn.textContent = oldTxt;
+
+                    // 结果面板：按 LoRA 分组，每行两个链接（RED / C站），点开即跳
+                    document.querySelectorAll(".mpl-missing-links-overlay").forEach(e => e.remove());
+                    const ov = document.createElement("div");
+                    ov.className = "mpl-missing-links-overlay";
+                    ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:10030;display:flex;align-items:center;justify-content:center;";
+                    const box = document.createElement("div");
+                    box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;width:min(820px,92vw);max-height:82vh;overflow:auto;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
+                    const h = document.createElement("div");
+                    h.textContent = "缺失 LoRA 下载入口（本机未定位 " + missing.length + " 个）";
+                    h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:10px;color:#f2f3f7;";
+                    box.appendChild(h);
+                    const hint = document.createElement("div");
+                    hint.textContent = "下面是候选：前面的百分比是它和缺失 LoRA 名字的相似度（★ = 最相近），后面是实际下载文件名。候选最多 3 条，都来自 RED/C站（同 ID 的 C站链接用复制按钮可自行拼）。下面还有各站手动搜索入口，实在找不到可以点开自己翻。下载后放回本机重新导入即可自动定位。";
+                    hint.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:12px;line-height:1.5;";
+                    box.appendChild(hint);
+                    results.forEach(r => {
+                        const g = document.createElement("div");
+                        g.style.cssText = "border:1px solid #353844;border-radius:8px;padding:8px 10px;margin-bottom:8px;";
+                        const nm = document.createElement("div");
+                        nm.textContent = r.name + "   [搜索: " + r.query + "]";
+                        nm.style.cssText = "font-weight:700;color:#ef8a98;margin-bottom:6px;word-break:break-all;";
+                        g.appendChild(nm);
+                        const cands = (r.candidates || []).map(c => Object.assign({}, c, {
+                            _sim: c.error ? 0 : (typeof c.sim === "number" && Number.isFinite(c.sim)
+                                ? c.sim : mplNameSimilarity(r.raw || r.name, c.fileName || c.versionName || c.name)),
+                        })).sort((a, b) => (b._sim || 0) - (a._sim || 0) || (b.score || 0) - (a.score || 0));
+                        if (!cands.length) {
+                            const none = document.createElement("div");
+                            none.textContent = "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
+                            none.style.cssText = "color:#9aa3b2;font-size:12px;";
+                            g.appendChild(none);
+                        }
+                        cands.forEach((c, idx) => {
+                            const row = document.createElement("div");
+                            row.style.cssText = "display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #2a2d38;";
+                            const left = document.createElement("div");
+                            left.style.cssText = "flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;";
+                            const topLine = document.createElement("div");
+                            topLine.style.cssText = "display:flex;align-items:baseline;gap:6px;min-width:0;";
+                            // 相似度（放在名字前面）：本次缺失名字 vs 候选的下载文件名
+                            const sim = Number(c._sim) || 0;
+                            const pct = document.createElement("span");
+                            const simPct = Math.round(sim * 100);
+                            pct.textContent = (idx === 0 ? "★" : "") + simPct + "%";
+                            if (simPct >= 100) {
+                                // 100%（文件名与本机缺的完全对上）用亮绿徽标，抢眼
+                                pct.style.cssText = "flex:0 0 auto;font-weight:800;font-size:12px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:5px;padding:1px 7px;letter-spacing:.3px;box-shadow:0 0 8px rgba(61,220,132,.35);";
+                            } else {
+                                pct.style.cssText = "flex:0 0 auto;font-weight:700;font-size:12px;color:" +
+                                    (sim >= 0.7 ? "#8fe3d2" : sim >= 0.4 ? "#f0b46e" : "#8b93a3") + ";";
+                            }
+                            pct.title = c.error ? "" : "与缺失 LoRA 名字的相似度（★ 为最相近）";
+                            // 标题名加括号，与下载文件名区分
+                            const title = document.createElement("span");
+                            title.textContent = c.error
+                                ? "读取失败: " + c.error
+                                : "（" + (c.name || "?") + (c.type ? " [" + String(c.type).replace(/^lora$/i, "LoRA") + "]" : "") + "）";
+                            title.style.cssText = "flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:" +
+                                (c.error ? "#ef8a98" : "#c9cbd6") + ";";
+                            title.title = c.error ? String(c.error) : (c.name || "");
+                            // 实际下载文件名（C站标题≠文件名，有的要点进模型页下载才看得到）
+                            const fileName = document.createElement("div");
+                            fileName.textContent = (c.fileName ? ("文件名: " + c.fileName) : "文件名：点开模型页可见")
+                                + (c.versionName ? ("　· 版本: " + c.versionName) : "");
+                            fileName.style.cssText = "font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:" +
+                                (simPct >= 100 ? "#a9f7c3" : c.fileName ? "#8fe3d2" : "#7f8794") + ";";
+                            fileName.title = (c.fileName || "") + (c.versionName ? ("  [" + c.versionName + "]") : "");
+                            topLine.append(pct, title);
+                            left.append(topLine, fileName);
+                            row.appendChild(left);
+                            if (!c.error) {
+                                // RED / C站合并为一个入口：优先 RED，缺失时退回 C站；
+                                // RED / C站合并为一个入口：优先 RED，缺失时退回 C站
+                                const primary = c.red || c.civitai || c.url || "";
+                                const label = c.red ? "RED站" : "C站";
+                                const a1 = mplMakeLinkButton(label, primary, true);
+                                a1.title = "优先用 RED 站打开" + (c.civitai ? "；C站同 ID：" + c.civitai : "");
+                                row.append(a1, mplMakeCopyButton(primary));
+                            }
+                            g.appendChild(row);
+                        });
+                        // 常用站点搜索入口（零依赖，点开直接按名字搜）
+                        const sr = document.createElement("div");
+                        sr.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0 1px;border-top:1px dashed #3a3d4a;margin-top:4px;";
+                        const sl = document.createElement("span");
+                        sl.textContent = "各站搜索：";
+                        sl.style.cssText = "color:#8b93a3;font-size:11px;";
+                        sr.appendChild(sl);
+                        // 各站搜索是手动入口，直接按原始名字搜（不去掉版本号/词根）
+                        const eq = encodeURIComponent(String(r.raw || r.name || "").replace(/\\/g, "/").split("/").pop());
+                        [
+                            ["RED/C站", "https://civitai.red/search/models?query=" + eq],
+                            ["魔塔", "https://www.modelscope.cn/models?name=" + eq],
+                            ["抱脸", "https://huggingface.co/models?search=" + eq],
+                            ["civarchive", "https://civitaiarchive.com/search?q=" + eq],
+                        ].forEach(([label, href]) => {
+                            sr.appendChild(mplMakeLinkButton(label, href, false));
+                            sr.appendChild(mplMakeCopyButton(href));
+                        });
+                        g.appendChild(sr);
+                        box.appendChild(g);
+                    });
+                    const close = document.createElement("button");
+                    close.textContent = "关闭";
+                    close.style.cssText = "margin-top:8px;padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
+                    close.onclick = () => ov.remove();
+                    box.appendChild(close);
+                    ov.appendChild(box);
+                    ov.addEventListener("click", (e) => { if (e.target === ov) ov.remove(); });
+                    document.body.appendChild(ov);
+                };
 
                 // —— 拖入/选择文件 → 解析出 LoRA 串 ——
                 const entriesFromFile = async (file) => {
@@ -4725,10 +5188,21 @@ app.registerExtension({
                     const data = await resp.json().catch(() => ({}));
                     if (!data.success) throw new Error(data.error || "读取图片元数据失败");
                     const entries = [];
-                    [data.prompt, data.workflow].forEach((t) => {
-                        if (t) entries.push(...mplLorasFromJsonText(t));
-                    });
-                    if (data.parameters) entries.push(...mplLoraTagsInText(data.parameters));
+                    // 本机补丁：prompt(API格式) 带采样链可达性过滤，只含真正生效的 LoRA；
+                    // workflow 里有草稿/未接线节点，独立解析会多出一堆（实测 6→27）。
+                    // 两者同时存在时只信 prompt 分支（workflow 仅在 prompt 缺失时兜底），
+                    // 避免把废弃节点的 LoRA 混进来。
+                    const apiEntries = data.prompt ? mplLorasFromJsonText(data.prompt) : [];
+                    if (apiEntries.length) {
+                        entries.push(...apiEntries);
+                    } else if (data.workflow) {
+                        entries.push(...mplLorasFromJsonText(data.workflow));
+                    }
+                    if (data.parameters) {
+                        entries.push(...mplLoraTagsInText(data.parameters));
+                        // Civitai-Saver / A1111 出的图只有哈希行，没有 <lora:…> 标签
+                        entries.push(...mplLorasFromHashesText(data.parameters));
+                    }
                     if (!entries.length) throw new Error("图里有生成参数，但没找到 LoRA");
                     return entries;
                 };
@@ -4824,28 +5298,56 @@ app.registerExtension({
                     if (!items.length) { void mplAlert("没有可加入的 LoRA"); return null; }
                     return items;
                 };
-                const addToNode = (presetName, items) => {
-                    if (!this.loraData) this.loraData = { folders: [], loras: [] };
-                    if (!Array.isArray(this.loraData.folders)) this.loraData.folders = [];
-                    this.loraData.folders.push({ name: presetName, loras: items });
-                    this.renderEmbeddedList(); this.updateWidget();
+                const addToNode = (presetName, items, target) => {
+                    const tn = target || this;
+                    if (!tn.loraData) tn.loraData = { folders: [], loras: [] };
+                    if (!Array.isArray(tn.loraData.folders)) tn.loraData.folders = [];
+                    tn.loraData.folders.push({ name: presetName, loras: items });
+                    tn.renderEmbeddedList(); tn.updateWidget();
+                    // 选中的是画布外的临时实例时才需要落地（上面已挂 updateWidget 钩子），
+                    // 正常节点只要重绘并让画布刷新
+                    try { tn.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
+                    try { tn.graph?.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
                 };
                 btns.appendChild(mkBtn("取消", false, () => close()));
                 btns.appendChild(mkBtn("加入节点", true, async () => {
                     const items = await collect(); if (!items) return;
-                    addToNode(nameInput.value.trim() || "LORA串", items);
+                    const target = targetSel ? targetList[Number(targetSel.value)] : this;
+                    addToNode(nameInput.value.trim() || "LORA串", items, target);
                     close();
                 }));
                 body.appendChild(btns);
                 dlg.append(head, body);
                 overlay.appendChild(dlg);
                 document.body.appendChild(overlay);
+                // 记住上次拖动后的窗口位置（localStorage），首次打开仍居中
+                const WINPOS_KEY = "MA_LORA_STRING_WIN";
+                const saveWinPos = () => {
+                    try {
+                        const r = dlg.getBoundingClientRect();
+                        localStorage.setItem(WINPOS_KEY, JSON.stringify({ left: r.left, top: r.top, w: r.width, h: r.height }));
+                    } catch (e) {}
+                };
+                dlg.__maSaveWinPos = saveWinPos;
+                try {
+                    const p = JSON.parse(localStorage.getItem(WINPOS_KEY) || "null");
+                    if (p && typeof p.left === "number" && typeof p.top === "number") {
+                        dlg.style.position = "fixed";
+                        dlg.style.margin = "0";
+                        dlg.style.transform = "none";
+                        dlg.style.right = "";
+                        dlg.style.bottom = "";
+                        dlg.style.left = Math.max(0, Math.min(p.left, window.innerWidth - 120)) + "px";
+                        dlg.style.top = Math.max(0, Math.min(p.top, window.innerHeight - 60)) + "px";
+                    }
+                } catch (e) {}
                 this.makeDialogDraggable(dlg, head);
                 ["pointerdown", "pointerup", "mousedown", "mouseup"].forEach(ev =>
                     dlg.addEventListener(ev, e => e.stopPropagation()));
                 // 只有「取消」「加入节点」「Esc」关窗；点画布空白 / 弹窗外不关，
                 // 免得编辑途中手滑点空把已经填好的内容弄丢。
                 const close = () => {
+                    try { saveWinPos(); } catch (e) {}
                     document.removeEventListener("keydown", onKey, true);
                     overlay.remove();
                 };
@@ -6202,7 +6704,7 @@ app.registerExtension({
                     showWeightValue: true,
                     snapToZero: true,
                     hideClip: true,
-                    hideRecWeight: true,
+                    hideRecWeight: false,   // 本机补丁：恢复1.0.6默认显示推荐权重列
                 };
                 if (this.properties["layout_settings"] && typeof this.properties["layout_settings"] === "object") {
                     this.layoutSettings = Object.assign({}, layoutDefaults, this.properties["layout_settings"]);
@@ -13701,7 +14203,7 @@ app.registerExtension({
                 const showValueRow = buildCheckboxRow("滑条旁显示当前数值", "showWeightValue");
                 const snapRow = buildCheckboxRow("拖动时吸附 0（±0.02 范围内）", "snapToZero");
                 const hideClipRow = buildCheckboxRow("隐藏 CLIP 权重列", "hideClip", true);
-                const hideRecWeightRow = buildCheckboxRow("隐藏推荐权重列", "hideRecWeight", true);
+                const hideRecWeightRow = buildCheckboxRow("隐藏推荐权重列", "hideRecWeight", false);   // 本机补丁：默认显示
                 sliderParamsBody.appendChild(showValueRow.row);
                 sliderParamsBody.appendChild(snapRow.row);
 

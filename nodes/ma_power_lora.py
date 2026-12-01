@@ -18,6 +18,10 @@ import io
 import base64
 import re
 import shutil
+import zlib
+import struct
+import webbrowser
+from urllib.parse import urlparse
 import tempfile
 import time
 import asyncio
@@ -149,8 +153,8 @@ def _lm_db_path():
 def _norm_db_path(path):
     """把路径归一成「真实文件路径 + 小写正斜杠」。
 
-    LM 库里存的是 folder_paths 登记的那份路径（如 E:/kk/ComfyUI/models/...），
-    插件手上常拿到的是 realpath（E:/ComfyUI-aki-v1.3/models/...）。两者经过 junction
+    LM 库里存的是 folder_paths 登记的那份路径（如 <ComfyUI>/models/...），
+    插件手上常拿到的是 realpath（<ComfyUI>/models/...）。两者经过 junction
     指向同一个文件，但字符串不同，直接用字符串比较会「库里有这行却查不到」。
     """
     raw = str(path or "").replace("\\", "/").strip()
@@ -2818,7 +2822,7 @@ def _lm_root_map():
 
 
 def _lm_style_path(path):
-    """把我们扫到的真实路径换成 LoRA Manager 认的写法（比如 E:/kk/ComfyUI/models/...）。
+    """把我们扫到的真实路径换成 LoRA Manager 认的写法（比如 <ComfyUI>/models/...）。
 
     注意不能对被映射的那一段做 normcase：Windows 下 normcase 会把盘符和整段路径变小写，
     LM 的库里存的是文件真实大小写，路径大小写不对它就匹配不上那行缓存（静默不更新）。
@@ -4873,9 +4877,58 @@ def _exif_user_comment_text(raw):
         return ""
 
 
+def _png_ztxt_texts(raw: bytes) -> dict:
+    """兜底：直接扫 PNG chunk 拿 zTXt（Pillow 的 im.info 不暴露 zTXt 压缩块）。
+
+    实测 Pillow 12.1.0 对 zTXt 的 prompt 块完全不解到 info（info 只有 gamma/chromaticity），
+    而第三方平台出的图常把生成参数写成 zTXt（ComfyUI 自己写的是 tEXt/iTXt）。
+    这里按 PNG 规范手工走 chunk：zTXt = key\\x00 compression_method(1) + zlib压缩文本。
+    """
+    out = {}
+    try:
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return out
+        off = 8
+        while off + 12 <= len(raw):
+            ln = struct.unpack(">I", raw[off:off + 4])[0]
+            typ = raw[off + 4:off + 8]
+            if ln > len(raw) - off - 12:
+                break
+            body = raw[off + 8:off + 8 + ln]
+            if typ == b"zTXt":
+                nul = body.find(b"\x00")
+                if nul > 0:
+                    key = body[:nul].decode("latin-1", "ignore")
+                    comp = body[nul + 1:nul + 2]
+                    if comp == b"\x00":   # 0 = deflate
+                        try:
+                            val = zlib.decompress(body[nul + 2:]).decode("utf-8", "ignore")
+                            if val.strip():
+                                out.setdefault(key, val)
+                        except Exception:
+                            pass
+            elif typ == b"tEXt":
+                nul = body.find(b"\x00")
+                if nul > 0:
+                    key = body[:nul].decode("latin-1", "ignore")
+                    val = body[nul + 1:].decode("utf-8", "ignore")
+                    if val.strip():
+                        out.setdefault(key, val)
+            elif typ == b"IEND":
+                break
+            off += 12 + ln
+    except Exception:
+        pass
+    return out
+
+
 def _image_metadata_texts(raw: bytes) -> dict:
-    """从图片二进制里捞生成参数：PNG 的 tEXt/iTXt，JPEG/WEBP 的 EXIF 文本标签。"""
+    """从图片二进制里捞生成参数：PNG 的 tEXt/iTXt/zTXt（手工兜底），JPEG/WEBP 的 EXIF 文本标签。"""
     texts = {}
+    # Pillow 不暴露 zTXt：先手工扫一遍 PNG 文本块（含 tEXt），info 里的作为补充
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        for k, v in _png_ztxt_texts(raw).items():
+            texts.setdefault(k, v)
     try:
         with Image.open(io.BytesIO(raw)) as im:
             info = getattr(im, "info", None) or {}
@@ -4908,6 +4961,15 @@ def _image_metadata_texts(raw: bytes) -> dict:
                         pass
                 except Exception:
                     tags = {}
+            # Civitai 图片保存（lyw-Civitai-Saver）在 JPEG/WebP 里把 prompt / workflow
+            # 写进 0th IFD 的字符串标签（Make、Model…，形如 "prompt:{...}"），
+            # 不是标准文本标签，这里单独捞出来。
+            for _val in tags.values():
+                _s = (_val.decode("utf-8", "ignore") if isinstance(_val, (bytes, bytearray))
+                      else str(_val)).strip()
+                for _prefix in ("prompt:", "workflow:"):
+                    if _s.startswith(_prefix) and _s[len(_prefix):].strip().startswith("{"):
+                        texts.setdefault(_prefix[:-1], _s[len(_prefix):].strip())
             for tag in _EXIF_TEXT_TAGS:
                 val = tags.get(tag)
                 if val is None:
@@ -4917,7 +4979,8 @@ def _image_metadata_texts(raw: bytes) -> dict:
                 )
                 if not text:
                     continue
-                if "<lora:" in text.lower() or text.lower().startswith("{") or "steps" in text.lower():
+                if ("<lora:" in text.lower() or text.lower().startswith("{")
+                        or "steps" in text.lower() or "hashes" in text.lower()):
                     texts.setdefault("prompt" if text.lstrip().startswith("{") else "parameters", text)
     except Exception as e:
         print(f"⚠️ [MA Loader] 读取图片元数据失败: {e}")
@@ -4959,3 +5022,301 @@ async def lora_string_media_meta(request):
         })
     except Exception as e:
         return web.json_response({"success": False, "error": f"读取失败: {e}"}, status=500)
+
+
+# --- 本机补丁：用系统默认浏览器打开模型下载链接 ---
+@PromptServer.instance.routes.post("/malora/system/open_url")
+async def malora_system_open_url(request):
+    """前端点链接时调用：用用户系统默认浏览器打开（而非 ComfyUI 所在浏览器新标签）。
+
+    安全：只放行 http/https 且白名单域名，避免被当成任意 URL 打开器。
+    """
+    try:
+        body = await request.json()
+        url = str((body or {}).get("url", "")).strip()
+        parsed = urlparse(url)
+        allowed = {
+            "civitai.com", "www.civitai.com", "civitai.red", "www.civitai.red",
+            "www.modelscope.cn", "modelscope.cn", "www.modelscope.ai", "modelscope.ai",
+            "huggingface.co", "www.huggingface.co", "civarchive.com", "www.civarchive.com",
+            "civitaiarchive.com", "www.civitaiarchive.com",
+        }
+        if parsed.scheme not in ("http", "https") or parsed.hostname not in allowed:
+            return web.json_response({"success": False, "error": "不允许的链接地址"}, status=400)
+        # webbrowser.open 是阻塞的轻操作，放到线程里避免卡住事件循环
+        import asyncio
+        loop = asyncio.get_running_loop()
+        ok = await loop.run_in_executor(None, lambda: webbrowser.open(url, new=2))
+        return web.json_response({"success": bool(ok)})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
+
+# --- 本机补丁：抱脸网按「下载文件名」精确找 LoRA ---
+# C站/RED 都搜不到 100% 同名文件时，再去抱脸找文件全名完全一致（归一化后）的仓库。
+_HF_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "Accept": "application/json",
+}
+_HF_EXACT_CACHE: dict = {}
+_HF_CACHE_TTL = 600
+
+
+def _lora_name_key(value) -> str:
+    """文件名归一化：只留字母数字，用来判断「下载文件名完全一致」。"""
+    s = str(value or "").replace("\\", "/").split("/")[-1]
+    s = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", s, flags=re.I)
+    s = re.sub(r"[^0-9a-zA-Z]+", " ", s.lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _hf_json(url: str, timeout: float = 8.0):
+    req = urllib.request.Request(url, headers=_HF_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "ignore"))
+
+
+def _hf_repo_loras(repo_id: str) -> list:
+    data = _hf_json("https://huggingface.co/api/models/%s?blobs=true"
+                    % urllib.parse.quote(str(repo_id), safe="/"), 8.0)
+    out = []
+    for sib in (data.get("siblings") or []):
+        fn = str(sib.get("rfilename") or "")
+        if fn.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth")):
+            out.append(fn)
+    return out
+
+
+def _search_hf_exact(name: str) -> list:
+    base = _lora_name_key(name)
+    if not base:
+        return []
+    hit = _HF_EXACT_CACHE.get(base)
+    if hit and time.time() - hit[0] < _HF_CACHE_TTL:
+        return hit[1]
+    # 抱脸的搜索是按「仓库名」匹配的，拿整串文件名搜基本搜不到；
+    # 取最有辨识度的 token（kroma / houtei99…）先搜一轮，再拿整串兜底。
+    stop = {"lora", "loras", "lyco", "krea", "krea2", "k2", "style", "sytle", "model",
+            "safetensors", "base", "rank", "turbo", "detail", "slider", "anima", "v1", "v2", "v3"}
+    tokens = [t for t in base.split() if len(t) >= 3 and not t.isdigit() and t not in stop]
+    tokens.sort(key=len, reverse=True)
+    queries = ([tokens[0]] if tokens else []) + [base]
+    repos = []
+    for q in queries:
+        try:
+            found = _hf_json("https://huggingface.co/api/models?search=%s&limit=20"
+                             % urllib.parse.quote(q), 10.0)
+        except Exception as e:
+            print(f"⚠️ [MA Loader] 抱脸搜索失败({q}): {e}")
+            continue
+        for it in (found or []):
+            rid = it.get("modelId") or it.get("id")
+            if rid and rid not in repos:
+                repos.append(rid)
+        if len(repos) >= 12:
+            break
+    repos = repos[:12]
+    results = []
+    if repos:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {pool.submit(_hf_repo_loras, rid): rid for rid in repos}
+            try:
+                for fut in as_completed(futures, timeout=25):
+                    rid = futures[fut]
+                    try:
+                        files = fut.result()
+                    except Exception:
+                        continue
+                    for fn in files:
+                        if _lora_name_key(fn) == base:
+                            results.append({
+                                "site": "抱脸",
+                                "repo": rid,
+                                "fileName": fn,
+                                "url": "https://huggingface.co/%s/resolve/main/%s"
+                                       % (rid, urllib.parse.quote(fn, safe="/")),
+                            })
+            except Exception:
+                pass
+    results = results[:4]
+    _HF_EXACT_CACHE[base] = (time.time(), results)
+    return results
+
+
+@PromptServer.instance.routes.post("/malora/lora/web_search")
+async def malora_lora_web_search(request):
+    """按缺失 LoRA 的名字去抱脸找「文件名完全一致」的候选（只读，不改本地文件）。"""
+    try:
+        body = await request.json()
+        name = str((body or {}).get("name", "")).strip()
+        if not name:
+            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(None, _search_hf_exact, name)
+        return web.json_response({"success": True, "items": items})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
+
+# --- 本机补丁：用 CivArchive（civitaiarchive.com）按「下载文件名」找同名文件 ---
+# CivArchive 把 C站/抱脸/魔塔/tensorart 等站点的同名文件按 SHA256 归到一起，
+# 所以用它一次就能拿到「同名的所有镜像下载地址」，比逐站搜索准得多。
+_CA_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+}
+_CA_CACHE: dict = {}
+_CA_CACHE_TTL = 3600
+
+
+def _ca_next_data(url: str, timeout: float = 10.0) -> dict:
+    """抓页面里的 __NEXT_DATA__，CivArchive 是 Next.js，搜索/文件页的数据都在里面。"""
+    req = urllib.request.Request(url, headers=dict(_CA_HEADERS, **{"Accept-Encoding": "gzip"}))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw_bytes = resp.read()
+        if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+            import gzip
+            raw_bytes = gzip.decompress(raw_bytes)
+        raw = raw_bytes.decode("utf-8", "ignore")
+    m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', raw, re.S)
+    if not m:
+        return {}
+    try:
+        return (json.loads(m.group(1)).get("props") or {}).get("pageProps") or {}
+    except Exception:
+        return {}
+
+
+def _ca_json(url: str, timeout: float = 8.0):
+    """档案站的 JSON 搜索接口（比抓整页快，页面只作为兜底）。"""
+    req = urllib.request.Request(url, headers=dict(_CA_HEADERS, **{"Accept": "application/json"}))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "ignore"))
+
+
+def _ca_search_rows(name: str) -> list:
+    """/api/search?q=xx&kind=file 直接给同名文件列表；失败再退回解析整页。"""
+    try:
+        data = _ca_json("https://civitaiarchive.com/api/search?q=%s&kind=file"
+                        % urllib.parse.quote(str(name), safe=""), 8.0)
+        rows = data.get("results") or []
+        if rows:
+            return rows
+    except Exception as e:
+        print(f"⚠️ [MA Loader] CivArchive API 搜索失败({name}): {e}")
+    try:
+        pp = _ca_next_data("https://civitaiarchive.com/search?q=" + urllib.parse.quote(str(name), safe=""))
+    except Exception:
+        pp = {}
+    return ((pp.get("data") or {}).get("results") or [])
+
+
+def _search_civarchive_exact(name: str) -> list:
+    """在 CivArchive 搜文件名，只保留归一化后完全一致的文件，返回可直接下载的镜像。"""
+    base = _lora_name_key(name)
+    if not base:
+        return []
+    hit = _CA_CACHE.get(base)
+    if hit and time.time() - hit[0] < _CA_CACHE_TTL:
+        return hit[1]
+    try:  # 先用 JSON 搜索接口（快），不行再退回解析页面
+        rows = _ca_search_rows(name)
+    except Exception as e:
+        print(f"⚠️ [MA Loader] CivArchive 搜索失败({name}): {e}")
+        rows = []
+    hashes = []
+    for r in rows:
+        if str(r.get("kind") or "") != "file":
+            continue
+        if _lora_name_key(r.get("name")) != base:
+            continue
+        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+        if h and h not in hashes:
+            hashes.append(h)
+    print(f"🔎 [MA Loader] CivArchive 同名文件 {len(hashes)} 个（{name}）")
+
+    # 同一个 SHA256 把所有镜像列在同一页，取前几个分别读出来
+    pages = {}
+    if hashes[:4]:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        def _load(h):
+            return h, _ca_next_data("https://civitaiarchive.com/sha256/" + h)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(_load, h) for h in hashes[:4]]
+            try:
+                for fut in as_completed(futs, timeout=30):
+                    try:
+                        h, pp2 = fut.result()
+                        pages[h] = pp2
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+    results = []
+    for h in hashes[:4]:
+        files = (pages.get(h) or {}).get("files") or []
+        exact = [f for f in files
+                 if _lora_name_key(f.get("filename")) == base
+                 and not f.get("deleted_at") and not f.get("is_gated") and not f.get("is_paid")]
+        if not exact:
+            continue
+        by_src = {}
+        for f in exact:
+            src = str(f.get("source") or "")
+            u = str(f.get("url") or "")
+            if u:
+                by_src.setdefault(src, []).append(u)
+        hf_urls = by_src.get("huggingface") or []
+        ms_urls = (by_src.get("modelscope_cn") or []) + (by_src.get("modelscope") or [])
+        civ_urls = by_src.get("civitai") or []
+        # 优先给能直接下到的：抱脸 → 魔塔 → C站 → 档案站文件页
+        if hf_urls:
+            site, url = ("抱脸", hf_urls[0]) if len(hf_urls) == 1 else ("抱脸(%d)" % len(hf_urls), hf_urls[0])
+        elif ms_urls:
+            site, url = "魔塔", ms_urls[0]
+        elif civ_urls:
+            site, url = "C站", civ_urls[0]
+        else:
+            site, url = "档案站", "https://civitaiarchive.com/sha256/" + h
+        platforms = []
+        for s in ("civitai", "huggingface", "modelscope_cn", "tensorart", "pixai"):
+            if by_src.get(s):
+                platforms.append({"civitai": "C站", "huggingface": "抱脸",
+                                  "modelscope_cn": "魔塔", "tensorart": "TTA",
+                                  "pixai": "PixAI"}[s])
+        results.append({
+            "site": site,
+            "url": url,
+            "altUrls": (hf_urls + ms_urls + civ_urls)[:6],
+            "pageUrl": "https://civitaiarchive.com/sha256/" + h,
+            "sha256": h,
+            "fileName": str(exact[0].get("filename") or name),
+            "mirrors": len(exact),
+            "sources": platforms,
+            "name": "SHA256 " + h[:8] + "（" + ("/".join(platforms) or "档案站") + "，"
+                    + str(len(exact)) + " 个镜像）",
+        })
+        if len(results) >= 3:
+            break
+    _CA_CACHE[base] = (time.time(), results)
+    return results
+
+
+@PromptServer.instance.routes.post("/malora/lora/file_search")
+async def malora_lora_file_search(request):
+    """按缺失 LoRA 的文件名去 CivArchive 找同名文件的所有镜像（只读）。"""
+    try:
+        body = await request.json()
+        name = str((body or {}).get("name", "")).strip()
+        if not name:
+            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(None, _search_civarchive_exact, name)
+        return web.json_response({"success": True, "items": items})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
