@@ -2366,6 +2366,55 @@ async def base_model_thumbs(request):
     return web.json_response(out)
 
 
+@PromptServer.instance.routes.get("/malora/base_models/image")
+async def base_model_image(request):
+    """单张基础模型缩略图（和 /malora/lora/image 共用同一套 wst 缓存）。
+
+    path 可以传预览图绝对路径，也可以传模型文件路径（自动取同目录封面）；
+    响应带三天浏览器缓存 + ETag，前端直接 <img src>，热启动命中缓存是零请求。
+    """
+    try:
+        raw = (request.query.get("path") or "").strip()
+        if not raw:
+            return web.Response(status=404)
+        real = _base_preview_path(raw)
+        if not (real and os.path.isfile(real)):
+            preview = _base_preview_file(real) if real else ""
+            real = _base_preview_path(preview) if preview else None
+        if not real or not os.path.isfile(real):
+            return web.Response(status=404)
+
+        width = 0
+        w_raw = request.query.get("w")
+        if w_raw:
+            try:
+                width = max(16, min(2048, int(w_raw)))
+            except (ValueError, TypeError):
+                width = 0
+
+        if width:
+            data, etag = await _run_blocking(_build_thumbnail, real, width)
+            if data is not None:
+                return web.Response(
+                    body=data,
+                    content_type="image/webp",
+                    headers={"Cache-Control": "public, max-age=259200", "ETag": etag},
+                )
+            # 缩略图失败则退回原图
+        try:
+            st = os.stat(real)
+            etag = '"%d-%d"' % (int(st.st_mtime), st.st_size)
+        except OSError:
+            etag = None
+        headers = {"Cache-Control": "public, max-age=259200"}
+        if etag:
+            headers["ETag"] = etag
+        return web.FileResponse(real, headers=headers)
+    except Exception as e:
+        print(f"❌ Base Image API Error: {e}")
+        return web.Response(status=500)
+
+
 _CIVITAI_API_BASES = (("https://civitai.red/api/v1", False), ("https://civitai.com/api/v1", True))
 _PROXY_CACHE = {"done": False, "value": ""}
 _OPENER_DIRECT = None

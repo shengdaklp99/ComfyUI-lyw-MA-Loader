@@ -10,6 +10,16 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.17
+
+- New **Missing models** panel in the M menu: scans the loaders that actually run on the canvas and lists locally missing models by type, one RED/Civitai candidate each
+- **Fix references in one click**: a local file with the same name is swapped in and the workflow saved; the fix is remembered and reapplied after a reload
+- Candidates are filtered by base-model family (Krea2 / Anima / Flux / XL family / SD1.5 / Moss / Qwen…), so no cross-base mismatches
+- Search splits titles into stems (Chinese numeral suffixes, aliases, prefix truncation) and shows filename similarity; a **direct download** button appears when a version can be pinned
+- Thumbnails ride the browser HTTP cache, so scrolling lists no longer refetches every image; a warm start costs almost no requests
+- LoRA / base-model grids now render the first screen only and append as you scroll, so switching folders no longer rebuilds the whole folder
+- Card covers appear together with the card itself — no black frame first, and no spinner or fade
+
 ### 1.0.16
 
 - Top-bar M menu gains **LoRA string import**; when the canvas holds several loaders you can choose which one to add to
@@ -194,7 +204,7 @@ Trigger words and preview images are resolved by SHA256 against Civitai; when th
 
 ### Base models page
 
-The M icon in the node title bar opens a small menu: **Base models / LoRA models / LoRA string import / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
+The M icon in the node title bar opens a small menu: **Base models / LoRA models / LoRA string import / Missing models / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
 
 - grid of previews, folders, sorting, and a search box that is focused as soon as the page opens
 - remembers the folder you were in when you come back
@@ -202,6 +212,15 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 - the title is the Civitai model name once metadata is downloaded, otherwise the file name
 - "Download info" works standalone; with Lora Manager installed the result is pushed to it right away, so both UIs agree
 - per-card context menu: **Fetch info** (single model, refreshes the card when done), open on Civitai, reveal the folder, copy the file path
+
+### Missing models
+
+**Missing models** in the M menu scans the canvas and only counts loaders that actually run (muted, bypassed, unconnected ones and ignored groups are skipped), then lists what is missing locally by type (LoRA / Checkpoint / UNet / CLIP / VAE / ControlNet / upscale…):
+
+- one RED/Civitai candidate per item with a filename similarity score, 100% same-name hits highlighted; otherwise search each site manually
+- click an item to jump to its node on the canvas (subgraphs are opened first)
+- **Fix references in one click**: when a local file of the same name exists it is swapped in, errors cleared, missing models rescanned and the workflow saved; the fix is remembered and reapplied next time
+- candidates are filtered by base-model family (Krea2 / Anima / Flux / XL family / SD1.5 / Moss / Qwen / HiDream / Chroma / Wan)
 
 ### Lora Manager integration (optional)
 
@@ -230,7 +249,7 @@ Only enabled LoRAs outside ignored groups are serialized into the node's stack. 
 
 ### Top-bar icon (M)
 
-The **M** button opens **Base models / LoRA models / LoRA string import / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
+The **M** button opens **Base models / LoRA models / LoRA string import / Missing models / Settings**, and works even with no loader on the canvas — the LoRA dialog's footer button then creates one in the middle of the view and drops your selection into it.
 
 <img src="docs/entry-m-menu.png" width="190" alt="Top-bar M menu"> <img src="docs/entry-base-models.png" width="380" alt="Base models page">
 
