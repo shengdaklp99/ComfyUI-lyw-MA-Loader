@@ -27,3 +27,9 @@ Thumbs.db
 .vscode/
 
 node.zip
+
+# 本地运维脚本（只留本机，不进版本库、不随包分发）
+/update.bat
+/publish.bat
+/set-registry-key.bat
+/.ca_cand_cache.json
