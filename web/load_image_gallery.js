@@ -177,11 +177,16 @@ function injectStyles() {
 /* 图解码完成才显示：中间不给"先空白再出图"的那一帧，卡片不会闪
    也不要淡入过渡 —— 一百多张同时渐变，看着就是整片闪一下 */
 .lyw-lg-thumb.is-ready{opacity:1;}
-/* 这批图已经在浏览器缓存里：不淡入，直接显示，像资源管理器那样「一打开就有」 */
-.litecontextmenu.lyw-lg-gallery[data-lyw-warm="1"] .lyw-lg-thumb{
-  opacity:1;
-  transition:none;
+/* 卡片先占位、但整张隐形：等封面 onload/解码好，卡片和图同一帧出现。
+   不给转圈、不给淡入 —— 一百多张一起渐变就是整片闪一下。 */
+/* pending 只让「等封面 decode 再露面」的缩略图/图标模式隐身。
+   文本模式走同一套加载机制（也挂图、也预解码），但文字必须立刻可见，
+   所以它不参与 pending 隐身 —— 这是文本模式不会「黑底很久」的关键。 */
+.litecontextmenu.lyw-lg-gallery:not([data-lyw-mode="text"]) .litemenu-entry.lyw-lg-entry[data-lyw-pending="1"]{
+  visibility:hidden!important;
 }
+/* 注意：这里不要给 [data-lyw-warm="1"] 强制 opacity:1。
+   图还没 decode 就显示，就是「一排深色底 → 图」的黑闪；统一等 is-ready。 */
 .litecontextmenu.lyw-lg-gallery .litemenu-entry.lyw-lg-model-entry{
   display:flex!important;
   align-items:flex-end;
@@ -202,13 +207,19 @@ function injectStyles() {
   position:relative;
   z-index:3;
   width:100%;
-  padding:3px 4px 4px;
+  padding:3px 5px 4px;
   color:#fff;
-  background:linear-gradient(transparent,rgba(0,0,0,.5) 26%,rgba(0,0,0,.94));
+  /* 70% 透明黑底：亮封面上名字也不再糊，比原来的上下渐变清楚 */
+  background:rgba(0,0,0,.7);
+  border-radius:0 0 8px 8px;
   font-size:10px;
   line-height:1.25;
   pointer-events:none;
-  max-height:3.6em;
+  /* 固定三行高度 + 顶对齐：短名字从第一行开始排，整排卡片的上沿看起来才平整 */
+  height:calc(3.75em + 7px);
+  box-sizing:border-box;
+  display:flex;
+  align-items:flex-start;
   overflow:hidden;
   word-break:break-word;
 }
@@ -218,16 +229,17 @@ function injectStyles() {
   content:attr(data-text);
   display:-webkit-box;
   -webkit-box-orient:vertical;
-  -webkit-line-clamp:2;
+  -webkit-line-clamp:3;
   overflow:hidden;
   text-overflow:ellipsis;
-  max-height:2.5em;
+  width:100%;
+  max-height:3.75em;
 }
-/* 选中态：亮绿粗边。用 border 而不是 outline —— 卡片是 overflow:hidden + 圆角，
-   outline 会被圆角裁掉大半，border 属于元素自身、一定整条可见。
-   缩略图卡片保留 4px；文本模式行高只有 30px，4px 一圈像被框死，单独降到 2px */
-.litecontextmenu .litemenu-entry.lyw-lg-selected{
-  border:4px solid #33f0c8!important;
+/* 选中态：缩略图卡片用亮绿 2px 边框。用 border 而不是 outline ——
+   卡片是 overflow:hidden + 圆角，outline 会被圆角裁掉大半，border 属于元素自身、一定整条可见。
+   普通下拉菜单（CLIP 的 device、采样器这类）完全不动，交给 ComfyUI 原生选中样式。 */
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="thumb"] .litemenu-entry.lyw-lg-selected{
+  border:2px solid #33f0c8!important;
   box-sizing:border-box!important;
   border-radius:8px!important;
   outline:none!important;
@@ -235,14 +247,23 @@ function injectStyles() {
   background:transparent!important;
   z-index:2;
 }
-.litecontextmenu.lyw-lg-gallery[data-lyw-mode="text"] .litemenu-entry.lyw-lg-selected{
-  border-width:2px!important;
-  border-style:solid!important;
-  border-color:#33f0c8!important;
+/* 图标 / 文本模式：同样 2px，不把整行框死 */
+.litecontextmenu.lyw-lg-gallery:not([data-lyw-mode="thumb"]) .litemenu-entry.lyw-lg-selected{
+  border:2px solid #33f0c8!important;
+  box-sizing:border-box!important;
+  border-radius:6px!important;
+  outline:none!important;
+  box-shadow:none!important;
+  background:transparent!important;
 }
 .litecontextmenu .litemenu-entry.lyw-lg-selected .lyw-lg-label{
   background:none!important;
   text-shadow:0 1px 3px rgba(0,0,0,.95);
+}
+/* 缩略图模式下选中项也保留 70% 黑底，否则亮封面上名字会看不清 */
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="thumb"] .litemenu-entry.lyw-lg-selected .lyw-lg-label{
+  background:rgba(0,0,0,.7)!important;
+  text-shadow:none;
 }
 .litecontextmenu.lyw-lg-gallery .litemenu-entry.lyw-lg-entry[data-lyw-noimg="1"]{
   background:#383e47;
@@ -270,6 +291,31 @@ function injectStyles() {
 .lyw-lg-tools select{max-width:104px;}
 .lyw-lg-tools button:hover,
 .lyw-lg-tools select:hover{background:#343b45;color:#fff;}
+/* 视图选择：缩略图 / 图标 / 文本 三个独立按钮，当前模式高亮 */
+.lyw-lg-modes{
+  display:flex;
+  align-items:center;
+  gap:3px;
+}
+.lyw-lg-modes .lyw-lg-mode-btn{
+  height:26px;
+  padding:0 7px;
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:4px;
+  background:#2b3038;
+  color:#cbd5e1;
+  font-size:11px;
+  line-height:24px;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.lyw-lg-modes .lyw-lg-mode-btn:hover{background:#343b45;color:#fff;}
+.lyw-lg-modes .lyw-lg-mode-btn.is-active{
+  background:#3b4a68;
+  border-color:rgba(108,140,255,.75);
+  color:#fff;
+  box-shadow:inset 0 0 0 1px rgba(108,140,255,.25);
+}
 /* 文本模式：只有名字，一张缩略图都不加载，速度最快 */
 .litecontextmenu.lyw-lg-gallery[data-lyw-mode="text"] .lyw-lg-body{
   /* 跟着菜单的剩余空间走，别自己定高：菜单本身有高度上限，撑出去的部分会被裁掉，
@@ -323,6 +369,77 @@ function injectStyles() {
   overflow:hidden;
   text-overflow:ellipsis;
   text-align:left;
+}
+/* 图标模式：单列列表，但每行最左边常驻一张小缩略图（对标文本模式的可读性 + 缩略图模式的辨识度） */
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .lyw-lg-body{
+  flex:1 1 0%;
+  min-height:0;
+  max-height:366px;
+  height:auto;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding:4px 0 6px;
+  overflow-y:auto;
+  scroll-snap-type:none;
+}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .litemenu-entry.lyw-lg-entry{
+  height:40px!important;
+  min-height:40px!important;
+  flex:0 0 auto;
+  width:100%!important;
+  border-radius:5px;
+  background:#2b3038;
+  display:flex!important;
+  align-items:center;
+  gap:8px;
+  padding:0 8px 0 4px!important;
+  box-sizing:border-box;
+  contain-intrinsic-size:auto 40px;
+}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .litemenu-entry.lyw-lg-entry:hover{
+  background:#37404b;
+}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .lyw-lg-thumb{
+  position:static!important;
+  inset:auto!important;
+  flex:0 0 32px;
+  width:32px;
+  height:32px;
+  border-radius:4px;
+  object-fit:cover;
+  opacity:0;
+}
+/* 图标模式也等解码好再露，不做「空方块 → 图」 */
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .lyw-lg-thumb.is-ready{opacity:1;}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .lyw-lg-label{
+  position:static;
+  flex:1 1 auto;
+  width:auto;
+  min-width:0;
+  height:auto;
+  max-height:none;
+  box-sizing:border-box;
+  padding:0;
+  background:none!important;
+  border-radius:0;
+  font-size:12px!important;
+  line-height:1.3;
+  text-align:left;
+  text-shadow:none;
+  display:block;
+  overflow:hidden;
+}
+.litecontextmenu.lyw-lg-gallery[data-lyw-mode="icon"] .lyw-lg-label::after{
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  max-height:2.6em;
+  white-space:normal;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-align:left;
+  width:100%;
 }
 /* 文本模式下鼠标悬停才看的缩略图浮层 */
 .lyw-lg-peek{
@@ -599,8 +716,30 @@ function growGalleryWindow(root) {
     if ((root.__lywEnd || 0) >= all.length) return;
     const remain = body.scrollHeight - body.clientHeight - body.scrollTop;
     if (remain > body.clientHeight * 2) return;
-    const cols = Math.max(1, Math.floor((body.clientWidth + 4) / CARD_STEP));
-    root.__lywEnd = Math.min(all.length, (root.__lywEnd || 0) + cols * 5);
+    // 重排会再抛出 scroll 事件，若不节流就会「加一批 → 再触发 → 再加一批」，
+    // 一路把所有行一次建完（文本模式实测会从 14 行瞬间涨到 149 行，卡一下）。
+    // 合并成两次 grow 之间至少隔 120ms；期间来了新请求就延迟重试，不会漏加载。
+    const now = performance.now();
+    if (now - (root.__lywGrowAt || 0) < 120) {
+        if (!root.__lywGrowTimer) {
+            root.__lywGrowTimer = setTimeout(() => {
+                root.__lywGrowTimer = 0;
+                growGalleryWindow(root);
+            }, 120);
+        }
+        return;
+    }
+    root.__lywGrowAt = now;
+    // 图标 / 文本是单列：按「行」补十来行就够一屏；缩略图网格才按列算。
+    const mode = root.dataset.lywMode;
+    let step;
+    if (mode === "text" || mode === "icon") {
+        step = 12;
+    } else {
+        const cols = Math.max(1, Math.floor((body.clientWidth + 4) / CARD_STEP));
+        step = cols * 5;
+    }
+    root.__lywEnd = Math.min(all.length, (root.__lywEnd || 0) + step);
     syncGalleryBody(root, all.slice(0, root.__lywEnd));
 }
 
@@ -619,7 +758,13 @@ function ensureGalleryWindow(root, target) {
 function scrollToEntry(root, target) {
     const body = root.querySelector(".lyw-lg-body");
     if (!body) {
-        try { target.scrollIntoView({ block: "center", inline: "nearest" }); } catch (error) { /* ignore */ }
+        // 模型菜单：卡片区要到 addModelGallery 才建，这一步绝不 scrollIntoView ——
+        // 它会让菜单里 836 个原生条目整排做一次布局，白花 40ms 左右；
+        // 卡片区建好后 refreshSelection 会再定位一次。
+        // 图片菜单（LoadImage）本来就没有卡片区，仍然用原生 scrollIntoView。
+        if (root.dataset.lywKind === "image") {
+            try { target.scrollIntoView({ block: "center", inline: "nearest" }); } catch (error) { /* ignore */ }
+        }
         return;
     }
     ensureGalleryWindow(root, target);
@@ -629,6 +774,14 @@ function scrollToEntry(root, target) {
         const rowIndex = Array.prototype.indexOf.call(body.children, target);
         if (rowIndex < 0) return;
         const goal = Math.max(0, rowIndex * 34);
+        if (Math.abs(body.scrollTop - goal) > 2) body.scrollTop = goal;
+        return;
+    }
+    // 图标模式也是单列，但行高 40+4：整行对齐，别让选中行上沿挂半张图
+    if (root.dataset.lywMode === "icon") {
+        const rowIndex = Array.prototype.indexOf.call(body.children, target);
+        if (rowIndex < 0) return;
+        const goal = Math.max(0, rowIndex * 44);
         if (Math.abs(body.scrollTop - goal) > 2) body.scrollTop = goal;
         return;
     }
@@ -771,7 +924,8 @@ function showPeek(entry, menuRoot) {
     peek.__lywRoot = menuRoot || entry.closest(".litecontextmenu") || entry.parentNode;
     const store = loadVersionStore();
     const version = store[file] ? String(store[file]) : undefined;
-    const url = thumbUrl(file, version);
+    // 悬停浮层优先用批量缓存的 data URI：零请求、和卡片同一张图
+    const url = thumbDataCache.get(thumbKey(file)) || thumbUrl(file, version);
     const rect = entry.getBoundingClientRect();
     const size = 132;
     let left = rect.right + 10;
@@ -896,20 +1050,51 @@ function ensureTools(root, head) {
     };
     paintOrder();
 
-    const mode = document.createElement("button");
-    mode.type = "button";
-    mode.className = "lyw-lg-mode";
-    const paintMode = () => {
-        mode.textContent = root.dataset.lywMode === "text" ? "文本模式" : "缩略图模式";
+    // 三种视图各一个独立按钮：缩略图 / 图标 / 文本。
+    // 不再用「循环按钮 + 图标切换按钮」：直接点哪个就是哪个，状态记在 localStorage。
+    const modes = document.createElement("div");
+    modes.className = "lyw-lg-modes";
+    // 悬停就能看到当前加载的是哪一版前端脚本（排查缓存/加载问题用，不刷控制台也能看）
+    modes.title = "视图：缩略图 / 图标 / 文本 · " + (window.__lywBuildTag || "lyw-gallery");
+    const modeButtons = new Map();
+    const paintModes = () => {
+        const current = root.dataset.lywMode;
+        const locked = root.dataset.lywThumbable === "0";
+        modeButtons.forEach((button, key) => {
+            const active = key === current;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", active ? "true" : "false");
+            // 不支持缩略图的目录（CLIP / VAE / ControlNet…）：只留「文本」
+            button.style.display = (locked && key !== "text") ? "none" : "";
+        });
     };
-    paintMode();
-    // 这类目录只有文本模式，按钮留着只会点出一墙灰块
-    if (root.dataset.lywThumbable === "0") mode.style.display = "none";
+    [
+        ["thumb", "缩略图", "缩略图网格"],
+        ["icon", "图标", "单列列表，每行左侧常驻一张小缩略图"],
+        ["text", "文本", "只显示名字，一张缩略图都不加载，速度最快"],
+    ].forEach(([key, label, tip]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "lyw-lg-mode-btn";
+        button.dataset.mode = key;
+        button.textContent = label;
+        button.title = tip;
+        button.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (root.dataset.lywThumbable === "0" && key !== "text") return;
+            setViewMode(root, key);
+            paintModes();
+        });
+        modeButtons.set(key, button);
+        modes.appendChild(button);
+    });
+    paintModes();
 
     const restart = () => {
         const body = root.querySelector(".lyw-lg-body");
         if (body) body.scrollTop = 0;
-        root.__lywEnd = FIRST_PAGE;
+        root.__lywEnd = pageWindow(root);
         hidePeek();
         try { root.__lywApplyLater?.(); } catch (error) { /* ignore */ }
         setTimeout(() => { try { root.__lywRevealSel?.(); } catch (error) { /* ignore */ } }, 90);
@@ -928,52 +1113,54 @@ function ensureTools(root, head) {
         paintOrder();
         restart();
     });
-    mode.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setViewMode(root, root.dataset.lywMode === "text" ? "thumb" : "text");
-        paintMode();
-    });
-
-    tools.append(sort, order, mode);
+    tools.append(sort, order, modes);
     row.appendChild(tools);
     return tools;
 }
 
 function setViewMode(root, mode) {
-    // 固定文本模式的目录：任何入口（按钮、残留快捷键）都不许切到缩略图
+    // 固定文本模式的目录：任何入口（按钮、残留快捷键）都不许切到缩略图/图标
     if (root.dataset.lywThumbable === "0") return;
-    const next = mode === "text" ? "text" : "thumb";
+    const next = mode === "text" ? "text" : (mode === "icon" ? "icon" : "thumb");
     root.dataset.lywMode = next;
     saveViewMode(next);
     hidePeek();
     const body = root.querySelector(".lyw-lg-body");
     if (body) body.scrollTop = 0;
-    root.__lywEnd = FIRST_PAGE;
-    if (next === "text") {
-        // 文本模式连解码都不要：DOM 里的 img 交给 CSS display:none 藏掉。
-        // 别去 removeAttribute("src")——之前就是这么做的，切回来图全变成破图：
-        // armed 标记还在、src 却是空的，hydrate 一看 armed=1 直接跳过，永远补不上。
-        root.__lywText = true;
-    } else {
-        root.__lywText = false;
-        // 兜底：确实没有 src 的卡片把 armed/arming 清掉，让 hydrate 重新挂一次
-        root.querySelectorAll(".lyw-lg-thumb").forEach((img) => {
-            if (img.getAttribute("src")) return;
-            try { delete img.dataset.armed; delete img.dataset.arming; } catch (error) { /* ignore */ }
-        });
-        try { scheduleHydrate(root); } catch (error) { /* ignore */ }
-    }
+    root.__lywEnd = pageWindow(root);
+    // 三种模式共用同一套加载/缓存机制：文本模式只是把 img 交给 CSS display:none、
+    // 改由 hover 浮层显示（浮层复用同一张图）。所以这里不再分叉：
+    // 不 removeAttribute("src")（会让 armed 标记残留、图再也补不上），
+    // 缺 src 的卡片统一清掉 armed/arming 让 hydrate 补挂。
+    root.__lywText = next === "text";
+    root.querySelectorAll(".lyw-lg-thumb").forEach((img) => {
+        if (img.getAttribute("src")) return;
+        try { delete img.dataset.armed; delete img.dataset.arming; } catch (error) { /* ignore */ }
+    });
+    try { scheduleHydrate(root); } catch (error) { /* ignore */ }
     try { root.__lywApplyLater?.(); } catch (error) { /* ignore */ }
     setTimeout(() => { try { root.__lywRevealSel?.(); } catch (error) { /* ignore */ } }, 90);
 }
 
 function addFolderTabs(root, entries, widget, node, preferred) {
+    // 改造期间先把菜单摘出文档：836 个条目逐个写 dataset / 搬位置不会触发样式与布局，
+    // 全部就绪后再放回原位。同一个任务内浏览器还没画，用户看不到任何变化。
+    const hudParent = root.parentNode;
+    const hudNext = root.nextSibling;
+    if (hudParent) hudParent.removeChild(root);
+    const reattachHud = () => {
+        if (!hudParent || root.parentNode === hudParent) return;
+        if (hudNext && hudNext.parentNode === hudParent) hudParent.insertBefore(root, hudNext);
+        else hudParent.appendChild(root);
+    };
+    try {
     const tree = { name: "Root", path: "Root", children: new Map() };
     let hasFolders = false;
+    const __treeT0 = performance.now();
     entries.forEach((entry) => {
         const folder = folderOf(entryText(entry));
         entry.dataset.lywFolder = folder;
+        if (!entry.dataset.lywKey) entry.dataset.lywKey = String(entryText(entry)).toLowerCase();
         if (folder === "Root") return;
         hasFolders = true;
         let branch = tree;
@@ -988,7 +1175,12 @@ function addFolderTabs(root, entries, widget, node, preferred) {
             branch = child;
         }
     });
-    if (!hasFolders) return;
+    root.__lywPerf = root.__lywPerf || {};
+    root.__lywPerf.tree = Math.round(performance.now() - __treeT0);
+    if (!hasFolders) {
+        reattachHud();
+        return;
+    }
 
     const findNode = (path) => {
         if (!path || path === "Root") return tree;
@@ -1047,7 +1239,7 @@ function addFolderTabs(root, entries, widget, node, preferred) {
         // 只挂前 __lywEnd 张，滚动区只有两行高，剩下的滚到眼前再挂。
         root.__lywAll = inFolder;
         applySortOrder(root, inFolder);
-        let limit = Math.min(inFolder.length, Math.max(FIRST_PAGE, root.__lywEnd || 0));
+        let limit = Math.min(inFolder.length, Math.max(pageWindow(root), root.__lywEnd || 0));
         if (term) {
             // 搜索命中的卡片可能排在第 100 位，得挂到它那儿才看得见；
             // 没命中的卡片由 data-lyw-show=0 的 CSS 隐藏，不额外占位置
@@ -1055,7 +1247,7 @@ function addFolderTabs(root, entries, widget, node, preferred) {
             inFolder.forEach((entry, index) => {
                 if (entry.dataset.lywShow === "1") lastHit = index;
             });
-            limit = Math.min(inFolder.length, Math.max(FIRST_PAGE, lastHit + 1));
+            limit = Math.min(inFolder.length, Math.max(pageWindow(root), lastHit + 1));
         }
         syncGalleryBody(root, inFolder.slice(0, limit));
         // 搜索只是把已经在 DOM 里的卡片显隐，图早就挂过了，不需要重新挂一遍
@@ -1121,7 +1313,7 @@ function addFolderTabs(root, entries, widget, node, preferred) {
         // 先归零再重算：否则新目录会按上一个目录的滚动位置去建卡片
         const body = root.querySelector(".lyw-lg-body");
         if (body) body.scrollTop = 0;
-        root.__lywEnd = FIRST_PAGE;
+        root.__lywEnd = pageWindow(root);
         root.__lywApplied = true;
         applyVisibility();
     };
@@ -1159,13 +1351,22 @@ function addFolderTabs(root, entries, widget, node, preferred) {
     root.__lywSetFolder = (folder) => {
         if (findNode(folder)) setFolder(folder);
     };
+    const __setT0 = performance.now();
     setFolder(activeFolder);
+    root.__lywPerf = root.__lywPerf || {};
+    root.__lywPerf.apply = Math.round(performance.now() - __setT0);
+    // 定位选中项要读真实的滚动区尺寸，先放回文档再量
+    reattachHud();
     revealSelectedEntry(root, entries, widget, node, preferred);
     // 切排序 / 切模式之后卡片被重排过，选中项可能被 park 到文档外，
     // 这里留个重新定位的钩子，重排完再跑一次，保证高亮和滚动都还在
     root.__lywRevealSel = () => {
         try { revealSelectedEntry(root, entries, widget, node, preferred); } catch (error) { /* ignore */ }
     };
+    } finally {
+        // 任何一步出错也要把菜单放回文档，不能让它留在游离状态里
+        reattachHud();
+    }
 }
 
 async function deleteImage(file, entry, node, widget) {
@@ -1260,6 +1461,21 @@ function allowThumbMode(widget, node) {
     return /lora|ckpt|checkpoint|unet|diffusion|base.?model/i.test(String(node?.type || node?.comfyClass || ""));
 }
 
+// 只有 LoRA 才走「添加/替换 LoRA」那套批量缩略图缓存：
+// 那个接口只认 LoRA（checkpoint / UNet 会返回 null），
+// 基础模型仍然走 /malora/lora/image → 旧 model_thumbnail 的 URL 路线。
+function isLoraMenu(widget, node) {
+    const value = widget?.value;
+    if (value && typeof value === "object" && typeof value.lora === "string") return true;
+    const name = String(widget?.name || "").toLowerCase();
+    if (name) return /lora/.test(name);
+    return /lora/i.test(String(node?.type || node?.comfyClass || ""));
+}
+
+function loraCacheMode(entry) {
+    return entry?.closest?.(".lyw-lg-gallery")?.dataset.lywThumbCache === "1";
+}
+
 // 卡片文字只写进 dataset，由 CSS ::after 用 content:attr(data-text) 渲染。
 // 这样 DOM 里不存在文本节点，别的插件（例如 JosiaNodes 的模型文件夹着色）
 // 就无法往模型名中间插「📂 子目录」，名字始终是纯净的 lora 名。
@@ -1274,11 +1490,16 @@ function paintModelEntry(entry, file) {
     if (label) label.dataset.text = name;
 }
 
-function thumbUrl(file, version) {
-    // 宽度写进 URL：wst 从 96 提到 200 后，旧 URL 在浏览器里是 immutable 缓存，
-    // 不换 URL 就永远拿不到新的 200 宽图（后端忽略 w，只按 THUMB_WIDTH 出图）。
-    const base = `${API}/model_thumbnail?file=${encodeURIComponent(file)}&w=${THUMB_WIDTH}`;
-    return version ? `${base}&v=${encodeURIComponent(version)}` : base;
+function thumbUrl(file, version, legacy) {
+    // 本机补丁（12/03）：默认走 MA-Loader 的单图路由（wst 200px webp + 3 天 max-age + ETag），
+    // 和节点侧画廊共用同一份磁盘缓存文件。
+    // 关键：不带任何版本参数时 URL 是**稳定**的（和 MA 加载器节点里用的地址完全一样），
+    // 浏览器直接命中缓存，过期了也只发一次 304。只有明确要强制换图时才加 v=xxx。
+    // legacy=true 才回退到旧的 image_gallery 路由（它那套是 immutable 一年，换封面刷不掉）。
+    const path = legacy
+        ? `${API}/model_thumbnail?file=${encodeURIComponent(file)}&w=${THUMB_WIDTH}`
+        : `/malora/lora/image?name=${encodeURIComponent(file)}&w=${THUMB_WIDTH}`;
+    return version ? `${path}&v=${encodeURIComponent(version)}` : path;
 }
 
 // 排序方式与视图模式都记在 localStorage，下次打开还是上次那样
@@ -1305,13 +1526,16 @@ function saveSortConfig(config) {
 function loadViewMode(kind) {
     try {
         const saved = localStorage.getItem(MODE_KEY);
-        if (saved === "thumb" || saved === "text") return saved;
+        if (saved === "thumb" || saved === "text" || saved === "icon") return saved;
     } catch (error) { /* ignore */ }
     return kind === "image" ? "thumb" : "text";
 }
 
 function saveViewMode(mode) {
-    try { localStorage.setItem(MODE_KEY, mode === "text" ? "text" : "thumb"); } catch (error) { /* ignore */ }
+    // 三种视图都记住：缩略图网格 / 图标列表（左小图）/ 纯文本
+    try {
+        localStorage.setItem(MODE_KEY, mode === "text" ? "text" : (mode === "icon" ? "icon" : "thumb"));
+    } catch (error) { /* ignore */ }
 }
 
 // 记住每个模型上次用的缩略图版本，存 localStorage。
@@ -1346,150 +1570,541 @@ function rememberVersion(file, version) {
 }
 
 function armModelThumb(entry, file, version) {
+    delete entry.__lywQueued;
     const image = entry.querySelector(".lyw-lg-thumb");
     if (!image || image.dataset.armed === "1") return;
+    delete image.dataset.arming;
     if (hasNoPreview(file)) {
         image.remove();
         entry.dataset.lywNoimg = "1";
         return;
     }
     image.dataset.armed = "1";
-    // 还不知道版本号时（以前没图 / 刚换封面），URL 带上本次会话的时间戳：
-    // 否则浏览器会把当年那个 404 或旧图一直当成有效缓存，封面补上了也还是灰块。
-    const stamp = version || ("s" + thumbSession + "-" + thumbEpoch);
+    // 地址和 MA 加载器节点里用的是**同一个**（不带 v=、不带会话时间戳），
+    // 所以浏览器缓存、wst 文件、并发连接全都共用一份。以前每次刷新都编一个
+    // s<会话>-<epoch> 的 URL，等于刷新后整目录重下一次 —— 那就是「比 MA 加载器慢」的原因。
+    // 换封面不走这里，走 invalidate/版本校正，那时才带 v= 强制换地址。
     image.dataset.version = version ? String(version) : "";
-    image.src = thumbUrl(file, stamp);
+    image.dataset.lywSrcMode = "lora";
+    if (!image.classList.contains("is-ready")) pendEntry(entry);
+    image.src = thumbUrl(file);
     settleThumb(image);
 }
-const thumbSession = Date.now();
 let thumbEpoch = 0;
 
 // 等像素真正解码好再显示：decoding=async 时 load 事件先到、位图还没就绪，
 // 那一帧画出来是空的，接着又出现图 —— 就是打开菜单时看到的那下闪。
+function addReady(image) {
+    if (!image) return;
+    try { image.classList.add("is-ready"); } catch (error) { /* ignore */ }
+    unpendEntry(image.closest?.(".litemenu-entry.lyw-lg-entry"));
+}
+
 function settleThumb(image) {
     if (!image) return;
-    const done = () => {
-        try { image.classList.add("is-ready"); } catch (error) { /* ignore */ }
-    };
+    const done = () => addReady(image);
+    // 位图已经在浏览器图片缓存里（提前 decode 过 / 同会话第二次打开）：
+    // complete 同步为 true，卡片直接同帧显示，不经过任何异步等待。
     if (image.complete && image.naturalWidth) {
         done();
         return;
     }
-    if (typeof image.decode === "function") {
-        image.decode().then(done).catch(done);
+    // 没缓存命中时仍等 decode：位图解码完成才不会有「空白一帧」
+    if (typeof image.decode === "function" && image.getAttribute("src")) {
+        image.decode().then(done).catch(() => {
+            if (image.complete && image.naturalWidth) done();
+        });
         return;
     }
     image.addEventListener("load", done, { once: true });
 }
 
-// 先把图挂上（本地记住的版本优先，URL 能和浏览器缓存对上就是零下载），
-// 版本号的后台校正不挡路：变了才换 URL 重下。
-// 会话内再加一层 data URI 缓存：同一目录来回切，连请求都不用发。
-const thumbDataCache = new Map(); // file -> dataURI | null(无预览)
-const BATCH_MIN = 8;
-const BATCH_MAX = 16;
+// 卡片先占位不显示：图解码好才跟卡片一起露面，不会有「黑块/空格 → 图」这一下。
+// 800ms 安全阀：后端慢或图坏了也不能让卡片一直隐形。
+function pendEntry(entry) {
+    if (!entry) return;
+    entry.dataset.lywPending = "1";
+    if (entry.__lywPendTimer) clearTimeout(entry.__lywPendTimer);
+    entry.__lywPendTimer = setTimeout(() => {
+        entry.__lywPendTimer = 0;
+        delete entry.dataset.lywPending;
+    }, 800);
+}
+
+function unpendEntry(entry) {
+    if (!entry) return;
+    delete entry.dataset.lywPending;
+    if (entry.__lywPendTimer) {
+        clearTimeout(entry.__lywPendTimer);
+        entry.__lywPendTimer = 0;
+    }
+}
+
+// 换地址（版本变了/封面更新）时不把卡片先清空：新图先在离屏预载，
+// 载好了才把 src 换过去（此时是浏览器缓存命中，不会出现空白帧）。
+function swapThumbSrc(image, url) {
+    if (!image) return;
+    if (!image.classList.contains("is-ready")) {
+        image.src = url;
+        settleThumb(image);
+        return;
+    }
+    const probe = new Image();
+    probe.decoding = "async";
+    probe.onload = () => {
+        image.src = url;
+        // 换地址后同样等 decode，避免「新图还没解码 → 一帧空白」
+        settleThumb(image);
+    };
+    probe.onerror = () => { /* 没下到就保留旧图，不闪 */ };
+    probe.src = url;
+}
+
+// ---- 缩略图缓存：直接复用「添加/替换 LoRA」那套（ma_power_lora.js）----
+// 同一份 IndexedDB（ma_power_lora_thumbs / thumbs）、同一个批量接口 /malora/lora/thumbs、
+// 同样的 key（<名字，反斜杠归一成 />|<宽>），并且共用**同一个内存 Map**。
+// ma_power_lora.js 在模块顶层把缓存挂到 window.__mplThumbStore；
+// 这里优先读写它 —— 弹窗里刚取到的图，画廊下一次打开当场命中，不用等刷新回填。
+// 万一那个模块没加载（只开了画廊），退回本地 Map + 自己读写 IndexedDB。
+const THUMB_DB = "ma_power_lora_thumbs";
+const THUMB_STORE = "thumbs";
+const THUMB_MAX = 400;          // 和 MA 加载器一致，约几十 MB，满了按时间淘汰
+const THUMB_BATCH = 16;         // 一次最多 16 张：几十张 base64 一起塞进 DOM 会卡主线程
+const localThumbCache = new Map(); // 兜底：`<name>|200` -> dataURI | null(确认无预览)
+const thumbPending = new Map();    // 正在请求的 key，避免重复入队
+
+function sharedThumbStore() {
+    const store = window.__mplThumbStore;
+    return store && typeof store.has === "function" ? store : null;
+}
+
+// 和 Map 同接口的适配层：有共享缓存就用共享的，没有就用本地那份。
+const thumbDataCache = {
+    has(key) { const store = sharedThumbStore(); return store ? store.has(key) : localThumbCache.has(key); },
+    get(key) { const store = sharedThumbStore(); return store ? store.get(key) : localThumbCache.get(key); },
+    set(key, value) {
+        const store = sharedThumbStore();
+        if (store) store.set(key, value); else localThumbCache.set(key, value);
+        return thumbDataCache;
+    },
+    delete(key) {
+        const store = sharedThumbStore();
+        if (store) store.delete(key);
+        return localThumbCache.delete(key);
+    },
+    keys() { const store = sharedThumbStore(); return store ? store.keys() : localThumbCache.keys(); },
+    clear() {
+        const store = sharedThumbStore();
+        if (store) store.clear();
+        localThumbCache.clear();
+    },
+    get size() { const store = sharedThumbStore(); return store ? store.size : localThumbCache.size; },
+};
+let thumbDb = null;
+let thumbReady = null;
+let thumbCacheLoaded = false;
+let thumbQueue = [];
+let thumbFlushTimer = 0;
+let thumbFlushing = false;
+
+function thumbKey(file) {
+    return String(file || "").replace(/\\/g, "/") + "|" + THUMB_WIDTH;
+}
+
+function thumbOpenDb() {
+    if (thumbDb) return Promise.resolve(thumbDb);
+    if (!window.indexedDB) return Promise.resolve(null);
+    return new Promise((resolve) => {
+        let req;
+        try { req = indexedDB.open(THUMB_DB, 1); } catch (error) { return resolve(null); }
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(THUMB_STORE)) {
+                const st = db.createObjectStore(THUMB_STORE, { keyPath: "key" });
+                st.createIndex("t", "t", { unique: false });
+            }
+        };
+        req.onsuccess = () => { thumbDb = req.result; resolve(thumbDb); };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+    });
+}
+
+// 把持久缓存灌进内存 Map。几百条 data URI 一次同步灌会卡主线程，
+// 所以按 40 条一片、片间让出事件循环（和 MA 加载器那边的做法一致）。
+// 有共享缓存时直接等它回填：它写的正是画廊要读的那份 Map，一次就够。
+function thumbHydrate() {
+    if (!thumbReady) {
+        const store = sharedThumbStore();
+        if (store) {
+            thumbReady = (async () => {
+                try {
+                    await store.hydrate();
+                } catch (error) { /* ignore */ } finally {
+                    thumbCacheLoaded = true;
+                }
+            })();
+            return thumbReady;
+        }
+        thumbReady = (async () => {
+            try {
+                const db = await thumbOpenDb();
+                if (!db) return;
+                const rows = await new Promise((resolve) => {
+                    const tx = db.transaction(THUMB_STORE, "readonly");
+                    const rq = tx.objectStore(THUMB_STORE).getAll();
+                    rq.onsuccess = () => resolve(rq.result || []);
+                    rq.onerror = () => resolve([]);
+                });
+                const suffix = "|" + THUMB_WIDTH;
+                await new Promise((resolve) => {
+                    let i = 0;
+                    const step = () => {
+                        const end = Math.min(i + 40, rows.length);
+                        for (; i < end; i += 1) {
+                            const row = rows[i];
+                            if (!row || !row.key || !row.d) continue;
+                            if (!String(row.key).endsWith(suffix)) continue;
+                            if (!localThumbCache.has(row.key)) localThumbCache.set(row.key, row.d);
+                        }
+                        if (i < rows.length) setTimeout(step, 0);
+                        else resolve();
+                    };
+                    step();
+                });
+            } catch (error) { /* ignore */ } finally {
+                thumbCacheLoaded = true;
+            }
+        })();
+    }
+    return thumbReady;
+}
+
+function thumbTrim(db, need) {
+    if (need <= 0) return Promise.resolve(0);
+    return new Promise((resolve) => {
+        let removed = 0;
+        try {
+            const tx = db.transaction(THUMB_STORE, "readwrite");
+            const idx = tx.objectStore(THUMB_STORE).index("t");
+            const rq = idx.openCursor();
+            rq.onsuccess = () => {
+                const cur = rq.result;
+                if (!cur || removed >= need) { resolve(removed); return; }
+                cur.delete();
+                removed += 1;
+                cur.continue();
+            };
+            rq.onerror = () => resolve(removed);
+        } catch (error) { resolve(removed); }
+    });
+}
+
+function thumbPersist(entries) {
+    const list = (entries || []).filter((item) => item && item.d && item.key);
+    if (!list.length) return;
+    void (async () => {
+        try {
+            const db = await thumbOpenDb();
+            if (!db) return;
+            const count = await new Promise((resolve) => {
+                const tx = db.transaction(THUMB_STORE, "readonly");
+                const rq = tx.objectStore(THUMB_STORE).count();
+                rq.onsuccess = () => resolve(rq.result || 0);
+                rq.onerror = () => resolve(0);
+            });
+            const over = count + list.length - THUMB_MAX;
+            if (over > 0) await thumbTrim(db, over);
+            const tx = db.transaction(THUMB_STORE, "readwrite");
+            const store = tx.objectStore(THUMB_STORE);
+            const now = Date.now();
+            for (const item of list) store.put({ key: item.key, d: item.d, t: now });
+        } catch (error) { /* ignore */ }
+    })();
+}
+
+function thumbForget(keys) {
+    const list = Array.from(keys || []);
+    if (!list.length) return;
+    for (const key of list) {
+        thumbDataCache.delete(key);
+        thumbPending.delete(key);
+    }
+    void (async () => {
+        try {
+            const db = await thumbOpenDb();
+            if (!db) return;
+            const tx = db.transaction(THUMB_STORE, "readwrite");
+            const store = tx.objectStore(THUMB_STORE);
+            list.forEach((key) => store.delete(key));
+        } catch (error) { /* ignore */ }
+    })();
+}
 
 function applyBatch(entry, file, dataUri) {
     const image = entry.querySelector(".lyw-lg-thumb");
     if (!image) return;
+    delete entry.__lywQueued;
+    delete image.dataset.arming;
+    const key = thumbKey(file);
     if (!dataUri) {
-        thumbDataCache.set(file, null);
+        thumbDataCache.set(key, null);
         if (!image.classList.contains("is-ready")) {
             image.remove();
             entry.dataset.lywNoimg = "1";
+            unpendEntry(entry);
         }
         return;
     }
     // 这张图已经挂过地址了：绝不再换 src。
-    // 换一次 src 浏览器就要丢掉旧帧重新解码，卡片会闪一下（打开菜单时那一下就是这么来的）。
-    // 不等 is-ready 再判：图还在下载途中换地址，白闪只会更明显。
+    // 换一次 src 浏览器就要丢掉旧帧重新解码，卡片会闪一下。
     if (image.dataset.armed === "1") {
-        thumbDataCache.set(file, dataUri);
+        thumbDataCache.set(key, dataUri);
         return;
     }
-    thumbDataCache.set(file, dataUri);
+    thumbDataCache.set(key, dataUri);
     image.dataset.armed = "1";
+    image.dataset.lywSrcMode = "batch";
+    // 命中缓存也不提前把卡片放出来：data URI 也要解码，
+    // 先显示就是「一排深色底 → 图」的黑闪。统一等 decode 完成，
+    // 图片和卡片同一帧出现（数据在内存里时 decode 只是微任务，肉眼无延迟）。
+    if (!image.classList.contains("is-ready")) pendEntry(entry);
     image.src = dataUri;
     settleThumb(image);
 }
 
-function hydrateBatch(wanted) {
-    const missing = [];
-    const remain = wanted.filter(({ entry, file }) => {
-        if (!thumbDataCache.has(file)) return true;
-        applyBatch(entry, file, thumbDataCache.get(file));
-        return false;
-    });
-    if (!remain.length) return;
-    // 一次最多要 16 张 data URI：再多的话把 base64 一次性塞进 80 个 img 里解码，
-    // 主线程会卡住好几百毫秒。剩下的排到下一批，一批一批来。
-    // 不能「先给它们挂 URL、回头再换 base64」—— 同一张图被换两次 src 就会闪。
-    const batch = remain.slice(0, BATCH_MAX);
-    const rest = remain.slice(BATCH_MAX);
-    // 先标记「这批已经在取图了」：hydrateThumbs 可能在同一帧里被触发第二次，
-    // 不标记的话同一张图会进两个请求、回来被设两次 src，卡片就会闪
-    batch.forEach(({ entry }) => {
-        const image = entry.querySelector(".lyw-lg-thumb");
-        if (image) image.dataset.arming = "1";
-    });
-    const done = (item) => {
-        const image = item.entry.querySelector(".lyw-lg-thumb");
-        if (image) delete image.dataset.arming;
-    };
-    batch.forEach(({ file }) => missing.push(file));
-    fetch(`${API}/thumb_batch`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: missing }),
-    })
-        .then((response) => (response.ok ? response.json() : null))
-        .catch(() => null)
-        .then((result) => {
-            if (!result || typeof result !== "object") {
-                // 批量失败就退回逐张 URL，不让卡片空着
-                batch.forEach((item) => {
-                    done(item);
-                    armModelThumb(item.entry, item.file, undefined);
-                });
-            } else {
-                batch.forEach((item) => {
-                    done(item);
-                    const has = Object.prototype.hasOwnProperty.call(result, item.file);
-                    if (!has) {
-                        armModelThumb(item.entry, item.file, undefined);
-                        return;
-                    }
-                    applyBatch(item.entry, item.file, result[item.file]);
-                });
+// 一次请求拿一批 data URI（服务端 10 路并发解码，一个往返带回整屏）
+// 有共享缓存时直接调它那套（同一个接口、pending 去重、IndexedDB 落盘全都共用），
+// 画廊自己不再发第二个请求，也不会在两边各存一份。
+async function loadThumbBatch(names) {
+    if (!names.length) return false;
+    const store = sharedThumbStore();
+    if (store) {
+        let ok = false;
+        try { ok = await store.load(names, THUMB_WIDTH); } catch (error) { ok = false; }
+        if (ok) {
+            // 共享缓存里拿到的同时抄一份到本地兜底 Map（模块被卸载/重载时不至于全丢）
+            for (const name of names) {
+                const key = thumbKey(name);
+                if (store.has(key)) localThumbCache.set(key, store.get(key));
             }
-            if (rest.length) hydrateBatch(rest);
-        })
-        .catch(() => {
-            batch.forEach((item) => {
-                done(item);
-                armModelThumb(item.entry, item.file, undefined);
-            });
-            if (rest.length) hydrateBatch(rest);
+        }
+        return ok;
+    }
+    try {
+        const response = await fetch("/malora/lora/thumbs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ names, w: THUMB_WIDTH }),
         });
+        if (!response.ok) return false;
+        const data = await response.json();
+        if (!data || typeof data !== "object") return false;
+        const persist = [];
+        for (const name of names) {
+            const item = data[name];
+            const uri = (item && item.d) ? item.d : null;
+            const key = thumbKey(name);
+            localThumbCache.set(key, uri);
+            if (uri) persist.push({ key, d: uri });
+        }
+        if (persist.length) thumbPersist(persist);
+        return true;
+    } catch (error) {
+        return false;
+    }
 }
 
-// 先把图挂上：数量少走单张 URL（能吃到浏览器永久缓存），
-// 数量多走一次批量接口（避开 6 并发排队）。
-// 另外只加载「当前目录 + 屏幕内」的卡片，滚下去再补，别一上来就抓 147 张。
-let thumbQueue = [];
-let thumbFlushTimer = 0;
+// ---- 空闲预热：把常用目录的缩略图提前 decode 好 ----
+// 浏览器对同一个 data URI 会复用已解码位图（第二次 complete 同步为 true、decode 0ms），
+// 所以提前 decode 过的目录，打开菜单那一帧图就在 —— 既没有黑块，也不用等整扇图。
+const FOLDER_KEY = "lyw-lg-folders";
+const PREDECODE_MAX = 128;           // 最多保活 128 张位图（约 20–30MB）
+const predecodedThumbs = new Map();  // key -> Image（保活，防止位图被回收）
 
-function enqueueThumb(entry, file) {
-    const image = entry.querySelector(".lyw-lg-thumb");
-    if (!image || image.dataset.armed === "1" || image.dataset.arming === "1") return;
-    if (entry.closest?.(".lyw-lg-gallery")?.dataset.lywMode === "text") return;
-    thumbQueue.push({ entry, file });
+function rememberFolderChoice(folder) {
+    if (!folder) return;
+    try {
+        const raw = JSON.parse(localStorage.getItem(FOLDER_KEY) || "[]");
+        const list = (Array.isArray(raw) ? raw : []).filter((item) => typeof item === "string" && item && item !== folder);
+        list.unshift(folder);
+        localStorage.setItem(FOLDER_KEY, JSON.stringify(list.slice(0, 4)));
+    } catch (error) { /* ignore */ }
+}
+
+function predecodeOne(key) {
+    if (!key || predecodedThumbs.has(key)) return;
+    const uri = thumbDataCache.get(key);
+    // 只预热 data URI；null（无预览）和 URL 都不需要
+    if (typeof uri !== "string" || !uri.startsWith("data:")) return;
+    const image = new Image();
+    image.decoding = "async";
+    image.src = uri;
+    try { image.decode?.().catch(() => { /* ignore */ }); } catch (error) { /* ignore */ }
+    predecodedThumbs.set(key, image);
+    // 超量就丢最旧的，保住一段窗口的位图即可
+    while (predecodedThumbs.size > PREDECODE_MAX) {
+        const oldest = predecodedThumbs.keys().next().value;
+        if (oldest === undefined) break;
+        predecodedThumbs.delete(oldest);
+    }
+}
+
+// 工作流里当前已选的 LoRA 所在目录（最可能被点的那些），优先预热
+function currentWidgetFolders() {
+    const out = [];
+    try {
+        for (const node of window.app?.graph?._nodes || []) {
+            for (const widget of node?.widgets || []) {
+                let value = widget?.value;
+                if (value && typeof value === "object") value = value.lora || value.value || value.rgthree_originalValue;
+                if (typeof value !== "string" || !MODEL_EXT_RE.test(value)) continue;
+                const folder = folderOf(value);
+                if (folder && !out.includes(folder)) out.push(folder);
+                if (out.length >= 2) return out;
+            }
+        }
+    } catch (error) { /* ignore */ }
+    return out;
+}
+
+// 最近打开过的目录 + 当前已选 LoRA 的目录，各取前 32 张提前解码
+function predecodeRecentFolders() {
+    let folders = [];
+    try {
+        const raw = JSON.parse(localStorage.getItem(FOLDER_KEY) || "[]");
+        folders = (Array.isArray(raw) ? raw : []).filter((item) => typeof item === "string" && item);
+    } catch (error) { folders = []; }
+    for (const folder of currentWidgetFolders().reverse()) {
+        if (!folders.includes(folder)) folders.unshift(folder);
+    }
+    const suffix = "|" + THUMB_WIDTH;
+    const keys = Array.from(thumbDataCache.keys())
+        .filter((key) => String(key).endsWith(suffix) && typeof thumbDataCache.get(key) === "string");
+    const queue = [];
+    if (!folders.length) {
+        // 第一次用（还没记录过目录）：按内存顺序预热前 32 张。
+        // MA 弹窗的空闲预热是先 krea2，所以这里通常正好覆盖常用的 krea2 首屏。
+        queue.push(...keys.slice(0, 32));
+    }
+    for (const folder of folders) {
+        const prefix = folder === "Root" ? "" : folder.replace(/\\/g, "/") + "/";
+        let picked = 0;
+        for (const key of keys) {
+            const name = String(key).slice(0, -suffix.length);
+            const hit = prefix ? name.startsWith(prefix) : !name.includes("/");
+            if (!hit) continue;
+            queue.push(key);
+            picked += 1;
+            if (picked >= 32) break;
+        }
+        if (queue.length >= PREDECODE_MAX) break;
+    }
+    let index = 0;
+    try {
+        window.__lywPredecode = { runs: ((window.__lywPredecode?.runs || 0) + 1), queued: queue.length, decoded: 0, at: Math.round(performance.now()) };
+    } catch (error) { /* ignore */ }
+    const step = () => {
+        const end = Math.min(index + 4, queue.length);
+        for (; index < end; index += 1) {
+            predecodeOne(queue[index]);
+            try { if (window.__lywPredecode) window.__lywPredecode.decoded += 1; } catch (error) { /* ignore */ }
+        }
+        if (index < queue.length) {
+            if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(step, { timeout: 400 });
+            else setTimeout(step, 16);
+        }
+    };
+    step();
+}
+
+function scheduleThumbFlush() {
     if (thumbFlushTimer) return;
     thumbFlushTimer = setTimeout(() => {
         thumbFlushTimer = 0;
-        const items = thumbQueue.splice(0);
-        if (items.length) hydrateBatch(items);
-    }, 60);
+        void flushThumbQueue();
+    }, 0);
+}
+
+async function flushThumbQueue() {
+    if (thumbFlushing) return;
+    thumbFlushing = true;
+    try {
+        // 第一次出图前给缓存回填一次机会（最多 250ms），否则存了几百张也等于白存
+        if (!thumbCacheLoaded) {
+            thumbHydrate();
+            try {
+                await Promise.race([
+                    thumbReady || Promise.resolve(),
+                    new Promise((resolve) => setTimeout(resolve, 250)),
+                ]);
+            } catch (error) { /* ignore */ }
+        }
+        while (thumbQueue.length) {
+            const batch = thumbQueue.splice(0, THUMB_BATCH);
+            const need = [];
+            batch.forEach((item) => {
+                const key = thumbKey(item.file);
+                if (thumbDataCache.has(key)) {
+                    applyBatch(item.entry, item.file, thumbDataCache.get(key));
+                    return;
+                }
+                if (thumbPending.has(key)) return;
+                thumbPending.set(key, 1);
+                need.push(item.file);
+            });
+            if (need.length) {
+                const ok = await loadThumbBatch(need);
+                need.forEach((name) => thumbPending.delete(thumbKey(name)));
+                batch.forEach((item) => {
+                    if (!item.entry.isConnected) return;
+                    const key = thumbKey(item.file);
+                    if (thumbDataCache.has(key)) {
+                        // 接口回的就是当前最新图：直接贴（含「确认无预览」的 null）
+                        if (item.entry.dataset.lywNoimg === "1") delete item.entry.dataset.lywNoimg;
+                        applyBatch(item.entry, item.file, thumbDataCache.get(key));
+                    } else if (!ok) {
+                        // 批量接口不可用（后端还没热重启之类）：退回逐张 URL，不空着
+                        armModelThumb(item.entry, item.file);
+                    } else {
+                        // 接口正常但没返回这一项：服务端不认这个名字，走单图路由兜底
+                        armModelThumb(item.entry, item.file);
+                    }
+                });
+            }
+            // 一批贴完让出主线程：下一批几毫秒后再来，别把一百多张 base64 一次压上去
+            if (thumbQueue.length) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+    } finally {
+        thumbFlushing = false;
+    }
+}
+function hydrateBatch() { /* 旧的 thumb_batch 分支已停用，统一走 /malora/lora/thumbs */ }
+
+// 只加载「当前目录 + 屏幕内」的卡片，滚下去再补，别一上来就抓 147 张。
+// 取图走批量队列：16 张一轮，一次往返带回整屏的 data URI。
+function enqueueThumb(entry, file) {
+    const image = entry.querySelector(".lyw-lg-thumb");
+    if (!image || image.dataset.armed === "1" || image.dataset.arming === "1") return;
+    // 文本模式和图标模式走同一套加载机制（图由 CSS 隐藏、hover 浮层复用同一张），
+    // 所以这里不再跳过 text —— 否则 hover 时图还没进缓存，浮层要现等。
+    // 非 LoRA（checkpoint / UNet…）：批量接口不认这些名字，
+    // 直接挂单图路由（它的 error 分支会退回 model_thumbnail），别去批量里换一堆 null。
+    if (!loraCacheMode(entry)) {
+        armModelThumb(entry, file);
+        return;
+    }
+    const key = thumbKey(file);
+    // 共享缓存（和「添加/替换 LoRA」同一个内存 Map）里有：同步贴，连请求都不用发
+    if (thumbDataCache.has(key)) {
+        applyBatch(entry, file, thumbDataCache.get(key));
+        return;
+    }
+    if (entry.__lywQueued) return;
+    entry.__lywQueued = true;
+    image.dataset.arming = "1";
+    thumbQueue.push({ entry, file });
+    scheduleThumbFlush();
 }
 
 const thumbObserver = new IntersectionObserver((records) => {
@@ -1498,14 +2113,7 @@ const thumbObserver = new IntersectionObserver((records) => {
         thumbObserver.unobserve(record.target);
         const file = String(record.target.dataset.value || "").trim();
         if (!file) return;
-        const gallery = record.target.closest?.(".lyw-lg-gallery");
-        if (gallery?.dataset.lywMode === "text") return;   // 文本模式零图片请求
-        if (gallery?.dataset.lywWarm === "1") {
-            // 这一目录的图已经在浏览器缓存里：直接挂地址，命中缓存，零等待
-            armModelThumb(record.target, file, loadVersionStore()[file] || undefined);
-        } else {
-            enqueueThumb(record.target, file);
-        }
+        enqueueThumb(record.target, file);   // 文本 / 图标 / 缩略图三种模式同样懒加载
     });
 }, { rootMargin: "220px" });
 
@@ -1578,6 +2186,9 @@ const PREFETCH_BATCH = 4;
 function prefetchThumbUrls(root, items, sigFiles) {
     const folder = root?.__lywFolder || "";
     if (!folder || !items.length) return;
+    // 只有 LoRA 菜单能共用这套批量缓存；checkpoint / UNet 的批量接口永远返回 null，
+    // 预取只会白跑请求，所以直接跳过（它们走单图 URL + model_thumbnail）。
+    if (root?.dataset.lywThumbCache !== "1") return;
     // 正在搜索时不预取：那时候想看的是筛出来的几张，
     // 把整目录几十张图一次性拉进解码队列反而会卡住输入
     if (root?.querySelector?.(".lyw-lg-filter")?.value?.trim()) return;
@@ -1585,7 +2196,6 @@ function prefetchThumbUrls(root, items, sigFiles) {
     const sig = folder + "|" + sigOf(items.map((item) => item.file));
     if (root.__lywPrefetchSig === sig) return;
     root.__lywPrefetchSig = sig;
-    const store = loadVersionStore();
     let index = 0;
     let finished = false;
     const finish = () => {
@@ -1593,25 +2203,30 @@ function prefetchThumbUrls(root, items, sigFiles) {
         finished = true;
         markWarm(folder, sigFiles && sigFiles.length ? sigFiles : items.map((item) => item.file));
     };
-    const preloadOne = ({ file }) => {
-        if (store[file] === 0) return;
-        const probe = new Image();
-        probe.decoding = "async";
-        probe.src = thumbUrl(file, store[file] ? String(store[file]) : undefined);
-    };
-    // 分批塞，别一次 80 张图挤在同一帧里解码
-    const pump = () => {
+    // 预热也走同一套批量接口：拿到的 data URI 会写进内存 + IndexedDB，
+    // 和「添加/替换 LoRA」那边共用，滚到哪张都是瞬间出图。
+    const names = items
+        .map((item) => item.file)
+        .filter((file) => file && !thumbDataCache.has(thumbKey(file)));
+    const pump = async () => {
         if (finished) return;
-        const slice = items.slice(index, index + PREFETCH_BATCH);
-        index += PREFETCH_BATCH;
-        slice.forEach(preloadOne);
-        if (index >= items.length) {
+        const slice = names.slice(index, index + 8);
+        index += 8;
+        if (slice.length) {
+            try {
+                await Promise.race([
+                    loadThumbBatch(slice),
+                    new Promise((resolve) => setTimeout(resolve, 4000)),
+                ]);
+            } catch (error) { /* ignore */ }
+        }
+        if (index >= names.length) {
             setTimeout(finish, 400);
             return;
         }
         setTimeout(pump, 150);
     };
-    // 别和首屏抢带宽：菜单揭开后 900ms 再开始啃整目录，否则首屏 ready 会被拖慢
+    // 别和首屏抢带宽：菜单揭开后 900ms 再开始啃整目录
     setTimeout(pump, 900);
     // 兜底：别让个别慢图把标记一直拖着
     setTimeout(finish, 6000);
@@ -1659,10 +2274,11 @@ function syncGalleryBody(root, shown) {
         if (current.length === shown.length) return;
         const fragment = document.createDocumentFragment();
         shown.slice(current.length).forEach((entry) => {
-            buildModelCard(entry, entry.dataset.value);
+            buildModelCard(entry, entry.dataset.value, root.dataset.lywMode);
             fragment.appendChild(entry);
         });
         body.appendChild(fragment);
+        try { scheduleHydrate(root); } catch (error) { /* ignore */ }
         return;
     }
     if (current.length === shown.length && current.every((el, index) => el === shown[index])) return;
@@ -1672,10 +2288,11 @@ function syncGalleryBody(root, shown) {
     });
     const fragment = document.createDocumentFragment();
     shown.forEach((entry) => {
-        buildModelCard(entry, entry.dataset.value);
+        buildModelCard(entry, entry.dataset.value, root.dataset.lywMode);
         fragment.appendChild(entry);
     });
     body.replaceChildren(fragment);
+    try { scheduleHydrate(root); } catch (error) { /* ignore */ }
 }
 
 const VIEW_MARGIN = 220;
@@ -1692,7 +2309,8 @@ function measureEntries(items) {
 }
 
 function hydrateThumbs(root) {
-    if (root.dataset?.lywMode === "text") return;
+    // 文本模式也走和图标模式一样的预取/预热（img 由 CSS 隐藏，hover 浮层复用），
+    // 所以这里不再提前 return。
     // 目录签名只用「这一屏所有卡片」来算，不掺「有没有预览图」的结果，
     // 否则第一次探测出的无图项会让签名每次都变，缓存标记永远打不稳。
     const allFiles = [];
@@ -1721,47 +2339,49 @@ function hydrateThumbs(root) {
         }
         wanted.push({ entry, file, image });
     });
-    if (!wanted.length) return;
+    // 首屏卡片在 addModelGallery 里建卡时就已经贴图（命中缓存直接可见、没命中挂 URL），
+    // 所以这里通常没有 wanted；但「目录已热」标记和后台预热仍然要照常落下去。
+    const schedulePrefetch = () => {
+        setTimeout(() => markWarm(folder, allFiles), 400);
+        const prefetch = allFiles.slice(0, 120).map((file) => ({ file }));
+        setTimeout(() => {
+            try { prefetchThumbUrls(root, prefetch, allFiles); } catch (error) { /* ignore */ }
+        }, 900);
+    };
+    if (!wanted.length) {
+        schedulePrefetch();
+        return;
+    }
 
     if (warmed) {
         root.dataset.lywWarm = "1";
-        // 首屏（已经建出来的这些卡）同步挂图，不走 IntersectionObserver：
-        // observer 的回调要等下一帧甚至更晚，菜单揭开的瞬间就是一排空卡 ——
-        // 用户看到的「黑一下」。这些地址都命中 immutable 缓存，同步挂上只要几毫秒。
-        // 视口外的卡片仍旧懒挂（800 多张一次读完布局会白等半秒）。
+        // 首屏（已经建出来的这些卡）直接贴图，不走 IntersectionObserver：
+        // 内存/IndexedDB 里有的同步贴，没有的进批量队列一次带回。
         const body = root.querySelector(".lyw-lg-body");
         const onStage = new Set(body ? Array.from(body.children) : []);
-        const store = loadVersionStore();
         wanted.forEach(({ entry, file }) => {
             if (!onStage.has(entry)) {
                 thumbObserver.observe(entry);
                 return;
             }
-            if (thumbDataCache.has(file)) {
-                applyBatch(entry, file, thumbDataCache.get(file));
-                return;
-            }
-            armModelThumb(entry, file, store[file] || undefined);
+            enqueueThumb(entry, file);
         });
+        schedulePrefetch();
         return;
     }
 
-    if (wanted.length < BATCH_MIN) {
-        wanted.forEach(({ entry, file }) => armModelThumb(entry, file, undefined));
-        prefetchThumbUrls(root, wanted, allFiles);
-        // 少量卡片直接挂 URL 就算热了：下次打开不该再走批量接口
-        setTimeout(() => markWarm(folder, allFiles), 400);
-        return;
-    }
-
-    root.__lywBatched = true;
-    wanted.forEach(({ entry }) => thumbObserver.observe(entry));
-    // 首屏这批贴出来就算「目录已热」，不要等整目录几十张预取完
-    //（那要好几百毫秒，用户往往在这之前就关掉菜单再开一次，于是又走慢路径）
-    setTimeout(() => markWarm(folder, allFiles), 500);
-    // 首屏这批贴出来之后，把整个目录的 URL 预取进浏览器缓存，
-    // 下次进来就是「打开即显示」
-    setTimeout(() => prefetchThumbUrls(root, wanted, allFiles), 300);
+    // 缩略图模式与图标模式统一走「添加/替换 LoRA」那套批量 data URI 缓存。
+    // 首屏卡片直接入队（一批 16 张，一次往返），视口外的交给 IntersectionObserver。
+    const body = root.querySelector(".lyw-lg-body");
+    const onStage = new Set(body ? Array.from(body.children) : []);
+    wanted.forEach(({ entry, file }) => {
+        if (!onStage.has(entry)) {
+            thumbObserver.observe(entry);
+            return;
+        }
+        enqueueThumb(entry, file);
+    });
+    schedulePrefetch();
 }
 
 // 版本号后台校正：发现换了封面 / 之前没有现在有了，才换 URL 重下。
@@ -1796,18 +2416,17 @@ function reconcileThumbs(root) {
                 const previous = known[file];
                 rememberVersion(file, version);
                 if (previous && String(previous) === String(version)) return;
-                // 文本模式：只把版本号记下来（悬停浮层要用），不往行里挂图
-                if (root.dataset.lywMode === "text") return;
-                // 之前没记住版本（第一次见到 / 缓存被清过），或者卡片还挂着「无图」占位，
-                // 都要把图补回来 —— 否则刚给这个模型补了封面，菜单里还是一块灰。
+                // 三种模式都挂图（文本模式的 img 由 CSS 隐藏、hover 浮层复用），
+                // 所以换封面后一律把图补回来，文本模式的 hover 图也不会停留在旧封面。
                 const image = entry.querySelector(".lyw-lg-thumb");
                 if (!image || entry.dataset.lywNoimg === "1") {
                     restoreEntryThumb(entry, file, version);
                     return;
                 }
-                thumbDataCache.delete(file);
-                image.classList.remove("is-ready");
-                image.src = thumbUrl(file, version);
+                // 首次见面：图已经贴出来了，就别为「记一个版本号」再换一次 src
+                // （换地址 = 重新解码 = 卡片闪一下）。版本号存着，下次打开直接用。
+                if (!previous && image.classList.contains("is-ready")) return;
+                restoreEntryThumb(entry, file, version);
             });
         })
         .catch(() => { /* ignore */ });
@@ -1821,12 +2440,13 @@ function restoreEntryThumb(entry, file, version) {
     if (!image) {
         image = document.createElement("img");
         image.className = "lyw-lg-thumb";
-        image.loading = "lazy";
+        image.loading = "eager";
         image.decoding = "async";
-        image.addEventListener("load", () => image.classList.add("is-ready"));
+        image.addEventListener("load", () => settleThumb(image));
         image.addEventListener("error", () => {
             markNoPreview(file);
             entry.dataset.lywNoimg = "1";
+            unpendEntry(entry);
             image.remove();
         });
         const label = entry.querySelector(".lyw-lg-label");
@@ -1834,11 +2454,19 @@ function restoreEntryThumb(entry, file, version) {
         else entry.appendChild(image);
     }
     delete entry.dataset.lywNoimg;
-    thumbDataCache.delete(file);
-    image.classList.remove("is-ready");
+    thumbForget([thumbKey(file)]);
     image.dataset.armed = "1";
     image.dataset.version = version ? String(version) : "";
-    image.src = thumbUrl(file, version);
+    image.dataset.lywSrcMode = "lora";
+    const url = thumbUrl(file, version);
+    if (image.classList.contains("is-ready")) {
+        // 旧图还在：新图预载好再换，中间不留空白帧
+        swapThumbSrc(image, url);
+        return;
+    }
+    pendEntry(entry);
+    image.dataset.lywRetry = ""; // 重新给的地址，允许再走一次旧路由兜底
+    image.src = url;
     settleThumb(image);
 }
 
@@ -1852,7 +2480,17 @@ function galleryInvalidate(files) {
     const all = !keys.length;
 
     previewState.clear();
-    thumbDataCache.clear();
+    const forgotten = [];
+    for (const key of Array.from(thumbDataCache.keys())) {
+        if (all) { forgotten.push(key); continue; }
+        const name = String(key).split("|")[0];
+        const tails = keys.map((item) => item.split("/").pop()).filter(Boolean);
+        if (keys.some((item) => name === item || name.endsWith("/" + item) || item.endsWith("/" + name))
+            || tails.some((tail) => name === tail || name.endsWith("/" + tail))) {
+            forgotten.push(key);
+        }
+    }
+    thumbForget(forgotten);
     thumbEpoch += 1;
 
     const store = loadVersionStore();
@@ -1865,8 +2503,15 @@ function galleryInvalidate(files) {
         const file = String(entry.dataset.value || "").trim();
         if (!file) return;
         if (!all && !keys.includes(normalizedModelValue(file))) return;
-        // 先用时间戳当版本强行换个 URL 把最新图拉下来，真实的版本号随后由 reconcile 写回
-        restoreEntryThumb(entry, file, "r" + Date.now());
+        // 缓存已作废：重新入队走批量接口，拿回来的就是最新封面
+        delete entry.dataset.lywNoimg;
+        delete entry.__lywQueued;
+        const image = entry.querySelector(".lyw-lg-thumb");
+        if (image) {
+            delete image.dataset.armed;
+            delete image.dataset.arming;
+        }
+        enqueueThumb(entry, file);
     });
 }
 
@@ -1877,14 +2522,9 @@ function scheduleHydrate(root) {
     const run = () => {
         root.__lywHydrateFrame = 0;
         try { hydrateThumbs(root); } catch (error) { /* ignore */ }
-        // 批量接口返回的就是当前最新图，不用再做版本校正
-        if (root.__lywBatched) return;
-        // 走浏览器缓存（warm）时 URL 版本已经写死在 src 里，再校正一次只会让图闪一下
-        if (root.dataset?.lywWarm === "1") return;
-        // 版本校正放后面，绝不挡首屏出图
-        setTimeout(() => {
-            try { reconcileThumbs(root); } catch (error) { /* ignore */ }
-        }, 350);
+        // 图来自批量接口的 data URI（与「添加/替换 LoRA」共用的缓存），
+        // 不再做「版本校正后换 URL」：那会把同一张图重设一次 src，就是白闪的来源。
+        // 封面更新由 MA 加载器那边调 __lywGalleryInvalidate 通知，缓存作废后重新批量取。
     };
     root.__lywHydrateFrame = requestAnimationFrame(run);
 }
@@ -1893,7 +2533,14 @@ function refreshModelEntry(entry, fallback) {
     const file = String(entry.dataset?.value || fallback || "").trim();
     if (!file) return;
     paintModelEntry(entry, file);
-    armModelThumb(entry, file);
+    delete entry.dataset.lywNoimg;
+    delete entry.__lywQueued;
+    const image = entry.querySelector(".lyw-lg-thumb");
+    if (image) {
+        delete image.dataset.armed;
+        delete image.dataset.arming;
+    }
+    enqueueThumb(entry, file);
 }
 
 // 首屏只建这么多张卡片，其余的滚到眼前再建。
@@ -1901,7 +2548,14 @@ function refreshModelEntry(entry, fallback) {
 // 而屏幕上的滚动区只有两行高，一开始根本用不到那么多。
 const FIRST_PAGE = 32;
 
-function buildModelCard(entry, value) {
+// 每页首次建多少张：缩略图网格一屏约 32 张；图标 / 文本是单列，一屏十来行就够了，
+// 建多了只是白白多建 DOM（文本模式「变慢」的另一半原因）。
+function pageWindow(root, mode) {
+    const m = mode || root?.dataset?.lywMode || "thumb";
+    return (m === "text" || m === "icon") ? 14 : FIRST_PAGE;
+}
+
+function buildModelCard(entry, value, modeHint) {
     if (!entry || entry.__lywBuilt) return;
     const file = String(value || entry.dataset.value || "").trim();
     if (!file) return;
@@ -1911,22 +2565,50 @@ function buildModelCard(entry, value) {
 
     const image = document.createElement("img");
     image.className = "lyw-lg-thumb";
-    image.loading = "lazy";
+    // 不要 loading="lazy"：外层已经有 IntersectionObserver 做视口懒加载，
+    // 再叠一层原生 lazy 会让首屏图白白晚一帧以上（还可能和 pending 互相等）。
+    image.loading = "eager";
     image.decoding = "async";
-    image.addEventListener("load", () => image.classList.add("is-ready"));
+    image.addEventListener("load", () => settleThumb(image));
     image.addEventListener("error", () => {
+        // 单图路由（/malora/lora/image）只认 LoRA；碰到 checkpoint 这类值会 404，
+        // 这时回退一次旧路由，再失败才判定「没有预览图」
+        if (image.dataset.lywSrcMode === "lora" && image.dataset.lywRetry !== "1") {
+            image.dataset.lywRetry = "1";
+            const stamp = image.dataset.version || undefined;
+            image.src = thumbUrl(file, stamp, true);
+            return;
+        }
         markNoPreview(file);
         entry.dataset.lywNoimg = "1";
+        unpendEntry(entry);
         image.remove();
     });
 
     const label = document.createElement("span");
     label.className = "lyw-lg-label";
     entry.append(image, label);
+    // 刚建出来的卡片还没有地址：先隐形占位，等 hydrate 挂上并解码好再露面。
+    // 不这样的话，新建卡片会先画一帧灰色空块，下一帧才有图 —— 滚动时那一片闪。
+    // 三种模式统一：卡片先 pending，等 img decode 好一起露面。
+    // 文本模式的 pending 行不会被 CSS 隐身（只有缩略图/图标模式隐身），
+    // 文字立即可见，img 在后台挂着供 hover 浮层复用。
+    if (!hasNoPreview(file)) pendEntry(entry);
     paintModelEntry(entry, file);
 }
 
 function addModelGallery(root, entries, values) {
+    // 建卡/搬卡/清文本的过程也先摘出文档，避免 800 多次 dataset 写入和节点移动
+    // 每次都触发样式重算；结束后一次性放回原位。
+    const mgParent = root.parentNode;
+    const mgNext = root.nextSibling;
+    if (mgParent) mgParent.removeChild(root);
+    const reattachModel = () => {
+        if (!mgParent || root.parentNode === mgParent) return;
+        if (mgNext && mgNext.parentNode === mgParent) mgParent.insertBefore(root, mgNext);
+        else mgParent.appendChild(root);
+    };
+    try {
     root.classList.add("lyw-lg-gallery");
     // 视图模式先定下来：工具条按钮的文字、卡片要不要建图都看它。
     // 不支持缩略图的目录（CLIP / VAE / ControlNet…）哪怕没有子目录、走不到工具条那段，
@@ -1948,6 +2630,9 @@ function addModelGallery(root, entries, values) {
         root.appendChild(body);
     }
     bindGalleryWheel();
+    // 滚到底追加下一批：以前只在 syncGalleryBody 里绑，而首次打开不走那条路径，
+    // 结果菜单打开后滚到底不再加载（文本模式尤其明显）。这里建好 body 就绑上。
+    bindGalleryScroll(root, body);
     // 悬停浮层在菜单建好这一刻就挂上。原来只在 syncGalleryBody 里绑，
     // 而那个函数只有「滚动加载 / 选中项在后面一页」才会走到 —— 菜单一打开、
     // 选中项本来就在首屏时它根本不跑，文本模式于是完全没有悬停缩略图。
@@ -1956,8 +2641,11 @@ function addModelGallery(root, entries, values) {
     // 800 多张卡片一起进 DOM，首帧布局要几百毫秒，菜单就「要等一下才出来」；
     // 实际一次只看得到一个目录，没必要全挂着。
     const active = root.dataset.lywFolder || "Root";
+    // 记住最近打开的目录：下次启动时空闲预热这些目录的缩略图，打开菜单即带图
+    try { rememberFolderChoice(active); } catch (error) { /* ignore */ }
     const park = root.__lywPark || (root.__lywPark = document.createElement("div"));
     let kept = 0;
+    const __loopT0 = performance.now();
     entries.forEach((entry, index) => {
         const value = values[index];
         if (typeof value !== "string" || !value) return;
@@ -1966,16 +2654,58 @@ function addModelGallery(root, entries, values) {
         const folder = entry.dataset.lywFolder || "Root";
         const inFolder = folder === active || folder.startsWith(active + "/");
         entry.dataset.lywShow = inFolder ? "1" : "0";
-        if (inFolder && kept < FIRST_PAGE) {
-            buildModelCard(entry, value);
+        if (inFolder && kept < pageWindow(root)) {
+            buildModelCard(entry, value, root.dataset.lywMode);
+            // 文本模式复用图标模式那套加载机制：同样挂图（共享缓存 / 单图 URL / 预解码），
+            // 只是 img 由 CSS 隐藏、改由 hover 浮层显示。这样 hover 时直接命中同一份图，
+            // 也不再有「文本模式特殊分支」带来的 pending 黑底。
+            const thumbMode = !hasNoPreview(value);
+            if (thumbMode) {
+                const key = thumbKey(value);
+                if (root.dataset.lywThumbCache === "1" && thumbDataCache.has(key)) {
+                    // 共享缓存命中（含弹窗里刚取的图）：先挂 src 让浏览器开始解码，
+                    // decode 好才和卡片一起露面（不提前显示深色空卡）。
+                    applyBatch(entry, value, thumbDataCache.get(key));
+                } else {
+                    // 冷项 / 非 LoRA：和「添加/替换 LoRA」弹窗一致，立刻挂单图 URL
+                    // （本地 wst，3 天 HTTP 缓存 + ETag）。图到一张显示一张，
+                    // 不会出现「菜单先出来、卡片区黑着一块等批量接口」。
+                    // 后台 prefetch 再把这一批写进共享缓存，下次打开就是 0 请求。
+                    armModelThumb(entry, value);
+                }
+            }
             body.appendChild(entry);
             kept += 1;
             return;
         }
         park.appendChild(entry);
     });
+    root.__lywPerf = root.__lywPerf || {};
+    root.__lywPerf.loop = Math.round(performance.now() - __loopT0);
+    // 清空「还没建卡」的那些条目的文本。LiteGraph 一次性给 800 多个选项建了文本节点，
+    // 别的翻译插件（如 ComfyUI-lyw-Fix 的 lc123-zh-fix）会用 MutationObserver
+    // 把这些文本逐条走一遍，同步卡主线程 200~300ms —— 表现就是「菜单出来了、
+    // 图要顿一下才出来」。清空后它们没有文本可翻（卡片名字仍由 CSS attr(data-text) 画）。
+    const __stripT0 = performance.now();
+    entries.forEach((entry) => {
+        if (entry.__lywBuilt) return;   // 已建卡的里面有 img/label，不能整棵清掉
+        entry.textContent = "";
+    });
+    root.__lywPerf.strip = Math.round(performance.now() - __stripT0);
+    // 文本模式绝不能留 pending 行（pending 是给缩略图等 decode 用的，
+    // 文本行一直隐身就是「黑底很久、列表才出来」）。防御性清一遍。
+    if (root.dataset.lywMode === "text") {
+        body.querySelectorAll(".litemenu-entry[data-lyw-pending='1']").forEach((el) => unpendEntry(el));
+    }
     root.__lywEnd = kept;
     scheduleHydrate(root);
+    // 预热命中时这里 waiting=0，立即返回、零等待；
+    // 没赶上预热就最多等 60ms 让首屏图 decode 好，绝不让用户先看到空的深色卡片区。
+    // 文本模式里 <img> 根本不加载（CSS 隐藏），绝不能进这个门，否则每次打开都白等。
+    if (root.dataset.lywMode !== "text") armThumbReveal(root);
+    } finally {
+        reattachModel();
+    }
 }
 
 function enhanceMenu(root, nodeHint, clickPoint) {
@@ -2003,17 +2733,30 @@ function enhanceMenu(root, nodeHint, clickPoint) {
     const preferred = valueOfClickedRow(node, clickPoint);
 
     enhanced.add(root);
+    // 分段计时：localStorage.lyw-lg-perf=1 时，控制台会打出每一段花了多少毫秒
+    const __t0 = performance.now();
+    const __lap = () => Math.round(performance.now() - __t0);
+    root.__lywPerf = {};
+    try { root.__lywPerf.enhanceAt = Math.round(performance.now() - (root.__lywT0 || performance.now())); } catch (error) { /* ignore */ }
     // 先定「这个菜单能不能用缩略图模式」，工具条（含模式按钮）在建的时候就要看它
     const imageMenu = !!(context && /^LoadImage/.test(String(context.node.type || context.node.comfyClass || "")));
     root.dataset.lywKind = imageMenu ? "image" : "model";
     if (!imageMenu && modelMenu) {
         root.dataset.lywThumbable = allowThumbMode(context?.widget, node) ? "1" : "0";
+        // 只有 LoRA 菜单才用「添加/替换 LoRA」的批量缓存（接口只返回 LoRA 封面）
+        root.dataset.lywThumbCache = isLoraMenu(context?.widget, node) ? "1" : "0";
     }
+    root.__lywPerf.tabs = __lap();
     addFolderTabs(root, entries, context?.widget || null, node, preferred);
+    root.__lywPerf.folder = __lap();
     if (imageMenu) {
         addGallery(root, entries, values, context.node, context.widget);
     } else if (modelMenu) {
         addModelGallery(root, entries, values);
+    }
+    root.__lywPerf.build = __lap();
+    if (localStorage.getItem("lyw-lg-perf") === "1") {
+        console.debug("[lyw-gallery] build " + JSON.stringify(root.__lywPerf) + " entries=" + entries.length + " values=" + values.length);
     }
 
     const refreshSelection = () => {
@@ -2076,6 +2819,10 @@ function patchDomMethod(proto, name) {
         const nodes = name === "insertAdjacentElement" ? [args[1]] : args;
         for (const node of nodes) {
             if (node instanceof HTMLElement && node.matches?.(".litecontextmenu")) {
+                try {
+                    node.__lywT0 = node.__lywT0 || performance.now();
+                    node.__lywAppendAt = Math.round(performance.now() - node.__lywT0);
+                } catch (error) { /* ignore */ }
                 try { enhanceMenu(node); } catch (error) { noteLywError(error, "dom"); }
                 armGalleryReveal(node);
             }
@@ -2119,13 +2866,49 @@ function galleryVerdict(root) {
     return images >= Math.max(1, Math.ceil(values.length * 0.6));
 }
 
+// 万一预解码没赶上（刚启动就点开）：最多等 60ms 让首屏图 decode 好再露菜单，
+// 避免先给一块空的深色卡片区。预热命中时 waiting=0，直接返回、零等待。
+function armThumbReveal(root) {
+    if (!root) return;
+    const body = root.querySelector(".lyw-lg-body");
+    if (!body) return;
+    const countWaiting = () => {
+        let waiting = 0;
+        body.querySelectorAll(".lyw-lg-entry").forEach((entry) => {
+            if (entry.dataset.lywNoimg === "1") return;
+            const image = entry.querySelector(".lyw-lg-thumb");
+            if (!image || image.classList.contains("is-ready")) return;
+            waiting += 1;
+        });
+        return waiting;
+    };
+    if (!countWaiting()) return;   // 预解码命中：一帧都不用等
+    root.__lywWaitThumbs = true;
+    try { root.style.visibility = "hidden"; } catch (error) { /* ignore */ }
+    let done = false;
+    const finish = () => {
+        if (done) return;
+        done = true;
+        root.__lywWaitThumbs = false;
+        try { root.style.visibility = ""; } catch (error) { /* ignore */ }
+        try { root.__lywShow?.(); } catch (error) { /* ignore */ }
+    };
+    const started = performance.now();
+    const check = () => {
+        if (done) return;
+        if (!countWaiting() || performance.now() - started >= 60) { finish(); return; }
+        requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+    setTimeout(finish, 120);
+}
+
 function armGalleryReveal(root) {
     if (!root) return;
     if (root.__lywRevealArmed) return;
     // 普通菜单：直接放行，不藏、不轮询
     if (galleryVerdict(root) === false) return;
     root.__lywRevealArmed = true;
-    try { root.style.opacity = "0"; } catch (error) { /* ignore */ }
     // 菜单高度别乱收：把上限压小时，卡片区（四行 366px）会被一起压扁，
     // 打开那一瞬就能看到卡片整片挪位。只有在真的放不下时才收。
     const fitHeight = () => {
@@ -2142,11 +2925,64 @@ function armGalleryReveal(root) {
         try { input.focus({ preventScroll: true }); } catch (error) { /* ignore */ }
     };
     const show = () => {
+        // 首屏图还在补解码（极少数未预热的情况）：等 armThumbReveal 调回来
+        if (root.__lywWaitThumbs) return;
+        // 文本模式：卡片行还没建好就绝不揭开，否则会先看到一块纯黑的空 body。
+        // 文本行也不该 pending（pending 是给缩略图等 decode 的），一并清掉；
+        // 如果 body 还是空的，直接用 __lywAll 现渲染首屏，保证揭开时列表已经在了。
+        if (root.dataset.lywMode === "text") {
+            const body = root.querySelector(".lyw-lg-body");
+            if (body) {
+                body.querySelectorAll(".litemenu-entry[data-lyw-pending='1']").forEach((el) => unpendEntry(el));
+                if (!body.children.length) {
+                    try {
+                        const all = root.__lywAll || [];
+                        if (all.length) {
+                            root.__lywEnd = Math.max(root.__lywEnd || 0, pageWindow(root));
+                            syncGalleryBody(root, all.slice(0, root.__lywEnd));
+                            body.querySelectorAll(".litemenu-entry[data-lyw-pending='1']").forEach((el) => unpendEntry(el));
+                        }
+                    } catch (error) { /* ignore */ }
+                }
+            }
+            if (body && !body.children.length) {
+                const started = root.__lywTextWaitAt || (root.__lywTextWaitAt = performance.now());
+                if (performance.now() - started < 120) {
+                    if (!root.__lywTextRetry) {
+                        root.__lywTextRetry = setTimeout(() => {
+                            root.__lywTextRetry = 0;
+                            try { show(); } catch (error) { /* ignore */ }
+                        }, 24);
+                    }
+                    return;
+                }
+            }
+        }
+        root.__lywTextWaitAt = 0;
         try { root.style.opacity = ""; root.style.visibility = ""; } catch (error) { /* ignore */ }
         fitHeight();
         // LiteGraph 收尾时可能又把焦点挪走，补一枪
         setTimeout(focusFilter, 90);
+        try {
+            // 只记第一次揭开：520ms 那个兜底 timer 还会再调一次 show()，
+            // 以前它会把真实的 20ms 覆盖成 520ms，看起来像「每次都慢半秒」
+            if (root.__lywShownAt == null) {
+                const cost = Math.round(performance.now() - (root.__lywT0 || performance.now()));
+                root.__lywShownAt = cost;
+                window.__lywOpenMs = cost;
+                window.__lywOpenLog = (window.__lywOpenLog || []).concat(cost).slice(-20);
+                try {
+                    window.__lywMenuTiming = Object.assign(window.__lywMenuTiming || {}, {
+                        shown: cost,
+                        clickToShow: Math.round(performance.now() - (window.__lywLastClick?.t || performance.now())),
+                    });
+                } catch (error) { /* ignore */ }
+                if (localStorage.getItem("lyw-lg-perf") === "1") console.debug("[lyw-gallery] open " + cost + "ms " + JSON.stringify(root.__lywPerf || {}));
+            }
+        } catch (error) { /* ignore */ }
     };
+    // 首屏图就绪后由 armThumbReveal 主动调它（除了清样式，还要做 fitHeight/聚焦）
+    root.__lywShow = show;
     const tick = (attempt) => {
         const body = root.querySelector(".lyw-lg-body");
         if (!body) {
@@ -2155,11 +2991,7 @@ function armGalleryReveal(root) {
                 show();
                 return;
             }
-            // watchMenus 的 MutationObserver 常常比 Proxy 钩子先跑一步：这时候菜单
-            // 还是一条原生列表，没有卡片区、没有 data-lyw-show，判断「有没有缓存」会
-            // 全部落空，于是立刻揭开 —— 用户看到的就是一排空卡。等改造完成再揭。
-            // 还有一点点可能「条目确实还没插进来」，但绝不为此多等：
-            // 最多 5 次 × 25ms ≈ 125ms，宁可早揭开也不让菜单卡着不弹
+            // 菜单还是一条原生列表、卡片区还没建好：最多等 5 × 25ms ≈ 125ms
             if ((attempt || 0) < 5) setTimeout(() => tick((attempt || 0) + 1), 25);
             else show();
             return;
@@ -2172,25 +3004,10 @@ function armGalleryReveal(root) {
             root.__lywFinalizedOnce = true;
             try { root.__lywFinalize?.(); } catch (error) { /* ignore */ }
         }
-        // 先让这一屏的图开始挂：hydrate 平时是下一帧才跑，
-        // 揭开的这一帧它往往还没动，所以要在这里同步催一次
+        // 不"等首屏图都解码好才显示"：卡片在建立时就已经贴了图，
+        // 谁解码好谁露面（pending），菜单本身立刻弹出来 —— 和「添加/替换 LoRA」一致。
         try { hydrateThumbs(root); } catch (error) { /* ignore */ }
-        if (root.dataset.lywWarm !== "1") {
-            // 没有浏览器缓存可用：等下去也是白等，一帧就揭开（空卡是纯灰，不是黑）
-            show();
-            return;
-        }
-        // 有缓存：等首屏这批图真正解码好再揭开，菜单一出现就是满图，
-        // 不再先给一排空卡再慢慢变图。最多等 200ms，别把「快」丢掉。
-        const imgs = body.querySelectorAll(".lyw-lg-thumb");
-        const goal = Math.min(32, Math.max(6, Math.ceil(imgs.length * 0.9)));
-        const started = performance.now();
-        const waitReady = () => {
-            const ready = body.querySelectorAll(".lyw-lg-thumb.is-ready").length;
-            if (ready >= goal || performance.now() - started > 200) { show(); return; }
-            requestAnimationFrame(waitReady);
-        };
-        waitReady();
+        show();
     };
     // 只等一帧，让浏览器先把网格排出来，别白等两帧
     requestAnimationFrame(() => tick(0));
@@ -2200,6 +3017,9 @@ function armGalleryReveal(root) {
 
 function enhanceWithoutFlash(root, nodeHint, clickPoint) {
     if (!root) return;
+    if (!root.__lywT0) {
+        try { root.__lywT0 = performance.now(); } catch (error) { /* ignore */ }
+    }
     const reveal = () => {
         try { root.__lywFinalize?.(); } catch (error) { /* ignore */ }
         armGalleryReveal(root);
@@ -2209,10 +3029,8 @@ function enhanceWithoutFlash(root, nodeHint, clickPoint) {
             try { root.style.opacity = ""; root.style.visibility = ""; } catch (error) { /* ignore */ }
         }
     };
-    // 只有像图库的菜单才值得先藏一帧；普通菜单（采样器 / CLIP 类型）藏一下就是白等
-    if (!root.__lywRevealArmed && galleryVerdict(root) !== false) {
-        try { root.style.opacity = "0"; } catch (error) { /* ignore */ }
-    }
+    // 不藏菜单：改造发生在插入 DOM 的同一个任务里，浏览器还没画，不会先露出原生列表；
+    // 先 opacity:0 再等图，等于给每次打开白加几十到几百毫秒。
     if (enhanced.has(root) || root.classList?.contains("lyw-lg-gallery")) {
         // 可能已经被别处的 MutationObserver 抢先改造过，这里补上最后一帧的定位
         requestAnimationFrame(reveal);
@@ -2241,21 +3059,43 @@ function installMenuHook() {
     if (typeof ctor !== "function" || ctor.__lywGalleryHooked) return;
     const hooked = new Proxy(ctor, {
         construct(target, args, newTarget) {
+            const __t0 = performance.now();
             const event = args?.[1]?.event;
             const nodeHint = nodeFromEvent(event);
             const clickPoint = canvasPointFromEvent(event);
             try { window.__lywLastClick = { node: nodeHint, point: clickPoint, t: performance.now() }; } catch (error) { /* ignore */ }
             const menu = Reflect.construct(target, args, newTarget);
+            const __t1 = performance.now();
             enhanceWithoutFlash(menu?.root, nodeHint, clickPoint);
+            const __t2 = performance.now();
+            try {
+                window.__lywMenuTiming = {
+                    values: Array.isArray(args?.[0]) ? args[0].length : null,
+                    construct: Math.round(__t1 - __t0),   // LiteGraph 原生建 800+ 条目
+                    enhance: Math.round(__t2 - __t1),     // 画廊改造成卡片
+                    total: Math.round(__t2 - __t0),
+                };
+            } catch (error) { /* ignore */ }
             return menu;
         },
         apply(target, _thisArg, args) {
+            const __t0 = performance.now();
             const event = args?.[1]?.event;
             const nodeHint = nodeFromEvent(event);
             const clickPoint = canvasPointFromEvent(event);
             try { window.__lywLastClick = { node: nodeHint, point: clickPoint, t: performance.now() }; } catch (error) { /* ignore */ }
             const menu = Reflect.construct(target, args);
+            const __t1 = performance.now();
             enhanceWithoutFlash(menu?.root, nodeHint, clickPoint);
+            const __t2 = performance.now();
+            try {
+                window.__lywMenuTiming = {
+                    values: Array.isArray(args?.[0]) ? args[0].length : null,
+                    construct: Math.round(__t1 - __t0),
+                    enhance: Math.round(__t2 - __t1),
+                    total: Math.round(__t2 - __t0),
+                };
+            } catch (error) { /* ignore */ }
             return menu;
         },
     });
@@ -2277,12 +3117,45 @@ function mplGalleryEnabledLocal() {
 app.registerExtension({
     name: "Comfy.lyw.MAImageGallery",
     init() {
-        window.__lywBuildTag = "gallery-2026-11-28-sharedwst";
-        if (!mplGalleryEnabledLocal()) return;
+        window.__lywBuildTag = "gallery-2026-12-04-modes8";
+        const enabled = mplGalleryEnabledLocal();
+        // 版本标记最先打：只要这个模块加载成功就一定能看到，
+        // 后面任何一步出错或画廊被设置关掉都不影响这一行。
+        // 注意这是**浏览器**控制台（F12 → Console），不是 ComfyUI 的后台窗口。
+        try {
+            document.documentElement.dataset.lywGalleryBuild = window.__lywBuildTag;
+            console.info("%c[lyw-gallery] " + window.__lywBuildTag + "  gallery=" + (enabled ? "on" : "off"),
+                "color:#6c8cff;font-weight:600");
+        } catch (error) { /* ignore */ }
+        if (!enabled) return;
         injectStyles();
         installDomHook();
         installMenuHook();
         watchMenus();
+        // 「添加/替换 LoRA」那边新缓存进来一批（空闲预热 / 批量取图）时，
+        // 空闲时把它们也解码好，画廊下次打开同样即时出图。
+        try {
+            let predecodeTimer = 0;
+            window.addEventListener("mpl-thumbs-updated", () => {
+                if (predecodeTimer) return;
+                predecodeTimer = setTimeout(() => {
+                    predecodeTimer = 0;
+                    try { predecodeRecentFolders(); } catch (error) { /* ignore */ }
+                }, 800);
+            });
+        } catch (error) { /* ignore */ }
+        // 先把「添加/替换 LoRA」那份 IndexedDB 缓存回填进内存，第一次打开菜单就能直接命中
+        try {
+            thumbHydrate()
+                .then(() => {
+                    // 尽早解码一批；工作流节点/MA 空闲预热可能晚一点，再补两次
+                    const warm = () => { try { predecodeRecentFolders(); } catch (error) { /* ignore */ } };
+                    setTimeout(warm, 100);
+                    setTimeout(warm, 1200);
+                    setTimeout(warm, 4000);
+                })
+                .catch(() => { /* ignore */ });
+        } catch (error) { /* ignore */ }
     },
     setup() {
         if (!mplGalleryEnabledLocal()) return;

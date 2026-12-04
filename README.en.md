@@ -10,6 +10,11 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.18
+
+- Model picker now has three separate view buttons — **Thumbnail / Icon / Text** — with a uniform 2px green selection border; gallery thumbnails share one cache with the LoRA dialog and are pre-decoded while idle, so covers are ready the moment the menu opens
+- Fixed bugs in the Missing models panel and Find missing LoRA links, plus a few other small issues
+
 ### 1.0.17
 
 - New **Missing models** panel in the M menu: scans the loaders that actually run on the canvas and lists locally missing models by type, one RED/Civitai candidate each
@@ -27,14 +32,14 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 - "Find missing LoRA links" shows up to 3 RED/Civitai candidates with a similarity score, 100% same-name hits highlighted, one click to open or copy
 - The import dialog remembers its position; links open in your default browser
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.15)</summary>
+
 ### 1.0.15
 
 - LoRA string import accepts a dropped image or workflow and fills in `<lora:name:model:clip>`, WeiLin stacks included
 - Missing files are matched by filename with the name's leading part weighted higher; near matches open a picker to confirm or keep the original
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.14)</summary>
 
 ### 1.0.14
 
@@ -255,14 +260,15 @@ The **M** button opens **Base models / LoRA models / LoRA string import / Missin
 
 ### Model picker
 
-Clicking a model widget opens a list window with folder tabs, a search box and sorting (name or modified time, ascending/descending):
+Clicking a model widget opens a list window with folder tabs, a search box, sorting (name or modified time, ascending/descending) and three independent view buttons:
 
-- **Thumbnail view** — cover grid, thin green outline on the selected model
-- **Text view** — names only, no image requests: the fastest mode and the default for a fresh install; hovering a row shows a small cover, and models without one show nothing
+- **Thumbnail** — cover grid
+- **Icon** — single-column list with a small cover on each row
+- **Text** — single-column names; hovering a row pops up the larger cover, and models without one show nothing
+
+The selected entry has a uniform 2px green border. All three views share the same thumbnail cache and idle pre-decoding, so first-screen covers are usually ready the moment the menu opens. Only base-model (Checkpoint / UNet) and LoRA lists can switch views; CLIP, VAE, ControlNet, upscale and the rest stay in text view.
 
 <img src="docs/view-thumb.png" width="330" alt="Thumbnail view"> <img src="docs/view-text.png" width="330" alt="Text view">
-
-Only base-model (Checkpoint / UNet) and LoRA lists can switch between the two; CLIP, VAE, ControlNet, upscale and the rest stay in text view.
 
 ## Installation
 

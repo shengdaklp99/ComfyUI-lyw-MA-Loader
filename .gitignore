@@ -32,4 +32,6 @@ node.zip
 /update.bat
 /publish.bat
 /set-registry-key.bat
+
+# 档案站候选缓存（运行期生成）
 /.ca_cand_cache.json

@@ -1653,6 +1653,17 @@ async def get_lora_list(request):
             _META_INVENTORY_CACHE["data"] = inv
             _META_INVENTORY_CACHE["t"] = time.time()
             return web.json_response(inv)
+        # rescan=1：先把 folder_paths 的名单缓存清掉再读 —— 刚下载放进 loras 目录的模型，
+        # ComfyUI 手里可能还是旧目录列表，面板就会把它判成「缺失」。
+        # 网络候选可以走缓存，本机列表必须每次实扫。
+        if request.query.get("rescan", "").lower() in ("1", "true", "yes"):
+            try:
+                folder_paths.filename_list_cache.pop("loras", None)
+                helper = getattr(folder_paths, "cache_helper", None)
+                if helper is not None and hasattr(helper, "cache"):
+                    helper.cache.pop("loras", None)
+            except Exception as e:
+                print(f"⚠️ [MA Loader] 清 loras 目录缓存失败: {e}")
         lora_names = folder_paths.get_filename_list("loras")
         # 附上每个 LoRA 实际文件的修改时间（mtime），供前端按修改时间排序
         file_mtimes = {}
@@ -1888,6 +1899,18 @@ async def get_lora_image(request):
                 width = 0
 
         if width:
+            # 304 快捷路径：ETag 就是 wst 文件名（内含源图 mtime），封面没换时连文件都不用读。
+            # 浏览器过了 max-age 只会来问一次，命中 304 就不再重下 8~18KB。
+            try:
+                cache_file = _thumb_cache_file(img_path, width)
+                cache_etag = '"' + os.path.basename(cache_file)[:-5] + '"'
+                if os.path.isfile(cache_file) and request.headers.get("If-None-Match") == cache_etag:
+                    return web.Response(
+                        status=304,
+                        headers={"Cache-Control": "public, max-age=259200", "ETag": cache_etag},
+                    )
+            except Exception:
+                pass
             data, etag = await _run_blocking(_build_thumbnail, img_path, width)
             if data is not None:
                 # 缓存三天（259200 秒）。不要 immutable：这个 ETag 里带源图 mtime，
@@ -5219,17 +5242,378 @@ _CA_HEADERS = {
 }
 _CA_CACHE: dict = {}
 _CA_CACHE_TTL = 3600
+_CA_PROXY_CACHE: dict = {"v": None, "at": 0.0}
+
+
+def _ca_proxy() -> str:
+    """系统代理（Clash/Surge 等）。Python 默认不读 Windows 注册表代理，
+    直连 civitaiarchive 会直接超时（实测 TimeoutError），所以必须显式带上。"""
+    now = time.time()
+    if now - float(_CA_PROXY_CACHE.get("at") or 0) < 300:
+        return str(_CA_PROXY_CACHE.get("v") or "")
+    v = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+    if not v:
+        try:
+            import winreg
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                 r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+            enable, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            if enable and server:
+                v = server if "://" in server else "http://" + server
+                # 注册表里有 http=127.0.0.1:7897;https=... 这种写法，取 https 段
+                if "=" in v:
+                    parts = dict(x.split("=", 1) for x in v.split(";") if "=" in x)
+                    v = parts.get("https") or parts.get("http") or ""
+                    if v and "://" not in v:
+                        v = "http://" + v
+        except Exception:
+            v = ""
+    _CA_PROXY_CACHE.update({"v": v, "at": now})
+    return v
+
+
+def _ca_open(req, timeout: float):
+    proxy = _ca_proxy()
+    if proxy:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    else:
+        op = urllib.request.build_opener()
+    return op.open(req, timeout=timeout)
+
+
+def _ca_read(req, timeout: float, retries: int = 2):
+    """civitaiarchive 在 Cloudflare 后面，偶发 SSL EOF / 空响应，重试几次再放弃。"""
+    last = None
+    for i in range(max(1, retries)):
+        try:
+            with _ca_open(req, timeout + i * 3) as resp:
+                raw = resp.read()
+                if str(resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    import gzip
+                    raw = gzip.decompress(raw)
+                return raw, resp.headers
+        except Exception as e:
+            last = e
+            time.sleep(0.6 + i * 1.2)
+    raise last
+
+
+# --- 速度优化（12/02）：档案站请求统一走一个 requests.Session（连接复用 + 线程安全的连接池） ---
+# 原来每个请求都 build_opener 新建 TLS 连接，走 7897 代理时每次握手要 0.3~1s，
+# 一个候选要发 2~4 个请求，光握手就占掉一半时间。
+_CA_SESSION = None
+_CA_SESSION_LOCK = None
+
+
+_CA_SESSION = None
+_CA_SESSION_LOCK = None
+
+
+def _ca_session():
+    """requests.Session（连接复用）——复用能把第二次起的手握开销省掉，
+    实测同一查询从 1.9s 降到 0.5~1.2s。"""
+    global _CA_SESSION, _CA_SESSION_LOCK
+    if _CA_SESSION is not None:
+        return _CA_SESSION
+    try:
+        import requests
+        from requests.adapters import HTTPAdapter
+        import threading
+        if _CA_SESSION_LOCK is None:
+            _CA_SESSION_LOCK = threading.Lock()
+        with _CA_SESSION_LOCK:
+            if _CA_SESSION is not None:
+                return _CA_SESSION
+            s = requests.Session()
+            proxy = _ca_proxy()
+            if proxy:
+                s.proxies.update({"http": proxy, "https": proxy})
+            s.headers.update(_CA_HEADERS)
+            adapter = HTTPAdapter(pool_connections=24, pool_maxsize=24, max_retries=0)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _CA_SESSION = s
+            return s
+    except Exception:
+        return None
+
+
+def _ca_reset_session():
+    """Cloudflare 会悄悄关掉空闲的长连接，复用那条死 socket 会 SSLEOFError；
+    出错就把池子丢掉重建，别在坏连接上反复重试。"""
+    global _CA_SESSION
+    try:
+        import threading
+        if _CA_SESSION_LOCK is None:
+            _CA_SESSION_LOCK = threading.Lock()
+        with _CA_SESSION_LOCK:
+            if _CA_SESSION is not None:
+                try:
+                    _CA_SESSION.close()
+                except Exception:
+                    pass
+            _CA_SESSION = None
+    except Exception:
+        _CA_SESSION = None
+
+
+# 档案站有「每小时 API 配额」，打满后所有接口返回 429（正文：hit our hourly API limit）。
+# 一旦撞上就必须立刻停手：否则一个 15 条的批量还会继续把每条都试一遍，
+# 既拖到 30s 又显示成「未找到」（把配额问题误报成站点没收录）。
+_CA_QUOTA = {"until": 0.0, "hint": ""}
+
+
+def _ca_quota_blocked() -> bool:
+    return time.time() < float(_CA_QUOTA.get("until") or 0)
+
+
+def _ca_quota_note(seconds: float, hint: str = ""):
+    sec = float(seconds or 0)
+    if sec > 0:
+        _CA_QUOTA["until"] = max(_CA_QUOTA["until"], time.time() + sec)
+    _CA_QUOTA["hint"] = hint or _CA_QUOTA.get("hint") or "档案站 API 配额已满"
+    print(f"⏳ [MA Loader] CivArchive 配额打满，暂停请求 {int(sec)}s（{_CA_QUOTA['hint']}）")
+
+
+def _ca_quota_wait_seconds(resp) -> float:
+    """429 时尽量读 Retry-After / 正文里的 'about N minutes'，拿不到就按 20 分钟退避。"""
+    try:
+        ra = resp.headers.get("Retry-After")
+        if ra and str(ra).strip().isdigit():
+            return float(ra)
+    except Exception:
+        pass
+    try:
+        text = resp.text or ""
+        m = re.search(r"(?:in about|try again in)\s+(\d+)\s*(minute|second)", text, re.I)
+        if m:
+            n = float(m.group(1))
+            return n * 60 if m.group(2).lower().startswith("min") else n
+    except Exception:
+        pass
+    return 1200.0
+
+
+def _ca_http_get(url: str, timeout: float = 6.0, retries: int = 2, want: str = "json"):
+    """带连接复用的 GET；连接级错误（SSL EOF / 读超时）→ 重建连接池重试。
+    全失败返回 None（调用方自己兜底）。配额打满期间直接快速失败（1ms 返回）。"""
+    if _ca_quota_blocked():
+        return None
+    last = None
+    s = _ca_session()
+    if s is None:
+        for i in range(max(1, retries)):
+            try:
+                req = urllib.request.Request(url, headers=dict(_CA_HEADERS, **{"Accept": "application/json"}))
+                raw, _ = _ca_read(req, timeout + i * 2, retries=1)
+                text = raw.decode("utf-8", "ignore")
+                return json.loads(text) if want == "json" else text
+            except Exception as e:
+                last = e
+                time.sleep(0.3)
+    else:
+        for i in range(max(1, retries)):
+            try:
+                r = s.get(url, timeout=timeout + i * 2)
+                if r.status_code == 429:
+                    _ca_quota_note(_ca_quota_wait_seconds(r), "档案站 API 每小时配额已用完")
+                    return None
+                if r.status_code >= 400:
+                    last = Exception("HTTP %s" % r.status_code)
+                    time.sleep(0.3)
+                    continue
+                return r.json() if want == "json" else r.text
+            except Exception as e:
+                last = e
+                _ca_reset_session()
+                s = _ca_session()
+                if s is None:
+                    break
+                time.sleep(0.2)
+    if last:
+        print(f"⚠️ [MA Loader] CivArchive 请求失败({url[:90]}): {last}")
+    return None
+
+
+# --- Next.js 前端数据路由（不走 /api，不消耗「每小时 API 配额」）-------------
+# 档案站的 /api/* 有每小时配额，打满就 429；而浏览器页面自己取数用的是
+# /_next/data/<buildId>/<route>.json —— 实测 API 429 时它照样 200，体积 6KB、
+# 耗时 0.8~1.1s（和 API 基本同速），所以直接把它当主路径，/api 只做兜底。
+_CA_BUILD_ID = {"id": "", "t": 0.0}
+
+
+def _ca_warm(n: int = 12):
+    """预热 n 条到 civitaiarchive 的 TLS 隧道（走首页，不消耗 API 配额）。
+    不预热时面板一次 15 条要现开 15 条隧道，实测被 7897 代理拖到每条 5~6s；
+    预热后每条查询只剩两跳的纯往返。"""
+    import threading
+    s = _ca_session()
+    if s is None:
+        return
+    threads = []
+    for _ in range(max(1, min(16, n))):
+        def go():
+            try:
+                s.get("https://civitaiarchive.com/", timeout=6)
+            except Exception:
+                pass
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join(6)
+
+
+def _ca_build_id(force: bool = False) -> str:
+    now = time.time()
+    if not force and _CA_BUILD_ID["id"] and now - _CA_BUILD_ID["t"] < 86400:
+        return _CA_BUILD_ID["id"]
+    s = _ca_session()
+    if s is None:
+        return _CA_BUILD_ID["id"]
+    try:
+        r = s.get("https://civitaiarchive.com/", timeout=8)
+        m = re.search(r'"buildId":"([^"]+)"', r.text or "")
+        if m:
+            _CA_BUILD_ID["id"] = m.group(1)
+            _CA_BUILD_ID["t"] = now
+            return m.group(1)
+    except Exception:
+        pass
+    return _CA_BUILD_ID["id"]
+
+
+def _ca_front_json(route: str, query: str = ""):
+    """pageProps；失败返回 None。buildId 过期（站点发版）自动刷新重试一次。"""
+    for attempt in range(2):
+        bid = _ca_build_id(force=(attempt > 0))
+        if not bid:
+            return None
+        s = _ca_session()
+        if s is None:
+            return None
+        url = f"https://civitaiarchive.com/_next/data/{bid}/{route}.json"
+        if query:
+            url += "?" + query
+        try:
+            r = s.get(url, timeout=6)
+            if r.status_code == 200:
+                return (r.json() or {}).get("pageProps") or {}
+            if r.status_code != 404:  # 429/5xx：交给调用方兜底
+                return None
+        except Exception:
+            return None
+    return None
+
+
+def _ca_search_hop(qtext: str, page: int):
+    """一次搜索往返：前端数据路由优先（无配额），/api 兜底。失败返回 None。"""
+    q = urllib.parse.quote(qtext, safe="")
+    pp = _ca_front_json("search", f"q={q}&kind=file&rating=all&page={page}")
+    if isinstance(pp, dict):
+        return (pp.get("data") or {}).get("results") or []
+    if _ca_quota_blocked():
+        return None
+    return _ca_json_hedged(
+        "https://civitaiarchive.com/api/search?q=%s&kind=file&rating=all&page=%d" % (q, page), 4.0, 9.0)
+
+
+def _ca_sha_info(h: str, timeout: float = 6.0):
+    """sha256 → 模型身份（6KB JSON，比解析几百 KB 的 SSR 页快得多）。
+    返回 (model, version)；站点没有或失败时返回 ({}, {})。"""
+    pp = _ca_front_json("sha256/" + h)
+    if isinstance(pp, dict) and pp.get("models"):
+        m = pp["models"][0] or {}
+        return m, (m.get("version") or {})
+    data = _ca_http_get("https://civitaiarchive.com/api/sha256/" + h, timeout)
+    if isinstance(data, dict) and data.get("model"):
+        m = data.get("model") or {}
+        return m, (m.get("version") or {})
+    return {}, {}
+
+
+# --- 尾延迟对冲：档案站的响应时间在 0.5s~4s 之间抖（Cloudflare 缓存命中就快） ---
+# 第一次请求超过 delay 还没回来，就补发一次并行的「影子请求」，谁先成功用谁；
+# 正常 0.5s 就回来的请求不会翻倍，避免无谓地把并发打满。
+def _ca_json_hedged(url: str, timeout: float = 4.0, delay: float = 1.2):
+    """只在第一次请求超过 delay（说明碰到了 Cloudflare 缓存 MISS 的慢路径）才补发影子请求。
+    请求「失败」也要立刻 done：否则一次 4s 超时后还要白等 delay(9s) 才返回，
+    面板上就成了「明明是网络失败也要 14s」——这是之前整屏 8s+ 的另一半原因。"""
+    import threading
+    if _ca_quota_blocked():
+        return None
+    box = {}
+    done = threading.Event()
+
+    def worker():
+        r = _ca_http_get(url, timeout, retries=1)
+        if r is not None and not done.is_set():
+            box["v"] = r
+        done.set()
+
+    threading.Thread(target=worker, daemon=True).start()
+    if not done.wait(delay):
+        threading.Thread(target=worker, daemon=True).start()
+        done.wait(timeout + 1.5)
+    return box.get("v")
+
+
+# 结果落盘：同一个文件名第二次扫（甚至重启 ComfyUI 后）直接命中，不再走网络
+_CA_DISK_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".ca_cand_cache.json")
+_CA_DISK = None
+
+
+def _ca_disk_load() -> dict:
+    global _CA_DISK
+    if _CA_DISK is not None:
+        return _CA_DISK
+    try:
+        with open(_CA_DISK_PATH, "r", encoding="utf-8") as f:
+            _CA_DISK = json.load(f) or {}
+    except Exception:
+        _CA_DISK = {}
+    return _CA_DISK
+
+
+def _ca_disk_save():
+    try:
+        data = _ca_disk_load()
+        tmp = _CA_DISK_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, _CA_DISK_PATH)
+    except Exception:
+        pass
+
+
+# 底座家族（和前端 MPL_FAMILY_RULES 对齐）：档案站搜索结果行里就带 base_model，
+# 先在服务端筛掉跨家族的同名文件，能少抓一半以上的 sha256 详情
+_CA_FAMILY_RULES = (
+    ("krea2", re.compile(r"(?:^|[\s/._-])krea[\s._-]*2|(?:^|[\s/._-])k2(?:$|[\s/._-])|kroma|quan[\s._-]*k2")),
+    ("anima", re.compile(r"(?:^|[\s/._-])anima(?:$|[\s/._-])")),
+    ("flux", re.compile(r"flux|kontext")),
+    ("sdxl", re.compile(r"sdxl|illustrious|光辉|noob[\s._-]*ai|pony|(?:^|[\s/._-])xl(?:$|[\s/._-])")),
+    ("sd15", re.compile(r"(?:^|[\s/._-])sd[\s._-]*1[._]?5")),
+    ("moss", re.compile(r"(?:^|[\s/._-])moss(?:$|[\s/._-])")),
+    ("qwen", re.compile(r"qwen")),
+    ("hidream", re.compile(r"hidream")),
+    ("chroma", re.compile(r"chroma")),
+    ("wan", re.compile(r"(?:^|[\s/._-])wan(?:2|[\s._-]*(?:video|2\b)|$|[\s/._-])")),
+)
+
+
+def _ca_families(text: str) -> set:
+    s = str(text or "").lower().replace("\\", "/")
+    return {fid for fid, rx in _CA_FAMILY_RULES if rx.search(s)}
+
 
 
 def _ca_next_data(url: str, timeout: float = 10.0) -> dict:
     """抓页面里的 __NEXT_DATA__，CivArchive 是 Next.js，搜索/文件页的数据都在里面。"""
     req = urllib.request.Request(url, headers=dict(_CA_HEADERS, **{"Accept-Encoding": "gzip"}))
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw_bytes = resp.read()
-        if resp.headers.get("Content-Encoding", "").lower() == "gzip":
-            import gzip
-            raw_bytes = gzip.decompress(raw_bytes)
-        raw = raw_bytes.decode("utf-8", "ignore")
+    raw_bytes, _ = _ca_read(req, timeout)
+    raw = raw_bytes.decode("utf-8", "ignore")
     m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', raw, re.S)
     if not m:
         return {}
@@ -5242,22 +5626,24 @@ def _ca_next_data(url: str, timeout: float = 10.0) -> dict:
 def _ca_json(url: str, timeout: float = 8.0):
     """档案站的 JSON 搜索接口（比抓整页快，页面只作为兜底）。"""
     req = urllib.request.Request(url, headers=dict(_CA_HEADERS, **{"Accept": "application/json"}))
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", "ignore"))
+    raw_bytes, _ = _ca_read(req, timeout)
+    return json.loads(raw_bytes.decode("utf-8", "ignore"))
 
 
 def _ca_search_rows(name: str) -> list:
     """/api/search?q=xx&kind=file 直接给同名文件列表；失败再退回解析整页。"""
+    # 文件夹前缀（vvvv\xxx.safetensors）必须去掉，带上它会一条都搜不到
+    clean = str(name or "").replace("\\", "/").split("/")[-1].strip()
+    q = urllib.parse.quote(clean, safe="")
     try:
-        data = _ca_json("https://civitaiarchive.com/api/search?q=%s&kind=file"
-                        % urllib.parse.quote(str(name), safe=""), 8.0)
+        data = _ca_http_get("https://civitaiarchive.com/api/search?q=%s&kind=file&rating=all" % q, 8.0) or {}
         rows = data.get("results") or []
         if rows:
             return rows
     except Exception as e:
         print(f"⚠️ [MA Loader] CivArchive API 搜索失败({name}): {e}")
     try:
-        pp = _ca_next_data("https://civitaiarchive.com/search?q=" + urllib.parse.quote(str(name), safe=""))
+        pp = _ca_next_data("https://civitaiarchive.com/search?q=" + q)
     except Exception:
         pp = {}
     return ((pp.get("data") or {}).get("results") or [])
@@ -5342,6 +5728,7 @@ def _search_civarchive_exact(name: str) -> list:
             "url": url,
             "altUrls": (hf_urls + ms_urls + civ_urls)[:6],
             "pageUrl": "https://civitaiarchive.com/sha256/" + h,
+            "relaxed": bool(relaxed),
             "sha256": h,
             "fileName": str(exact[0].get("filename") or name),
             "mirrors": len(exact),
@@ -5369,3 +5756,839 @@ async def malora_lora_file_search(request):
     except Exception as e:
         return web.json_response({"success": False, "error": str(e)}, status=500)
 
+
+# --- 本机补丁（12/02）：CivArchive 同名文件 → 直接给候选（模型标题/版本/底座/镜像） ---
+_CA_CAND_CACHE: dict = {}
+_CA_CAND_TTL = 600
+
+
+_CA_NEUTRAL_TOKENS = frozenset({
+    "official", "comfy", "comfyui", "officialcomfy", "lora", "loraa", "model",
+    "repack", "merged", "fixed", "fallback", "safetensors",
+})
+
+
+def _ca_tokens_full(text: str) -> list:
+    """只拆词、不去中性词：放宽候选第一个就是精确同名，
+    所以「OfficialComfy」这种前缀也要参与相似度，用来区分同底座的其它系列。"""
+    s = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", str(text or ""), flags=re.I)
+    s = s.replace("\\", "/").split("/")[-1]
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    s = re.sub(r"(?<=[0-9])(?=[A-Za-z])", " ", s)
+    s = re.sub(r"[^0-9a-zA-Z]+", " ", s)
+    toks = []
+    for t in s.split():
+        t = t.lower()
+        if len(t) < 2 or t in toks:
+            continue
+        toks.append(t)
+    return toks
+
+
+# 量化格式词：同一个模型下常挂 int8 / bf16 / fp8 / mxfp8 / nvfp4 等好几个版本，
+# 搜文件名时往往只能搜到其中一两个精度的那一行，但模型页的 versions[] 是全量的。
+_CA_QUANT_TOKENS = frozenset({
+    "mxfp8", "nvfp4", "fp8", "fp4", "fp16", "fp32", "bf16", "int8", "int4", "q8", "q4",
+    "scaled", "convrot", "fp8scaled", "fp8e4m3fn", "gguf",
+})
+
+
+def _ca_pick_version(model: dict, target_tokens, cur_ver: dict):
+    """按词重叠在 model['versions'] 里挑真正对得上的那个版本。
+    krea2TurboOfficialComfy_krea2TurboMxfp8 在站上只搜得到 Int8/Bf16 那几行，
+    但模型页 versions[] 里有 krea2_turbo_mxfp8（3064149）——量化词命中加权后就能选对，
+    面板给的 modelVersionId 不再停在搜到的那一行。"""
+    vs = [v for v in (model.get("versions") or []) if isinstance(v, dict)]
+    if len(vs) < 2 or not target_tokens:
+        return cur_ver
+
+    def _score(v):
+        vt = set(_ca_tokens_full(v.get("name") or ""))
+        ov = len(vt & target_tokens)
+        q = len(vt & _CA_QUANT_TOKENS & target_tokens)
+        return (q * 2 + ov, q, ov)
+
+    best = max(vs, key=_score)
+    cur_id = str(cur_ver.get("id") or "")
+    cur_score = _score(cur_ver) if cur_ver else (0, 0, 0)
+    best_score = _score(best)
+    # 只有明显更贴合（总量更多，且至少共用 1 个词）才换，避免把精确命中带偏
+    if str(best.get("id") or "") != cur_id and best_score[0] > cur_score[0] and best_score[2] >= 1:
+        return best
+    return cur_ver
+
+
+def _ca_char_sim(a: str, b: str) -> float:
+    """面向中英混合文件名的字符 bigram Dice 相似度（0~1）。
+
+    _ca_tokens_full 会把中文整段抹掉，中文名之间全是 0 分、没法区分谁更像；
+    这里按 Unicode 字符切 bigram，中文/英文一视同仁，越像分越高。
+    """
+    def norm(v):
+        s = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", str(v or ""), flags=re.I)
+        s = s.replace("\\", "/").split("/")[-1].lower()
+        return re.sub(r"\s+", " ", s).strip()
+
+    def bigrams(s):
+        s = re.sub(r"[._\-\s]+", "", s)
+        if len(s) < 2:
+            return {s} if s else set()
+        return {s[i:i + 2] for i in range(len(s) - 1)}
+
+    A, B = norm(a), norm(b)
+    if not A or not B:
+        return 0.0
+    ga, gb = bigrams(A), bigrams(B)
+    if not ga or not gb:
+        return 0.0
+    return 2.0 * len(ga & gb) / (len(ga) + len(gb))
+
+
+def _ca_name_key_cjk(value) -> str:
+    """保留中文的归一化键：只留字母数字与 CJK 汉字。
+
+    _lora_name_key 会把中文整段抹掉（「【KREA2混合风格】朦胧幻彩…」→ "krea2"），
+    同一个系列的每件作品都撞成同一个键，既当不了精确判定、缓存也会互相串味。
+    这里中文原样保留，用来做精确同名判定和缓存键。
+    """
+    s = str(value or "").replace("\\", "/").split("/")[-1]
+    s = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", s, flags=re.I)
+    s = s.lower()
+    s = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _ca_hex_alias(raw_name: str) -> str:
+    """下载器把中文文件名写成 UTF-8 十六进制串时还原成真名。
+
+    每个中文 = 3 字节 = 6 位 hex；ASCII（如 KREA2）保持原样夹在中间：
+      E38090KREA2E6B7B7E59088…  →  【KREA2混合风格】朦...
+      E794B5E5BDB1E5B883E5B180E9  →  电影布局
+    这种名字在站点和本地都永远匹配不到；解出真名才能查/比命中。
+    逐 6 位严格 UTF-8 解（解不出完整中文就当普通字符保留），所以哈希/英文名不受影响。
+    """
+    name = str(raw_name or "").replace("\\", "/").split("/")[-1]
+    name = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", name, flags=re.I)
+
+    def is_cjk(ch):
+        o = ord(ch)
+        return (0x4E00 <= o <= 0x9FFF) or (0x3000 <= o <= 0x303F) or (0xFF00 <= o <= 0xFFEF)
+
+    out = []
+    i, n = 0, len(name)
+    while i < n:
+        seg = name[i:i + 6]
+        if re.fullmatch(r"[0-9A-Fa-f]{6}", seg):
+            try:
+                ch = bytes.fromhex(seg).decode("utf-8")  # strict：3 字节必须完整合法
+                if len(ch) == 1 and is_cjk(ch):
+                    out.append(ch)
+                    i += 6
+                    continue
+            except (UnicodeDecodeError, ValueError):
+                pass
+        out.append(name[i])
+        i += 1
+    text = "".join(out)
+    if not any(is_cjk(c) for c in text):
+        return ""
+    # 剥掉尾部残留：下载器加的随机后缀（.ZDXH / .ZjWx）和截断的半截 hex
+    text = re.sub(r"\.[A-Za-z0-9]+$", "", text)
+    text = re.sub(r"[0-9A-Fa-f]{1,6}$", "", text)
+    return text.strip()
+
+
+def _ca_tokens(text: str) -> list:
+    """文件名拆词：驼峰拆开、标点归一成空格、去扩展名，再去掉「分发方/封装」这类中性词。
+    krea2TurboOfficialComfy_krea2TurboMxfp8 → krea2, turbo, mxfp8"""
+    s = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", str(text or ""), flags=re.I)
+    s = s.replace("\\", "/").split("/")[-1]
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)      # camelCase 拆词
+    s = re.sub(r"(?<=[0-9])(?=[A-Za-z])", " ", s)   # krea2Turbo → krea2 Turbo
+    s = re.sub(r"[^0-9a-zA-Z]+", " ", s)
+    toks = []
+    for t in s.split():
+        t = t.lower()
+        if t in _CA_NEUTRAL_TOKENS or len(t) < 2:
+            continue
+        if t not in toks:
+            toks.append(t)
+    return toks
+
+
+def _ca_relaxed_rows(raw_name: str, tf: set, max_rows: int = 3, rows=None) -> list:
+    """精确同名 0 命中时的「放宽」：用拆出来最有辨识度的词重新搜，按词重叠度打分。
+    只收同底座家族、且词重叠足够高的文件（存进 _sim 供前端显示百分比）。
+    官方分发的权重（krea2TurboOfficialComfy_...）文件名在档案站查不到原名，
+    但去掉 OfficialComfy 这类中性词后能对上同底座的 krea2_turbo_mxfp8 那条。"""
+    toks = _ca_tokens(raw_name)
+    if len(toks) < 2:
+        return []
+    q = " ".join(toks[:4])
+    # 前面几轮已经把结果搜回来了，直接在那些行里挑，别再发一次请求（一发就是 1s 多）
+    if not rows:
+        rows = _ca_search_hop(q, 1) or []
+    # 打分用「不丢中性词」的完整词集：OfficialComfy 这类前缀正是区分同底座不同系列的关键
+    tset = set(_ca_tokens_full(raw_name)) or set(toks)
+    cands = []
+    seen = set()
+    for r in rows:
+        if str(r.get("kind") or "") != "file" or r.get("deleted_at") or r.get("is_deleted"):
+            continue
+        if tf:
+            cf = _ca_families(r.get("base_model") or "")
+            if cf and not (tf & cf):
+                continue
+        cts = set(_ca_tokens_full(r.get("name") or "")) or set(_ca_tokens(r.get("name") or ""))
+        shared = tset & cts
+        if len(shared) < 3:      # 至少三个词对上，别凭一两个通用词放宽
+            continue
+        dice = 2.0 * len(shared) / (len(tset) + len(cts))
+        if dice < 0.75:
+            continue
+        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+        if h in seen:
+            continue
+        seen.add(h)
+        rr = dict(r)
+        rr["_sim"] = round(dice, 2)
+        cands.append(rr)
+    cands.sort(key=lambda r: (-float(r.get("_sim") or 0),
+                              0 if str(r.get("platform") or "") == "civitai" else 1,
+                              -int(r.get("download_count") or 0)))
+    print(f"🔍 [MA Loader] CivArchive 放宽候选 {len(cands[:max_rows])} 个（{raw_name} → q='{q}'）")
+    return cands[:max_rows]
+
+
+# 近似兜底时要跳过的「通用词」：拿这些词去搜只会撞一堆无关热门文件
+_CA_GENERIC_TOKENS = frozenset({
+    "style", "anime", "real", "art", "photo", "picture", "portrait", "mix", "new", "final",
+    "test", "model", "lora", "v1", "v2", "v3", "v30", "xl", "sd", "turbo", "prompt", "detail",
+})
+
+
+def _ca_approx_tokens(raw_name: str) -> list:
+    """挑「最有辨识度」的词：去中性词/量化词/纯数字/通用词/底座家族词，按长度从长到短排。
+    底座词（krea2 / flux / sdxl …）一定要排掉：拿它去搜只会撞同底座的热门包，
+    krea2_askzy_style_v30_12000 就会被搜成一个 krea2 的 JSON 提示包。"""
+    fam_tokens = set()
+    for rule in _CA_FAMILY_RULES:
+        try:
+            fam_tokens.add(str(rule[0]))
+        except Exception:
+            pass
+    fam_tokens |= {"krea", "k2", "kroma", "sd15", "sdxl", "xl", "turbo"}
+    toks = [t for t in _ca_tokens(raw_name)
+            if len(t) >= 4 and not t.isdigit()
+            and t not in _CA_QUANT_TOKENS and t not in _CA_GENERIC_TOKENS
+            and t not in fam_tokens]
+    order = _ca_tokens(raw_name)
+    toks.sort(key=lambda t: (-len(t), order.index(t)))
+    return toks[:3]
+
+
+def _ca_approx_rows(raw_name: str, tf: set, max_rows: int = 1, rows=None) -> list:
+    """精确同名、放宽都没命中时的「近似」兜底：拿最有辨识度的一个词去搜，
+    文件名里有 1 个以上词对上就给候选（相似度低、标「近似」），让用户自己判断是不是同款。
+    代价 = 1 次搜索（本来 miss 路径也要结束，所以只多这一跳）。"""
+    toks = _ca_approx_tokens(raw_name)
+    if not toks:
+        return []
+    q = toks[0]
+    rows = rows if rows is not None else (_ca_search_hop(q, 1) or [])
+    tset = set(_ca_tokens_full(raw_name)) or set(_ca_tokens(raw_name))
+    cands, seen = [], set()
+    for r in rows:
+        if str(r.get("kind") or "") != "file" or r.get("deleted_at") or r.get("is_deleted"):
+            continue
+        cts = set(_ca_tokens_full(r.get("name") or ""))
+        # 必须真的带住用来搜的那个关键词，否则「同一个底座」的无关文件会顶上来
+        # （krea2_askzy_style… 搜 askzy 时，只共用一个 krea2 的热门文件相似度也有 0.25）
+        if q not in cts:
+            continue
+        shared = tset & cts
+        if len(shared) < 1:
+            continue
+        dice = 2.0 * len(shared) / (len(tset) + len(cts))
+        if dice < 0.28:      # 只沾一个无辨识度的词就太离谱了
+            continue
+        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+        if h in seen:
+            continue
+        seen.add(h)
+        cf = _ca_families(r.get("base_model") or "")
+        rr = dict(r)
+        rr["_sim"] = round(dice, 2)
+        rr["_samefam"] = 1 if (tf and cf and (tf & cf)) else 0
+        cands.append(rr)
+    cands.sort(key=lambda r: (-r["_samefam"], -float(r["_sim"] or 0),
+                              0 if str(r.get("platform") or "") == "civitai" else 1,
+                              -int(r.get("download_count") or 0)))
+    print(f"🧩 [MA Loader] CivArchive 近似候选 {len(cands[:max_rows])} 个（{raw_name} → q='{q}'）")
+    return cands[:max_rows]
+
+
+def _ca_archive_candidates(name: str, pages: int = 1, max_items: int = 3, families=None) -> list:
+    """CivArchive 搜文件名（分词相关度，要翻页），精确同名再读 /sha256/<hash> 拿模型身份。
+    返回可直接当「候选」用的条目：标题、文件名、底座、RED 模型页 / 直下链接。
+    命中的 sha256 页里 files[].model_id / model_version_id 就是 RED（C站）的编号，
+    所以 https://civitai.red/models/<id>?modelVersionId=<vid> 可以直接拼出来。"""
+    base = _lora_name_key(name)
+    # 下载器把中文名写成十六进制串时先还原成真名：查询词、精确判定、词重叠打分都走真名，
+    # 否则这条在站上永远 0 命中，只能落到「近似」里跟一堆无关结果并列
+    _hex_alias = _ca_hex_alias(str(name or ""))
+    if _hex_alias:
+        base = _lora_name_key(_hex_alias) or base
+    if not base:
+        return []
+    # 缓存键用保留中文的键：只按 _lora_name_key 时「【KREA2混合风格】xxx」全都退化成
+    # "krea2"，同系列不同作品的查询结果会互相顶掉（A 的缓存直接当成 B 的候选）
+    _full_key = _ca_name_key_cjk(_hex_alias or name) or base
+    tf = set(families or [])
+    ckey = _full_key + ("|" + ",".join(sorted(tf)) if tf else "")
+    hit = _CA_CAND_CACHE.get(ckey)
+    if hit and time.time() - hit[0] < (hit[2] if len(hit) > 2 else _CA_CAND_TTL):
+        return hit[1]
+    # 落盘缓存：命中过的文件名（含空结果）重启后也直接返回，第二次扫基本是 0ms
+    d = _ca_disk_load().get(ckey)
+    if isinstance(d, dict) and (time.time() - float(d.get("t") or 0)) < float(d.get("ttl") or 0):
+        _CA_CAND_CACHE[ckey] = (float(d["t"]), d.get("items") or [], float(d["ttl"]))
+        return d.get("items") or []
+    _ca_t0 = time.time()
+    rows = []
+    _ca_err = False
+    # 查询词要去掉文件夹前缀（画布里常见 vvvv\xxx.safetensors 这种），
+    # 直接把 vvvv\ 一起送去搜，档案站会一条都搜不到 —— 先搜原名，没命中再搜「归一化成空格」的写法
+    raw_name = str(name or "").replace("\\", "/").split("/")[-1].strip()
+    if _hex_alias:
+        raw_name = _hex_alias   # 十六进制串 → 中文真名（后面的查询/打分全用真名）
+    # 查询一律不带扩展名：站点对「xxx.safetensors」这种带后缀的串经常直接 0 命中
+    # （krea2TurboOfficialComfy_krea2TurboMxfp8 带后缀 0 条、不带后缀 3 条），
+    # 去掉后缀的召回也明显更好（kroma / wlop / deepseek 都在第一页就排到精确同名）。
+    stem = re.sub(r"\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$", "", raw_name, flags=re.I).strip()
+    spaced = re.sub(r"\s+", " ", re.sub(r"[^0-9a-zA-Z]+", " ", (stem or raw_name))).strip()
+    qlist = [stem or raw_name]
+    if spaced and spaced not in qlist:
+        qlist.append(spaced)
+    for qi, qtext in enumerate(qlist):
+        for p in range(1, max(1, pages) + 1):
+            # rating=all 必须带：站点默认只返回 SFW 结果，而 LoRA 里 NSFW 占大头，
+            # 不带这个参数时 light_c1-st7000 / kroma-...rank-384 这类文件根本搜不出来
+            # 优先走前端数据路由（/_next/data/...json，无 API 配额），/api 兜底
+            data = _ca_search_hop(qtext, p)
+            if data is None:  # 网络失败 ≠ 站点没收录：别把失败当成空结果缓存住
+                _ca_err = True
+                break
+            page_rows = data
+            rows.extend(page_rows)
+            if not page_rows:
+                break
+        # 关键词命中放出来的行里要有「整名一致」的那条才算找到，别被同系列同前缀骗停
+        if any(_ca_name_key_cjk(r.get("name")) == _full_key for r in rows):
+            break
+        if rows:  # 去后缀那一发已经有结果了，换个分隔符写法排序基本一样，省一发
+            break
+        if qi == len(qlist) - 1:
+            break
+    # 精确同名不能只看 _lora_name_key：它把非字母数字一律抹成空格，中文名
+    # 「【KREA2混合风格】朦胧幻彩…」会整段退化成 "krea2"，同系列其它作品全被当成
+    # 「精确同名」→ 一律 100%（既误导，又把真正最像的那条埋没）。
+    # 键相同之后再用整名（含中文）的字符相似度复核：几乎一致才算精确同名，
+    # 只是同前缀/同系列的降级成普通候选，按真实分数排。
+    _sim_ref = _hex_alias or raw_name
+    _SIM_KEEP = 0.55
+    exact = []
+    for r in rows:
+        if str(r.get("kind") or "") != "file" or r.get("deleted_at") or r.get("is_deleted"):
+            continue
+        if _ca_name_key_cjk(r.get("name")) == _full_key:
+            exact.append(r)                        # 真·精确同名 → 输出层给 1.0
+            continue
+        if _lora_name_key(r.get("name")) != base:
+            continue
+        real = _ca_char_sim(_sim_ref, r.get("name") or "")
+        if real >= 0.995:
+            exact.append(r)                        # 键不同但整名几乎一样（分隔符差异）
+        elif real >= _SIM_KEEP:
+            rr = dict(r)
+            rr["_sim"] = round(min(0.95, real), 3)  # 同系列不同作品：真实分数，不冒充 100%
+            exact.append(rr)
+    # 十六进制改名：解码出来的中文往往只是原名的一段（E794B5… → 电影布局，
+    # 真文件叫「电影布局风格cinematic_layout_style.safetensors」），按包含关系认命中
+    # 注意不能走 _lora_name_key（它会把中文整段抹成空格，中文名两边都归一成空串）
+    if not exact and _hex_alias:
+        exact = [dict(r) for r in rows
+                 if str(r.get("kind") or "") == "file"
+                 and _hex_alias.lower() in str(r.get("name") or "").lower()
+                 and not r.get("deleted_at") and not r.get("is_deleted")]
+        # 包含式命中不等于精确同名：同一个模型的不同版本文件都含这段中文，
+        # 不能一律给 100%（会误导，还把最像的那条埋没）。按真实字符相似度打分，
+        # 完全一致才 1.0，其余按像不像给 0~0.95。
+        exact = [r for r in exact
+                 if _ca_char_sim(_hex_alias, r.get("name") or "") >= _SIM_KEEP]
+        for r in exact:
+            sim = _ca_char_sim(_hex_alias, r.get("name") or "")
+            r["_sim"] = round(1.0 if sim >= 0.999 else min(0.95, sim), 3)
+
+    def _exact_rank(r):
+        """真·精确同名（无 _sim）永远在前；其余按真实相似度、再按源/下载量。"""
+        has_sim = r.get("_sim") is not None
+        return (has_sim, -float(r.get("_sim") or 0),
+                0 if str(r.get("platform") or "") == "civitai" else 1,
+                -int(r.get("download_count") or 0))
+
+    exact.sort(key=_exact_rank)
+    # 精确同名 0 命中 → 放宽：拆词后重搜，同底座 + 词重叠 ≥0.75 的才要（标「档案站·放宽」）
+    relaxed = False
+    approx = False
+    # 有一发查询失败（_ca_err）但另一发已经拿回结果时，照样可以放宽/近似：
+    # 以前 _ca_err 是「一发失败整条链作废」，cinematic_layout_style 就因此 0 候选
+    _can_fallback = bool(rows) or not _ca_err
+    if not exact and _can_fallback:
+        exact = _ca_relaxed_rows(raw_name, tf, max_items, rows)
+        relaxed = bool(exact)
+    # 放宽也没有 → 近似兜底：拿最有辨识度的一个词搜，沾一个词就列出来（标「档案站·近似」，
+    # 相似度低、可能跨底座，只供人工判断，miss 路径多花一跳搜索）
+    if not exact and _can_fallback:
+        exact = _ca_approx_rows(raw_name, tf, max_items)
+        approx = bool(exact)
+    # 同名文件常有多个上传者（同一个 sha 挂着几条记录），按「civitai 源优先 + 下载量」排序，
+    # 取最权威那条；同 sha 只保留一次。同系列候选还要按真实相似度保持先后（别被下载量顶掉）
+    if relaxed or approx:
+        exact.sort(key=lambda r: (-float(r.get("_sim") or 0),
+                                  0 if str(r.get("platform") or "") == "civitai" else 1,
+                                  -int(r.get("download_count") or 0)))
+    else:
+        exact.sort(key=_exact_rank)
+    # 底座家族预筛：搜索结果行里已经带 base_model，目标家族已知时先把跨家族的排掉，
+    # 免得为一个 LoRA 去抓 3 个不同底座的 sha256 详情（deepseek 那种同名三底座的典型）
+    if tf:
+        kept = []
+        for r in exact:
+            cf = _ca_families(r.get("base_model") or "")
+            if cf and not (tf & cf):
+                continue
+            kept.append(r)
+        exact = kept
+    out = []
+    # 档案站里同一个文件名常被各平台转存很多份（modelscope / 抱脸 / other），
+    # 只有 platform=civitai 的那些才有 modelId→RED 页。有 civitai 源时先只查这些，
+    # 少抓一半以上 sha256 详情（vvvv 那些同名三份的典型）
+    civ_only = [r for r in exact if str(r.get("platform") or "") == "civitai"]
+    src_rows = civ_only if civ_only else exact
+    # 先按排好的顺序取前 max_items 个不同 sha（同名多上传者大多指向同一个 sha，去重后通常只剩 1~2 个）
+    hashes = []
+    _hash_cap = 2 if approx else max_items
+    for r in src_rows:
+        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+        if h and h not in hashes:
+            hashes.append(h)
+        if len(hashes) >= _hash_cap:
+            break
+    # 这些 sha256 查询互不依赖，并发（原来是一条一条串行，3 个候选要 3 个往返）
+    pages = {}
+    if hashes:
+        from concurrent.futures import ThreadPoolExecutor
+        def _load(h):
+            # 直接拿整份 pageProps（里面有 files[] 每条的 model_id / model_version_id），
+            # 才知道「这个 sha 到底属于哪个模型」——只看 models[0] 会把别的模型安上来
+            pp = _ca_front_json("sha256/" + h)
+            if not isinstance(pp, dict) or not pp.get("models"):
+                pp2 = {}
+                if not _ca_quota_blocked() and not approx:  # 数据路由失败才退回抓整页 __NEXT_DATA__；
+                    # 近似档不抓整页：多花 2~3s 只为一条低置信候选不值当，抓不到就跳过这一行
+                    try:
+                        pp2 = _ca_next_data("https://civitaiarchive.com/sha256/" + h, 6.0)
+                    except Exception:
+                        pp2 = {}
+                pp = pp2 if isinstance(pp2, dict) and pp2.get("models") else (pp if isinstance(pp, dict) else {})
+            return h, pp
+        with ThreadPoolExecutor(max_workers=min(len(hashes), 4)) as pool:
+            for h, mv in pool.map(_load, hashes):
+                pages[h] = mv
+    _seen_mids = set()
+    for r in exact:
+        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+        if not h or h not in pages:
+            continue
+        pp = pages.pop(h) or {}
+        models = pp.get("models") or []
+        pfiles = pp.get("files") or []
+        # 身份以「这个 sha 对应的那条文件记录」为准：pageProps.files[] 里每条都带
+        # model_id / model_version_id。以前只看 models[0]，遇到一个 sha 挂多个模型时
+        # 会把候选安到别的模型上（Int8 那条就被错安成 Krea2 FinalCut）
+        rowtset = set(_ca_tokens_full(r.get("name") or ""))
+        best_f, best_n = None, -1
+        for pf in pfiles:
+            cts = set(_ca_tokens(pf.get("filename") or pf.get("name") or ""))
+            n = len(rowtset & cts)
+            if n > best_n:
+                best_f, best_n = pf, n
+        mid = str((best_f or {}).get("model_id") or "")
+        vid = str((best_f or {}).get("model_version_id") or "")
+        model = {}
+        for m in models:
+            if mid and str(m.get("id")) == mid:
+                model = m
+                break
+        if not model and models:
+            model = models[0]
+        ver = (model.get("version") or {})
+        if not vid:
+            vid = str(ver.get("id") or "")
+        if not mid:
+            mid = str(model.get("id") or "")
+        # 同一个模型常挂多个量化版本（mxfp8 / int8_convrot / bf16 / fp8 …），
+        # 站上搜文件名只搜得到其中一两个精度的行，但模型页 versions[] 是全量的：
+        # 按「目标文件名 vs 各版本名」的词重叠（量化词加权）选真正对得上的那个版本
+        vertgt = set(_ca_tokens_full(raw_name))
+        # 版本对齐只对「底座 / CLIP」有意义：同一份权重的不同精度（mxfp8 / int8 / bf16 …）是一个模型的多个版本；
+        # LoRA 的不同版本是不同内容，按量化词挑过去会把候选换成另一个 LoRA，所以 LoRA 不做这一步
+        _mtyp = str((model.get("type") or r.get("type") or "")).lower()
+        _is_adapter = any(k in _mtyp for k in ("lora", "lycoris", "locon", "dora"))
+        picked = None if _is_adapter else _ca_pick_version(model, vertgt, ver)
+        swapped = False
+        if isinstance(picked, dict) and str(picked.get("id") or "") != str(ver.get("id") or ""):
+            ver, swapped = picked, True
+            vid = str(ver.get("id") or "") or vid
+        # 拿不到 sha 信息（站点偶发 5xx / Cloudflare 断流）时用搜索结果行本身兜底，
+        # 至少给「档案站页 + 底座 + 作者」，不让候选凭空消失
+        f0 = best_f or {"name": r.get("name")}
+        if swapped:
+            # 版本换成了更贴合的那个量化版本：文件名也跟着换成该版本的文件名，
+            # 免得「链接是 mxfp8、显示却是 int8」自相矛盾
+            vname = ""
+            for x in (ver.get("files") or []):
+                if isinstance(x, dict):
+                    vname = str(x.get("name") or x.get("filename") or "")
+                    if vname:
+                        break
+            if not vname:
+                vname = str(ver.get("name") or "")
+                if vname and not vname.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf")):
+                    vname += ".safetensors"
+            if vname:
+                f0 = {"name": vname}
+            print(f"🔁 [MA Loader] CivArchive 版本对齐：{r.get('name')} → {ver.get('name')}（{mid}/{vid}）")
+        if relaxed and best_n < 2:
+            # 放宽候选的文件记录只有一条时，文件名对不上也可能只是站点存的是「下载器改名后的十六进制串」
+            # （E794B5… .ZjWx.safetensors 这种），只有一条就没有歧义，直接认它
+            if len(pfiles) == 1:
+                best_f = pfiles[0]
+            else:
+                continue  # 文件记录都对不上，身份不可信，放宽候选宁可不给
+        if (relaxed or approx) and mid in _seen_mids:
+            continue  # 同一个模型只留一条（bf16/int8 都指到同一个模型时不用列两遍）
+        # 只留能在 RED/C站打开的真候选：档案站里同一个文件名常挂着好几个平台的转存
+        # （modelscope / 抱脸之类，没有 modelId/versionId，点进去也没有 RED 页），
+        # 这些连下载源都没有，留在列表里只是噪音
+        # 例外：精确 / 放宽命中但站点只存了「镜像记录」（tensorfiles 这类，files[] 里没有 model_id），
+        # 这时仍然给出来——至少能看到真实文件名并能从档案站直下；近似档照样丢掉（太不确定）
+        if not (mid and vid) and approx:
+            continue
+        # 档案站的模型页就是 C站/RED 的镜像：/models/<id>?modelVersionId=<vid>，
+        # 域名前面直接换成 civitai.red 就是 RED 站同一个模型页（civitai.com 作备选，不再单独请求）
+        red = str(ver.get("platform_url") or "")
+        if not red and mid and vid:
+            red = "https://civitai.red/models/%s?modelVersionId=%s" % (mid, vid)
+        if relaxed or approx:
+            _seen_mids.add(mid)
+        if red and "://civitai.red" not in red:
+            red = re.sub(r"^https?://[^/]+", "https://civitai.red", red)
+        out.append({
+            "name": str(model.get("name") or r.get("name") or ""),
+            "fileName": str((f0.get("name") or f0.get("filename")) or r.get("name") or ""),
+            "baseModel": str(ver.get("baseModel") or ver.get("base_model") or r.get("base_model") or "")
+            .replace("Krea%202", "Krea 2"),
+            "type": str(model.get("type") or r.get("type") or ""),
+            "versionName": str(ver.get("name") or ""),
+            "modelId": mid,
+            "versionId": vid,
+            "username": str(model.get("username") or r.get("username") or ""),
+            "sha256": h,
+            # 放宽/近似候选压低分数；hex 别名包含式命中的候选带 _sim（真实相似度），
+            # 也照实传出去，不能写死 1.0 —— 否则同一模型的不同版本文件全标 100% 误导用户。
+            # 只有真正精确同名（无 _sim）才给 1.0。
+            "sim": (min(0.95, float(r.get("_sim") or 0.0)) if relaxed
+                    else (min(0.6, float(r.get("_sim") or 0.0)) if approx
+                          else (float(r["_sim"]) if r.get("_sim") is not None else 1.0))),
+            "red": red,
+            # 没有 RED 编号的镜像记录（tensorfiles 这类）直接用档案站给的文件地址直下
+            "download": (("https://civitai.red/api/download/models/%s" % vid) if vid else
+                         (("https://civitaiarchive.com" + str(f0.get("url") or ""))
+                          if str(f0.get("url") or "").startswith("/") else str(f0.get("url") or ""))),
+            "pageUrl": "https://civitaiarchive.com/sha256/" + h,
+            "relaxed": bool(relaxed),
+            "approx": bool(approx),
+        })
+        # 近似档只要一条：内部仍按多条抓详情（有的只是抱脸转存、没有 RED 编号会被跳过），
+        # 但真正给出去的只留最像的那一个
+        if len(out) >= (1 if approx else max_items):
+            break
+    print(f"🗂️ [MA Loader] CivArchive 精确同名 {len(out)} 个（{name}，扫描 {len(rows)} 行，"
+          f"{round((time.time() - _ca_t0) * 1000)}ms）")
+    # 档案站是按文件名检索，同一个系列（甚至只是同前缀）会一口气返回好几件作品。
+    # 面板里只该给「最像的那一条」：多列几条长得像但其实是别的作品的候选，
+    # 用户会误以为是同一个模型的不同版本。out 已按「真同名优先 → 真实相似度降序」排好。
+    if len(out) > 1:
+        print(f"🗂️ [MA Loader] CivArchive 只留最像的 1 条（其余 {len(out) - 1} 条同系列候选丢弃）")
+        out = out[:1]
+    # 空结果只缓存 2 分钟：站点索引/参数偶尔抖动，别让一次失败把名字锁死 10 分钟；
+    # 网络失败（_ca_err）既不进内存缓存也不落盘，下次点还会重试
+    if not (_ca_err and not out):
+        _CA_CAND_CACHE[ckey] = (time.time(), out, _CA_CAND_TTL if out else 120)
+        try:
+            disk = _ca_disk_load()
+            disk[ckey] = {"t": time.time(), "ttl": (7 * 86400) if out else 6 * 3600, "items": out}
+            if len(disk) > 3000:  # 控制文件体积
+                for k in sorted(disk, key=lambda x: disk[x].get("t") or 0)[:len(disk) - 3000]:
+                    disk.pop(k, None)
+            _ca_disk_save()
+        except Exception:
+            pass
+    return out
+
+
+@PromptServer.instance.routes.post("/malora/lora/archive_search")
+async def malora_lora_archive_search(request):
+    """先查 CivArchive（支持文件名检索）：精确同名直接给候选身份，前端命中即停。"""
+    try:
+        body = await request.json()
+        name = str((body or {}).get("name", "")).strip()
+        families = [str(x) for x in ((body or {}).get("families") or []) if x]
+        if not name:
+            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(
+            None, lambda: _ca_archive_candidates(name, 1, 3, families))
+        quota = {"blocked": _ca_quota_blocked(), "waitSec": int(max(0, _CA_QUOTA["until"] - time.time())),
+                 "hint": _CA_QUOTA.get("hint") or ""}
+        return web.json_response({"success": True, "items": items, "quota": quota})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
+
+@PromptServer.instance.routes.post("/malora/lora/archive_search_batch")
+async def malora_lora_archive_search_batch(request):
+    """批量版：面板一次补 10~15 个缺失模型时，浏览器对同一主机只有 6 个并发连接，
+    前端逐条发会被这个上限卡成好几批（15 条要 3 个来回 ≈ 9s）。
+    改成界面只发 1 个请求，本机在一个线程池里并发查，整批耗时 ≈ 单条耗时。"""
+    try:
+        body = await request.json() or {}
+        names = [str(n) for n in (body.get("names") or []) if str(n or "").strip()][:24]
+        families = [str(x) for x in (body.get("families") or []) if x]
+        if not names:
+            return web.json_response({"success": True, "items": {}})
+        loop = asyncio.get_running_loop()
+
+        def _work():
+            from concurrent.futures import ThreadPoolExecutor
+            out = {}
+            _ca_build_id()  # 先把 buildId 拿到，免得每条都去首页取一次
+            with ThreadPoolExecutor(max_workers=min(15, len(names))) as pool:
+                futs = {pool.submit(_ca_archive_candidates, n, 1, 3, families): n for n in names}
+                for f, n in futs.items():
+                    try:
+                        out[n] = f.result()
+                    except Exception as e:
+                        print(f"⚠️ [MA Loader] 批量档案站失败({n}): {e}")
+                        out[n] = []
+            return out
+
+        items = await loop.run_in_executor(None, _work)
+        quota = {"blocked": _ca_quota_blocked(), "waitSec": int(max(0, _CA_QUOTA["until"] - time.time())),
+                 "hint": _CA_QUOTA.get("hint") or ""}
+        return web.json_response({"success": True, "items": items, "quota": quota})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
+
+
+# ===========================================================================
+# 本机补丁（12/02）：缺失模型「批量替换引用」——扫所有工作流/预设 + 用户勾选 + 自动备份
+# 背景：官方「一键修复」只能改当前画布的活节点；散落在其它工作流/预设里的同名引用
+#       既改不了、也不给手动入口（提示"需手动确认"却没按钮）。这里补上。
+# ===========================================================================
+def _mpl_refs_roots():
+    """返回要扫描/替换的两类根目录：(label, abs_path)"""
+    roots = []
+    try:
+        # 工作流实际在 {user_directory}/{用户名}/workflows（默认用户名是 default），
+        # 直接拼 user_directory/workflows 会漏掉一层，导致扫描恒为空
+        base = folder_paths.user_directory
+        if os.path.isdir(base):
+            for u in sorted(os.listdir(base)):
+                wf = os.path.join(base, u, "workflows")
+                if os.path.isdir(wf):
+                    roots.append(("工作流", wf))
+    except Exception:
+        pass
+    try:
+        roots.append(("预设组", get_preset_dir()))
+    except Exception:
+        pass
+    return roots
+
+
+def _mpl_refs_norm(s):
+    """路径/分隔符归一化：比较时用，忽略 \\ 与 / 的差别"""
+    return str(s or "").replace("\\", "/").strip().lower()
+
+
+def _mpl_refs_walk(obj, targets, path=""):
+    """递归找所有值等于任一 target 的字符串，返回 [(json路径, 原值, 匹配到的target)]"""
+    hits = []
+    if isinstance(obj, str):
+        for t in targets:
+            if obj == t or _mpl_refs_norm(obj) == _mpl_refs_norm(t):
+                hits.append((path, obj, t))
+                break
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            hits += _mpl_refs_walk(v, targets, path + "/" + str(k))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            hits += _mpl_refs_walk(v, targets, path + "/[" + str(i) + "]")
+    return hits
+
+
+def _mpl_refs_scan(targets):
+    """扫描所有工作流/预设 JSON，返回 [{label, file, rel, count, paths:[...]}]"""
+    out = []
+    for label, root in _mpl_refs_roots():
+        if not os.path.isdir(root):
+            continue
+        for dp, _dns, fns in os.walk(root):
+            for fn in sorted(fns):
+                if not fn.lower().endswith(".json"):
+                    continue
+                p = os.path.join(dp, fn)
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except Exception:
+                    continue
+                hits = _mpl_refs_walk(data, targets)
+                if not hits:
+                    continue
+                out.append({
+                    "label": label,
+                    "file": p,
+                    "rel": os.path.relpath(p, root).replace("\\", "/"),
+                    "count": len(hits),
+                    "paths": [h[0] for h in hits[:50]],
+                })
+    return out
+
+
+@PromptServer.instance.routes.post("/malora/lora/scan_refs")
+async def scan_lora_refs(request):
+    """扫描所有工作流/预设里对给定旧名字的引用（只读，不改文件）。"""
+    try:
+        body = await request.json() or {}
+        names = body.get("names") or []
+        if isinstance(names, str):
+            names = [names]
+        names = [str(n).strip() for n in names if str(n or "").strip()]
+        if not names:
+            return web.json_response({"success": False, "error": "缺少 names"}, status=400)
+        loop = asyncio.get_running_loop()
+        found = await loop.run_in_executor(None, lambda: _mpl_refs_scan(names))
+        return web.json_response({"success": True, "names": names, "files": found,
+                                  "total": sum(f["count"] for f in found)})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)
+
+
+def _mpl_refs_replace_text(text, pairs):
+    """文本级精确替换（不重排 JSON 格式）：只替换字符串字面量里出现的旧名。
+    JSON 里的反斜杠是转义的（K2\\krea2 → 文本里是 K2\\\\krea2），两种写法都处理。"""
+    changed = 0
+    for old, new in pairs:
+        # JSON 文本形式：反斜杠需转义成双反斜杠
+        old_json = old.replace("\\", "\\\\")
+        new_json = new.replace("\\", "\\\\")
+        variants = [
+            (old_json, new_json),
+            (old_json.replace("/", "\\\\"), new_json),
+            (old, new),
+        ]
+        for o, n in variants:
+            if o and o in text:
+                c = text.count(o)
+                text = text.replace(o, n)
+                changed += c
+                break
+    return text, changed
+
+
+@PromptServer.instance.routes.post("/malora/lora/replace_refs")
+async def replace_lora_refs(request):
+    """按用户勾选的文件批量替换引用；每个文件改前自动备份到 userdata/_refs_backup_<时间戳>/。"""
+    try:
+        body = await request.json() or {}
+        pairs_raw = body.get("pairs") or []
+        files = body.get("files") or []
+        if not pairs_raw or not files:
+            return web.json_response({"success": False, "error": "缺少 pairs 或 files"}, status=400)
+        pairs = []
+        for pr in pairs_raw:
+            old = str(pr.get("old") or "").strip()
+            new = str(pr.get("new") or "").strip()
+            if old and new and old != new:
+                pairs.append((old, new))
+        if not pairs:
+            return web.json_response({"success": False, "error": "没有有效的替换对"}, status=400)
+        # 只替换本次扫描列出的文件，且必须是白名单根目录下的 .json（防路径穿越）
+        roots = [r[1] for r in _mpl_refs_roots()]
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        backup_root = os.path.join(MagicUtils.USER_DIR, "_refs_backup_" + stamp)
+        os.makedirs(backup_root, exist_ok=True)
+        done = []
+        for p in files:
+            p = str(p or "")
+            ap = os.path.abspath(p)
+            if not ap.lower().endswith(".json"):
+                continue
+            if not any(ap.lower().startswith(os.path.abspath(r).lower() + os.sep) for r in roots):
+                continue
+            if not os.path.isfile(ap):
+                continue
+            try:
+                with open(ap, "r", encoding="utf-8") as f:
+                    text = f.read()
+                new_text, cnt = _mpl_refs_replace_text(text, pairs)
+                if not cnt:
+                    continue
+                # 验证替换后仍是合法 JSON（防止意外破坏）
+                try:
+                    json.loads(new_text)
+                except Exception as je:
+                    done.append({"file": ap, "error": "替换后 JSON 非法，已跳过: " + str(je)})
+                    continue
+                # 备份原文件（保持扫描根下的相对结构；relpath 必须相对扫描根算，
+                # 相对 backup_root 父目录会算出 ..\..\ 前缀把备份写回原位置=空备份，12/02 修复）
+                rel = None
+                for r in roots:
+                    try:
+                        cand = os.path.relpath(ap, r)
+                    except Exception:
+                        continue
+                    if not cand.startswith(".."):
+                        rel = cand.replace("\\", "/")
+                        break
+                if not rel:
+                    rel = os.path.basename(ap)
+                bpath = os.path.join(backup_root, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(bpath), exist_ok=True)
+                shutil.copy2(ap, bpath)
+                # 写回（UTF-8，原格式逐字节保留，只改了目标字符串）
+                with open(ap, "w", encoding="utf-8") as f:
+                    f.write(new_text)
+                done.append({"file": ap, "count": cnt})
+            except Exception as e:
+                done.append({"file": ap, "error": str(e)})
+        return web.json_response({"success": True, "changed": done, "backup": backup_root,
+                                  "total": sum(d.get("count", 0) for d in done)})
+    except Exception as e:
+        return web.json_response({"success": False, "error": str(e)}, status=500)

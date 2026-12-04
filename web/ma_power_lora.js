@@ -3,6 +3,14 @@ import { api } from "../../scripts/api.js";
 
 const NODE_NAME = "MAPowerLoraLoader";
 
+// 本机补丁（12/03）：修复引用/本地匹配【不需要】请求更新（app.refreshComboInNodes）。
+// 它会重新拉一遍 /object_info 并整图重建 combo —— 慢，而且每调一次弹一对「更新/已请求更新 → 已更新/节点定义已更新」。
+// 红框（缺失模型高亮）由 app.refreshMissingModels({reloadDefs:false}) 单独负责，不重载节点定义也能消，
+// 所以这里彻底不再调用 refreshComboInNodes（保留一个手动兜底，仅供节点确实新增了模型文件时用）。
+function mplReloadNodeDefsManually() {
+    try { if (typeof app.refreshComboInNodes === "function") app.refreshComboInNodes(); } catch (e) { /* 旧版本没有这个函数 */ }
+}
+
 // 本机补丁：链接统一用「系统默认浏览器」打开 + 复制按钮
 async function mplOpenInDefaultBrowser(url) {
     try {
@@ -116,11 +124,20 @@ function mplLoraSearchQueries(name) {
         .replace(/\s+/g, " ")
         .trim();
     const runs = (split.match(/[A-Za-z]{3,}/g) || []).filter(r => !MPL_GENERIC_LORA_WORDS.has(r.toLowerCase()));
+    // 2b) 短语查询放最前（命中率最高）：C站标题普遍带空格（"Word1 Word2"），文件名连写
+    //     "Word1Word2" 用连写串永远子串匹配不到，必须把大小写拆词后带空格拼回去再查。
+    push(split);
+    if (runs.length >= 2) push(runs.slice(0, 2).join(" "));
+    if (runs.length >= 3) push(runs.slice(0, 3).join(" "));
     runs.forEach(r => { if (r.length <= 12) push(r); });
     for (let i = 0; i < runs.length - 1; i++) {
         const a = runs[i].toLowerCase(), b = runs[i + 1].toLowerCase();
         if (!MPL_GENERIC_LORA_WORDS.has(a) && !MPL_GENERIC_LORA_WORDS.has(b)) push(a + b);
     }
+    // 2c) 连写变体兜底：个别标题/文件名就是无空格写法，把整串去掉分隔符再试一次
+    push(split.replace(/\s+/g, ""));
+    // 2d) 中英混排：纯中文片段单独成词——标题常只带中文部分，混在整串里搜不到
+    (base.match(/[\u4e00-\u9fff]{2,}/g) || []).forEach(zh => { if (zh.length >= 2 && zh.length <= 8) push(zh); });
     // 3) 辨识 token（最长两个，含中文）
     const tokens = split.split(/[\s()（）]+/).filter(t => t.length >= 2 && !MPL_GENERIC_LORA_WORDS.has(t.toLowerCase()));
     tokens.sort((a, b) => b.length - a.length);
@@ -131,7 +148,8 @@ function mplLoraSearchQueries(name) {
     // 3c) 词根截断压轴（Lzzyv → Lzzy/Lzz，命中标题 LzzyHale）
     runs.forEach(r => { if (r.length >= 5) push(r.slice(0, 4)); if (r.length >= 6) push(r.slice(0, 3)); });
     push(base);
-    return qs.slice(0, 12);
+    // 短语在前、兜底在后；上限放宽到 14，防止重要查询被截断（各条是并行请求，不拖总耗时）
+    return qs.slice(0, 14);
 }
 function mplStripVersion(s) {
     return String(s || "").replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
@@ -140,6 +158,382 @@ function mplStripVersion(s) {
 function mplNormFile(s) {
     return String(s || "").toLowerCase().replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
         .replace(/[_\-\.\s()（）\[\]+]+/g, "");
+}
+// 本机补丁：各站手动搜索的词——只去路径和 .safetensors 后缀，保留版本号/词根。
+// RED/C站/魔塔/抱脸的搜索框都按标题匹配，带后缀会 0 结果（实测某文件名带 .safetensors=0，去后缀=1）。
+function mplSiteSearchTerm(name) {
+    return String(name || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "").trim();
+}
+// 本机补丁（12/02）：缺失模型「批量替换引用」面板
+// 扫所有工作流/预设里对 oldName 的引用 → 列出清单勾选 → 勾选后调后端替换（自动备份）。
+// 解决官方「一键修复」提示"需手动确认"却不给入口的问题。
+// 注意：磁盘替换不会自动改当前画布内存里的节点，画布同步由 mplFixCanvasRefs 单独做。
+function mplCanvasRefsFor(oldName) {
+    // 找当前画布（含子图）里所有 widget 值 = oldName 的节点/widget，返回 [{node, widget}]
+    const out = [];
+    const norm = (s) => String(s || "").replace(/\\/g, "/").trim().toLowerCase();
+    const t = norm(oldName);
+    if (!t) return out;
+    let graphs = [];
+    try { graphs = mplAllGraphs() || []; } catch (e) { graphs = []; }
+    graphs.forEach(g => {
+        const nodes = g && (g._nodes || g.nodes) || [];
+        nodes.forEach(n => {
+            (n.widgets || []).forEach(w => {
+                if (w && typeof w.value === "string" && norm(w.value) === t) out.push({ node: n, widget: w });
+            });
+        });
+    });
+    return out;
+}
+// 本机补丁（12/02 CDP 实测补）：rgthree "Power Lora Loader" 这类自定义控件的 value 是对象
+// {on, lora, strength}——官方 applyRefs 只写"字符串值控件"，对象型控件永远修不到（applied:0 的根因）。
+// 这里对单条 ref 做对象深替换，并同步 widgets_values（序列化/保存用的是它）。
+function mplFixRefValueDeep(ref, oldName, newName) {
+    let changed = 0;
+    const norm = (s) => String(s == null ? "" : s).replace(/\\/g, "/").replace(/\/+/g, "/");
+    const oN = norm(oldName);
+    const isOld = (s) => typeof s === "string" && (s === oldName || norm(s) === oN);
+    const fixObj = (o) => {
+        if (!o || typeof o !== "object") return;
+        if (Array.isArray(o)) { o.forEach(fixObj); return; }
+        for (const k of Object.keys(o)) {
+            const v = o[k];
+            if (isOld(v)) { o[k] = newName; changed += 1; }
+            else if (v && typeof v === "object") fixObj(v);
+        }
+    };
+    try {
+        const w = ref.widgetObj;
+        if (w && w.value && typeof w.value === "object") {
+            fixObj(w.value);
+            // rgthree 序列化时把对象数组存进 node.widgets_values，一并同步，否则保存后旧名又回来
+            const n = ref.node;
+            const idx = n && (n.widgets || []).indexOf(w);
+            if (idx >= 0 && Array.isArray(n.widgets_values) && n.widgets_values[idx] != null) {
+                fixObj(n.widgets_values[idx]);
+            }
+        }
+    } catch (e) { /* 结构不符就交给官方路径处理 */ }
+    return changed;
+}
+// 本机补丁（12/02 CDP 实测）：按名字重新收集画布上的活引用。
+// 面板 it.refs 是扫描时刻快照且不含静音项——rgthree 控件出现晚/被旁路的引用会漏掉
+// （真机实测 4 条只修掉 2 条），修复入口必须用这里的活引用，绝不能用快照。
+function mplFreshRefsFor(name) {
+    const eq = (a, b) => String(a || "").replace(/\\/g, "/").trim().toLowerCase() === String(b || "").replace(/\\/g, "/").trim().toLowerCase();
+    try { return (mplCollectCanvasModelRefs(true) || []).filter(r => eq(r.name, name)); }
+    catch (e) { return []; }
+}
+// 对象值深替换：rgthree {on,lora,strength} 这类对象型控件值，把其中所有
+// 等于 oldName 的字符串换成 newName，返回替换处数
+function mplFixObjDeep(obj, oldName, newName) {
+    let changed = 0;
+    const norm = (s) => String(s == null ? "" : s).replace(/\\/g, "/").replace(/\/+/g, "/");
+    const oN = norm(oldName);
+    const isOld = (s) => typeof s === "string" && (s === oldName || norm(s) === oN);
+    const walk = (o) => {
+        if (!o || typeof o !== "object") return;
+        if (Array.isArray(o)) { o.forEach(walk); return; }
+        for (const k of Object.keys(o)) {
+            const v = o[k];
+            if (isOld(v)) { o[k] = newName; changed += 1; }
+            else if (v && typeof v === "object") walk(v);
+        }
+    };
+    walk(obj);
+    return changed;
+}
+// 本机补丁（12/02）：图级兜底清扫——不依赖 refs 定位，直接扫所有活节点，
+// 把引用旧名的值全部写掉。覆盖：字符串控件/串(子串替换)/WeiLin element/
+// 对象型控件(rgthree)/widgets_values 里的字符串和对象/MA加载器 loraData。
+// 解决「未能定位节点」(ref.node=null) 导致画布修复 applied=0 的问题。
+function mplFixRefSweepGraph(oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return 0;
+    const norm = (s) => String(s == null ? "" : s).replace(/\\/g, "/").replace(/\/+/g, "/");
+    const oN = norm(oldName);
+    let changed = 0;
+    let graphs = [];
+    try { graphs = mplAllGraphs() || []; } catch (e) { graphs = []; }
+    graphs.forEach(g => {
+        ((g && (g._nodes || g.nodes)) || []).forEach(n => {
+            if (!n) return;
+            // ① 字符串控件/串/element/widgets_values 字符串（官方工具，含子串与转义处理）
+            if (/weilin/i.test(String(n.type || ""))) {
+                // WeiLin 堆必须走结构化改写，通用 sweep 会破坏 JSON 转义（会让条目在下次打开时整批消失）
+                changed += mplFixWeilinNode(n, oldName, newName);
+                (n.widgets || []).forEach((w, idx) => {
+                    if (w && w.value && typeof w.value === "object") {
+                        changed += mplFixObjDeep(w.value, oldName, newName);
+                        if (idx >= 0 && Array.isArray(n.widgets_values) && n.widgets_values[idx] != null) {
+                            changed += mplFixObjDeep(n.widgets_values[idx], oldName, newName);
+                        }
+                    }
+                });
+                try {
+                    (n.loraData?.loras || []).forEach(it => {
+                        if (it && typeof it.name === "string" && (it.name === oldName || norm(it.name) === oN)) { it.name = newName; changed += 1; }
+                    });
+                } catch (e) {}
+                return;
+            }
+            changed += mplReplaceNameEverywhere(n, oldName, newName);
+            // ② 对象型控件值（rgthree 等）+ 对应 widgets_values 槽位
+            (n.widgets || []).forEach((w, idx) => {
+                if (w && w.value && typeof w.value === "object") {
+                    changed += mplFixObjDeep(w.value, oldName, newName);
+                    if (idx >= 0 && Array.isArray(n.widgets_values) && n.widgets_values[idx] != null) {
+                        changed += mplFixObjDeep(n.widgets_values[idx], oldName, newName);
+                    }
+                }
+            });
+            // ③ widgets_values 里没实例化对应的对象项（空壳节点/延迟控件）
+            if (Array.isArray(n.widgets_values)) {
+                n.widgets_values.forEach(v => { if (v && typeof v === "object") changed += mplFixObjDeep(v, oldName, newName); });
+            }
+            // ④ MA 加载器的 loraData 内存对象（maItem）——串改了之后内存要同步
+            try {
+                (n.loraData?.loras || []).forEach(it => {
+                    if (it && typeof it.name === "string" && (it.name === oldName || norm(it.name) === oN)) { it.name = newName; changed += 1; }
+                });
+                (n.loraData?.folders || []).forEach(f => (f?.loras || []).forEach(it => {
+                    if (it && typeof it.name === "string" && (it.name === oldName || norm(it.name) === oN)) { it.name = newName; changed += 1; }
+                }));
+            } catch (e) {}
+        });
+    });
+    if (changed) {
+        try { app?.graph?.setDirtyCanvas?.(true, true); } catch (e) {}
+        // 不再请求更新节点定义：值改成已存在的本地文件后，红框由 refreshMissingModels 收尾时统一消掉
+    }
+    return changed;
+}
+// WeiLin 堆的整段改写：按结构改字段再整体 stringify，绝不往 JSON 文本里直接塞反斜杠路径
+// （直接塞会把 JSON 弄成非法转义，下次打开整堆 LoRA 全部解析失败 → 面板里消失）
+function mplRewriteLoraStackText(text, oldName, newName) {
+    const obj = mplParseLoose(text);
+    if (!obj || typeof obj !== "object") return null;
+    const keyOf = (s) => String(s == null ? "" : s).replace(/\\/g, "/").replace(/\/+/g, "/");
+    const target = keyOf(oldName);
+    let hits = 0;
+    const fix = (e) => {
+        if (!e || typeof e !== "object") return;
+        ["name", "lora", "lora_name", "loraName", "display_name", "displayName"].forEach(k => {
+            const v = e[k];
+            if (typeof v === "string" && (v === oldName || keyOf(v) === target)) { e[k] = newName; hits += 1; }
+        });
+        ["loras", "folders"].forEach(k => {
+            const v = e[k];
+            if (Array.isArray(v)) v.forEach(x => Array.isArray(x?.loras) ? x.loras.forEach(fix) : fix(x));
+        });
+    };
+    Array.isArray(obj) ? obj.forEach(fix) : fix(obj);
+    if (!hits) return null;
+    return { text: JSON.stringify(obj), count: hits };
+}
+function mplRewriteWeilinStacks(node, oldName, newName) {
+    if (!node || !oldName || !newName || oldName === newName) return 0;
+    let n = 0;
+    const done = (w, idx) => {
+        if (!w || (w.name !== "lora_str" && w.name !== "temp_lora_str")) return;
+        const val = mplReadWidget(w);
+        if (typeof val !== "string" || !val.trim()) return;
+        const res = mplRewriteLoraStackText(val, oldName, newName);
+        if (!res) return;
+        mplWriteWidget(w, res.text);
+        if (Array.isArray(node.widgets_values) && idx >= 0 && typeof node.widgets_values[idx] === "string") {
+            node.widgets_values[idx] = res.text;
+        }
+        n += res.count;
+    };
+    (node.widgets || []).forEach((w, idx) => done(w, idx));
+    // 控件清单里没实例化出来的槽位
+    if (Array.isArray(node.widgets_values)) {
+        node.widgets_values.forEach((v, idx) => {
+            if (typeof v !== "string" || !v.trim().startsWith("[")) return;
+            const res = mplRewriteLoraStackText(v, oldName, newName);
+            if (res) { node.widgets_values[idx] = res.text; n += res.count; }
+        });
+    }
+    return n;
+}
+
+// WeiLin 节点专用修复：堆字段按结构改（不碰 JSON 文本里的反斜杠），其余文本控件再做普通替换。
+// 通用 mplReplaceNameEverywhere 会把新路径原样塞进 JSON 字符串 → 非法转义 → 下次整堆解析失败。
+function mplFixWeilinNode(node, oldName, newName) {
+    if (!node || !oldName || !newName || oldName === newName) return 0;
+    let n = mplRewriteWeilinStacks(node, oldName, newName);
+    const keyOf = (s) => String(s == null ? "" : s).replace(/\\/g, "/").replace(/\/+/g, "/");
+    const oNorm = keyOf(oldName);
+    (node.widgets || []).forEach((w) => {
+        if (!w || w.name === "lora_str" || w.name === "temp_lora_str") return;
+        if (typeof w.value !== "string" || !w.value) return;
+        const v = w.value;
+        if (v.indexOf(oldName) < 0 && keyOf(v).indexOf(oNorm) < 0) return;
+        const nv = v.split(oldName).join(newName);
+        if (nv !== v) { mplWriteWidget(w, nv); n += 1; }
+    });
+    return n;
+}
+
+function mplFixCanvasRefs(oldName, newName) {
+    const refs = mplCanvasRefsFor(oldName);
+    refs.forEach(({ node, widget }) => {
+        widget.value = newName;
+        try { if (typeof widget.callback === "function") widget.callback(newName); } catch (e) { /* 忽略回调异常 */ }
+        try { if (typeof node.onPropertyChanged === "function") node.onPropertyChanged(widget.name || "", newName); } catch (e) { /* 忽略 */ }
+    });
+    if (refs.length) {
+        try { app.graph.setDirtyCanvas(true, true); } catch (e) { /* 忽略 */ }
+        // 不再请求更新节点定义（那是「更新/已请求更新」通知和整图重建的源头）：
+        // 值已是本机存在的文件，红框由收尾时的 refreshMissingModels(reloadDefs:false) 单独消掉
+    }
+    return refs.length;
+}
+async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
+    // canvasCtx = { count, apply }（由缺失面板调用点提供）：
+    //   count = 当前画布里对 oldName 的官方引用数（it.refs.length，含 LORA串/子图定义）
+    //   apply = async() => 实际修好的处数 —— 走官方 applyRefs + mplAfterRepair 写入链
+    //   （通用 widget.value 扫描在真实图里抓不到 MA LORA串/子图定义里的引用，CDP 实测证实，弃用）
+    // 遮罩
+    document.querySelectorAll(".mpl-refs-overlay").forEach(e => e.remove());
+    const ov = document.createElement("div");
+    ov.className = "mpl-refs-overlay";
+    ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:10040;display:flex;align-items:center;justify-content:center;";
+    const box = document.createElement("div");
+    box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;width:min(720px,92vw);max-height:82vh;overflow:auto;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
+    const h = document.createElement("div");
+    h.textContent = "批量替换引用";
+    h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:8px;color:#f2f3f7;";
+    box.appendChild(h);
+    const sub = document.createElement("div");
+    sub.textContent = "旧名：" + oldName + "\n新名：" + newName;
+    sub.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:10px;white-space:pre-wrap;word-break:break-all;line-height:1.5;";
+    box.appendChild(sub);
+    const list = document.createElement("div");
+    list.style.cssText = "margin:8px 0;min-height:60px;";
+    list.textContent = "正在扫描所有工作流和预设…";
+    list.style.color = "#9aa3b2";
+    box.appendChild(list);
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap;";
+    const cancel = document.createElement("button");
+    cancel.textContent = "取消";
+    cancel.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
+    const go = document.createElement("button");
+    go.textContent = "替换选中项";
+    go.style.cssText = "padding:5px 14px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;cursor:pointer;font-weight:700;";
+    go.disabled = true;
+    row.append(cancel, go);
+    box.appendChild(row);
+    ov.appendChild(box);
+    document.body.appendChild(ov);
+    cancel.onclick = () => ov.remove();
+    ov.addEventListener("click", (e) => { if (e.target === ov) ov.remove(); });
+
+    // 本机补丁：扫描源不止磁盘——当前画布（内存）里的官方引用也要列出来。
+    // 否则磁盘替换完后画布还报错，弹窗却说"找不到"，用户无从下手。
+    const canvasCount = (canvasCtx && typeof canvasCtx.count === "number") ? canvasCtx.count : 0;
+
+    let found = [];
+    let scanFailed = false;
+    try {
+        const resp = await api.fetchApi("/malora/lora/scan_refs", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ names: [oldName] }),
+        });
+        const data = await resp.json();
+        if (!data.success) throw new Error(data.error || "扫描失败");
+        found = data.files || [];
+    } catch (e) {
+        // 磁盘扫描失败不再直接 return：画布条目照样要给（实时性优先）
+        scanFailed = true;
+    }
+    if (canvasCount) {
+        found = found.slice(); // 避免动后端返回的数组
+        found.unshift({
+            label: "当前画布",
+            file: "__canvas__",
+            rel: "画布里的引用（LORA串/子图/节点控件，修复后自动清错误标记并保存工作流）",
+            count: canvasCount,
+            paths: [],
+        });
+    }
+    list.innerHTML = "";
+    if (!found.length) {
+        const none = document.createElement("div");
+        none.textContent = scanFailed
+            ? "扫描失败，且当前画布上没有引用旧名的节点。"
+            : "没有在任何工作流/预设/当前画布里找到这个旧名字的引用（可能已经修好了）。";
+        none.style.cssText = "color:#9aa3b2;" + (scanFailed ? "color:#ff9a9a;" : "");
+        list.appendChild(none);
+        void mplAlert("扫描失败：" + (scanFailed ? "后端接口异常（检查 ComfyUI 是否重启过）" : "无引用"));
+        return;
+    }
+    const head = document.createElement("div");
+    head.textContent = "找到 " + found.reduce((s, f) => s + f.count, 0) + " 处引用，勾选要替换的："
+        + (scanFailed ? "\n⚠ 磁盘扫描失败，下面只列出了画布里的引用。" : "");
+    head.style.cssText = "color:#d8d8de;margin-bottom:6px;white-space:pre-wrap;";
+    list.appendChild(head);
+    found.forEach(f => {
+        const lab = document.createElement("label");
+        lab.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 7px;border-top:1px solid #2a2d38;cursor:pointer;"
+            + (f.file === "__canvas__" ? "background:#1c2740;border-radius:6px;margin-top:4px;" : "");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.dataset.file = f.file;
+        const tx = document.createElement("span");
+        tx.textContent = "[" + f.label + "] " + f.rel + "  (" + f.count + " 处)";
+        tx.style.cssText = (f.file === "__canvas__" ? "color:#9fc0ff;" : "color:#a9f7c3;") + "font-size:12px;word-break:break-all;";
+        lab.append(cb, tx);
+        list.appendChild(lab);
+    });
+    go.disabled = false;
+    go.onclick = async () => {
+        const picked = Array.from(list.querySelectorAll("input[type=checkbox]:checked")).map(cb => cb.dataset.file);
+        if (!picked.length) { void mplAlert("没有勾选任何项"); return; }
+        go.disabled = true;
+        go.textContent = "替换中…";
+        try {
+            // 画布条目：走官方写入链（maItem/widgetObj/JSON堆 三条路径 + 清错误 + 重算缺失 + 保存）
+            const fixCanvas = picked.includes("__canvas__");
+            const files = picked.filter(f => f !== "__canvas__");
+            let data = { success: true, total: 0, changed: [], backup: "" };
+            let canvasFixed = 0;
+            if (files.length) {
+                const resp = await api.fetchApi("/malora/lora/replace_refs", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ pairs: [{ old: oldName, new: newName }], files }),
+                });
+                data = await resp.json();
+                if (!data.success) throw new Error(data.error || "替换失败");
+            }
+            if (fixCanvas && canvasCtx && typeof canvasCtx.apply === "function") {
+                canvasFixed = await canvasCtx.apply();
+            }
+            const bad = (data.changed || []).filter(d => d.error);
+            const ok = (data.changed || []).filter(d => !d.error);
+            let msg = [];
+            if (files.length) {
+                msg.push("磁盘已替换 " + data.total + " 处引用（" + ok.length + " 个文件）。" + (data.backup ? "\n备份在：" + data.backup : ""));
+                if (bad.length) msg.push("失败 " + bad.length + " 个：" + bad.map(b => b.error).join("; "));
+            }
+            if (fixCanvas) {
+                msg.push(canvasFixed
+                    ? "当前画布上的 " + canvasFixed + " 处引用已同步修复，红框会消失，面板会自动重扫。"
+                    : "⚠ 画布条目勾选了但没能写入（值可能只在未实例化的子图定义里）。磁盘文件已替换成功；请点「重新扫描」，若还报缺失，打开那个子图后再对本条执行一次替换。");
+            }
+            void mplAlert(msg.join("\n\n"));
+            ov.remove();
+            if (typeof onDone === "function") onDone(data, canvasFixed);
+        } catch (e) {
+            go.disabled = false;
+            go.textContent = "替换选中项";
+            void mplAlert("替换失败：" + (e.message || e));
+        }
+    };
 }
 function mplFileSimilarity(t, f) {
     if (!t || !f) return 0;
@@ -160,19 +554,33 @@ function mplCollectBestFile(m, tNorm) {
     }));
     return best;
 }
-async function mplSearchLoraCandidates(name, contextFamilies) {
+async function mplSearchLoraCandidates(name, contextFamilies, preArch) {
     const queries = mplLoraSearchQueries(name);
     const tNorm = mplNormFile(mplStripVersion(String(name || "").split(/[/\\]/).pop()));
     // 目标底座家族：文件名里能认出的 + 调用方给的上下文（画布底模 / 导入来源工作流）
     const targetFams = mplBaseFamilies(name);
     (contextFamilies || []).forEach(f => targetFams.add(f));
     const all = new Map();
+    // 本机补丁：放宽回退池——严格结果为 0 时按相似度给前五让用户自己跳转核对（自动化，不让用户手动搜）
+    const loose = new Map();
     const creators = new Set();
     const addModels = (models, tag) => (models || []).forEach(m => {
-        const bf = mplCollectBestFile(m, tNorm);
+        let bf = mplCollectBestFile(m, tNorm);
+        // 标题命中保底：本地名被加过前缀/改过名（尤其是中文抬头）时，文件名可能对不上，
+        // 但模型标题里往往保留着原名主体——标题包含缺失名主体（≥3 字符）就给 70 分入榜
+        try {
+            const tCompact = String(tNorm || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+            const titleCompact = String(m.name || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+            if (tCompact.length >= 3 && titleCompact.indexOf(tCompact) >= 0 && bf.sim < 70) bf.sim = 70;
+        } catch (e) {}
         // 跨底座家族的候选直接丢弃（XL/光辉等同一家族互通；任一方认不出则不拦）
         const candFams = mplBaseFamilies([m.name, bf.baseModel, bf.file, bf.vname, (m.tags || []).join(" ")].join(" "));
-        if (!mplFamiliesCompatible(targetFams, candFams)) return;
+        const famOk = mplFamiliesCompatible(targetFams, candFams);
+        {
+            const prevL = loose.get(m.id);
+            if (!prevL || bf.sim > prevL.sim) loose.set(m.id, { m, bf, crossFamily: !famOk, sim: bf.sim });
+        }
+        if (!famOk) return;
         // 作者反查命中的权重略高，但仍以文件名相似度为主
         const score = bf.sim + (tag && tag !== "search" ? 2 : 0);
         const prev = all.get(m.id);
@@ -196,8 +604,15 @@ async function mplSearchLoraCandidates(name, contextFamilies) {
             });
         }
     });
-    // 单条请求 8 秒超时，别让一个卡住的查询拖死整个面板
-    const fetchQ = async (url) => {
+    // ① 先查 CivArchive（civitaiarchive.com）：它支持按【文件名】检索（C站/RED 只按标题），
+    //    命中同名文件就是 100%，而且它的 sha256 页里带 model_id / model_version_id，
+    //    把域名换成 civitai.red 就是 RED 的模型页，所以命中就直接给候选，后面链路不用再跑。
+    //    该站没有 CORS，只能走本机后端代理（Python 侧要带系统代理，后端已处理）。
+    // 速度：档案站查询和 RED 的「整串名」查询互不依赖，这里同时发出。
+    //    档案站命中就直接返回（RED 那次结果丢弃），没命中时 RED 结果已经在手里，
+    //    不用再等一个往返 —— 总耗时变成两者的较大值，而不是相加。
+    const fetchUrl = async (url) => {
+        // 单条请求 8 秒超时，别让一个卡住的查询拖死整个面板
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
@@ -206,20 +621,136 @@ async function mplSearchLoraCandidates(name, contextFamilies) {
         } catch (e) { return []; }
         finally { clearTimeout(timer); }
     };
-    const batches = await Promise.all(queries.map(q =>
-        fetchQ("https://civitai.red/api/v1/models?query=" + encodeURIComponent(q) + "&limit=10")));
-    batches.forEach(models => {
-        addModels(models, "search");
-        models.forEach(m => { if ((m.creator || {}).username) creators.add(m.creator.username); });
-    });
-    // 作者反查：标题与文件名无关时（HOCF↔Impasto），同作者作品里可能藏着目标文件
+    const fetchModels = (q, limit) =>
+        fetchUrl("https://civitai.red/api/v1/models?query=" + encodeURIComponent(q) + "&limit=" + limit);
+    const fullQuery = String(name || "").split(/[/\\]/).pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "").replace(/[_-]+/g, " ").trim();
+    // preArch：面板已经用批量接口把这一批的档案站结果一次拿回来了，
+    // 这时不再逐条发请求（浏览器对同一主机只有 6 个并发连接，逐条发会被卡成好几批）
+    const hasPre = Array.isArray(preArch);
+    const archiveRowsP = hasPre ? Promise.resolve(preArch) : (async () => {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 18000);
+        try {
+            const r = await fetch("/malora/lora/archive_search", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name, families: Array.from(targetFams) }), signal: ctl.signal,
+            });
+            const j = await r.json();
+            return (j && j.items) || [];
+        } catch (e) { return []; }
+        finally { clearTimeout(timer); }
+    })();
+    // RED 只在「档案站没命中」时才需要；但完全等档案站回来再发，miss 时又要多等一个往返。
+    // 折中：档案站 1.2s 内就命中且非空，就不发 RED（省掉一次无用请求，面板 15 条能少发十几发）；
+    // 超时或空结果立刻发，miss 路径仍然是重叠的。
+    const redFullP = (async () => {
+        if (hasPre && preArch.length) return [];   // 批量结果已有命中，不用打 RED
+        let archItems = null;
+        archiveRowsP.then(v => { archItems = v; });
+        await Promise.race([archiveRowsP, new Promise(r => setTimeout(r, 1200))]);
+        if (archItems && archItems.length) return [];
+        return fetchModels(fullQuery, 100);
+    })();
+    const archiveRows = await archiveRowsP;
+    const archCands = [];
+    for (const a of archiveRows) {
+        // 底座先在名字/底座字段上判一次：同名但底座不同基本不是同一个东西，直接跳过
+        const candFams = mplBaseFamilies([a.name, a.baseModel, a.fileName].join(" "));
+        if (!mplFamiliesCompatible(targetFams, candFams)) continue;
+        archCands.push({
+            id: "ca:" + (a.sha256 || a.fileName), name: a.name || a.fileName,
+            score: a.approx ? 40 : (a.relaxed ? 72 : 102),
+            // 后端给的 sim 已是真实相似度（hex 别名命中会按文件名差异打分），照实用；
+            // 只有在后端确实没给（旧缓存 / 老接口）时才退回近似值——不能给 1，
+            // 否则同一模型的不同版本文件会全标 100%，最像的那条也就看不出来了。
+            sim: Number.isFinite(Number(a.sim))
+                ? Number(a.sim)
+                : (a.approx ? 0.6 : (a.relaxed ? 0.95 : 0.99)),
+            looseMatch: !!a.relaxed, approx: !!a.approx, matchedFile: a.fileName,
+            fileName: a.fileName, versionName: a.versionName || "", versionId: a.versionId,
+            baseModel: a.baseModel, creator: a.username, tag: "archive", archivePage: a.pageUrl || "",
+            type: String(a.type || "LORA").toLowerCase(), mtype: String(a.type || "LORA"),
+            red: a.red || a.pageUrl || "",
+            civitai: String(a.red || "").replace("civitai.red", "civitai.com"),
+            download: a.download || "",
+        });
+    }
+    // 档案站是按文件名检索，同系列/同前缀会返回好几件作品；只给最像的那一条，
+    // 多列几条「长得像但不是同一个模型」的候选容易让人当成不同版本
+    if (archCands.length) {
+        archCands.sort((a, b) => (Number(b.sim) || 0) - (Number(a.sim) || 0));
+        return archCands.slice(0, 1);
+    }
+    // ② 档案站没有精确同名，再走 C站/RED 标题搜索（整串名那次已经在上面并行跑完了）
+    const bestSim = () => Math.max(0, ...Array.from(all.values()).map(x => Number(x.sim) || 0));
+    const absorb = (items) => {
+        addModels(items, "search");
+        items.forEach(m => { if ((m.creator || {}).username) creators.add(m.creator.username); });
+    };
+    absorb(await redFullP);
+    // 关键：limit=10 时热门词（deepseek 这种标题里带它的模型很多）根本轮不到目标模型 ——
+    // 实测同一台机器上 query=deepseek&limit=10/20 都返回不到「Krea2 deepseek 蓝色大肥鱼」，
+    // 拉到 limit=30 才出现。所以「整串名 + 前两个词根」都用 30 条；整串名已并行发过。
+    // 词根查询和「同作者反查」互不依赖，一起发出、谁先回来先吸收（原来是一段一段串行等）。
+    const roots = Array.from(new Set([fullQuery].concat(queries.slice(0, 2)))).filter(Boolean)
+        .filter(q => q !== fullQuery);
+    const rootsP = roots.length
+        ? Promise.all(roots.map(q => fetchModels(q, 100)))
+        : Promise.resolve([]);
     const users = Array.from(creators).slice(0, 3);
-    const alist = await Promise.all(users.map(u =>
-        fetchQ("https://civitai.red/api/v1/models?username=" + encodeURIComponent(u) + "&limit=100&sort=Newest")));
-    alist.forEach(models => addModels(models, "author"));
-    // 只留文件名确实对得上的（相似度门槛），最像的排前面
-    return Array.from(all.values()).sort((a, b) => b.score - a.score)
-        .filter(x => x.score >= 62).slice(0, 6);
+    const authorP = users.length
+        ? Promise.all(users.map(u =>
+            fetchUrl("https://civitai.red/api/v1/models?username=" + encodeURIComponent(u) + "&limit=100&sort=Newest")))
+        : Promise.resolve([]);
+    (await rootsP).forEach(items => absorb(items));
+    // 作者反查：标题与文件名无关时（HOCF↔Impasto），同作者作品里可能藏着目标文件
+    (await authorP).forEach(models => addModels(models, "author"));
+    if (bestSim() < 1) {
+        const rest = queries.slice(2, 8);
+        const packs = await Promise.all(rest.map(q => fetchModels(q, 100)));
+        packs.forEach(items => absorb(items));
+    }
+    // 按相似度百分比排前五；百分比相同的只留分数最高的那条（同百分比重复候选没有意义）
+    const seenPct = new Set();
+    const out = [];
+    Array.from(all.values()).sort((a, b) => b.score - a.score)
+        .filter(x => x.score >= 62)
+        .forEach(x => {
+            const pct = Math.round((x.sim || 0) * 100);
+            if (seenPct.has(pct)) return;
+            seenPct.add(pct);
+            out.push(x);
+        });
+    if (out.length) return out.slice(0, 5);
+    // 本机补丁：严格搜索 0 命中（串作者改过名/加了中文抬头等）→ 自动放宽：
+    // 相似度较高且同底座家族的前五（跨家族/完全不像的不列），标「放宽」让用户自己核对
+    const LOOSE_SIM_FLOOR = 40;
+    const seenPct2 = new Set();
+    const looseOut = [];
+    Array.from(loose.values()).sort((a, b) => b.sim - a.sim).forEach(L => {
+        if (L.crossFamily || L.sim < LOOSE_SIM_FLOOR) return;
+        const bf = L.bf, m = L.m;
+        const versions = Array.isArray(m.modelVersions) ? m.modelVersions : [];
+        const types = versions.map(v => String(v.type || "").toLowerCase());
+        const cand = {
+            id: m.id, name: m.name, score: L.sim,
+            sim: L.sim / 100,
+            matchedFile: bf.file, fileName: bf.file, versionName: bf.vname, versionId: bf.ver,
+            baseModel: bf.baseModel, creator: (m.creator || {}).username, tag: "放宽",
+            type: (bf.vtype || types.find(t => t) || String(m.type || "LoRA")).toLowerCase(),
+            mtype: String(m.type || ""),
+            red: "https://civitai.red/models/" + m.id,
+            civitai: "https://civitai.com/models/" + m.id,
+            download: bf.ver ? ("https://civitai.red/api/download/models/" + bf.ver) : "",
+            looseMatch: true,
+        };
+        const pct = Math.round(cand.sim * 100);
+        if (seenPct2.has(pct)) return;
+        seenPct2.add(pct);
+        looseOut.push(cand);
+    });
+    return looseOut.slice(0, 5);
 }
 
 // 注：曾经试过「C站/RED 没有 100% 时去 CivArchive/抱脸 自动补一条」，
@@ -282,7 +813,7 @@ function mplBuildCandidateRow(c, opts) {
         // 100% 统一金色徽标；不到 100% 用紫色文字（与来源标签的颜色区分）
         ? "flex:0 0 auto;font-weight:800;font-size:12px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:5px;padding:1px 7px;letter-spacing:.3px;box-shadow:0 0 8px rgba(201,162,63,.35);"
         : "flex:0 0 auto;font-weight:700;font-size:12px;color:" + (c && c.error ? "#8b93a3" : "#c6a9ff") + ";";
-    pct.title = c && c.error ? "" : "候选下载文件名与缺失名字的相似度（★ 为最相近）";
+    pct.title = c && c.error ? "" : "候选下载文件名与缺失名字的相似度（按整个文件名逐字比对，只有完全同名才是 100%；★ 为最相近）";
     const title = document.createElement("span");
     title.textContent = c && c.error
         ? ("读取失败: " + c.error)
@@ -290,10 +821,24 @@ function mplBuildCandidateRow(c, opts) {
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:"
         + (c && c.error ? "#ef8a98" : "#c9cbd6") + ";";
     title.title = c && c.error ? String(c.error) : String((c && c.name) || "");
-    // 和「本地匹配」区分：网络候选统一用蓝色标签
+    // 和「本地匹配」区分：网络候选统一用蓝色标签；档案站（CivArchive）命中是文件名维度，单独标金色
     const netTag = document.createElement("span");
-    netTag.textContent = "网络";
-    netTag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#9fc0ff;background:#1c2740;border:1px solid #4a6ca8;border-radius:4px;padding:0 5px;line-height:16px;";
+    const isArchive = !!(c && c.tag === "archive");
+    const isApprox = !!(c && c.approx);
+    if (isApprox) {
+        netTag.textContent = isArchive ? "档案站·近似" : "近似";
+        netTag.title = "精确同名和放宽都没命中，这是按最有辨识度的关键词搜出来的近似项（可能跨底座/不同版本）——只供参考，请点开模型页自己核对";
+        netTag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#b8c4e8;background:#232838;border:1px dashed #5a6a92;border-radius:4px;padding:0 5px;line-height:16px;";
+    } else {
+        if (c && c.looseMatch) {
+            netTag.textContent = "放宽";
+            netTag.title = "严格搜索没有结果，这是自动放宽后相似度较高且同底座家族的候选——仅供参考，请点 RED站/C站 打开模型页自己核对是否同款";
+        } else netTag.title = "";
+        netTag.textContent = isArchive ? (c.looseMatch ? "档案站·放宽" : "档案站") : (c && c.looseMatch ? "放宽" : "网络");
+        netTag.style.cssText = isArchive
+            ? "flex:0 0 auto;font-weight:700;font-size:11px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:4px;padding:0 5px;line-height:16px;"
+            : "flex:0 0 auto;font-weight:700;font-size:11px;color:#9fc0ff;background:#1c2740;border:1px solid #4a6ca8;border-radius:4px;padding:0 5px;line-height:16px;";
+    }
     topLine.append(netTag, pct, title);
     if (!c || c.error) {
         left.appendChild(topLine);
@@ -323,12 +868,17 @@ function mplBuildCandidateRow(c, opts) {
 }
 
 // 下载入口面板里的「本地已有」提示：只显示一条（解析器已限制 ≥70% 才给候选）
-function mplBuildLocalInfoRow(local) {
+function mplBuildLocalInfoRow(local, onFix) {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 0;flex-wrap:wrap;";
     const tag = document.createElement("span");
-    tag.textContent = "本地";
-    tag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:4px;padding:0 5px;line-height:16px;";
+    tag.textContent = local.approxLocal ? "本地近似" : "本地";
+    tag.title = local.approxLocal
+        ? "本机名字最像的文件（词重叠度高，但不是精确同名，也不是自动匹配结果）——自己核对是不是同一个"
+        : "本机已有同名/高相似文件";
+    tag.style.cssText = local.approxLocal
+        ? "flex:0 0 auto;font-weight:700;font-size:11px;color:#9fb8a8;background:#1b2620;border:1px dashed #4e6a58;border-radius:4px;padding:0 5px;line-height:16px;"
+        : "flex:0 0 auto;font-weight:700;font-size:11px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:4px;padding:0 5px;line-height:16px;";
     const simPct = local.exact ? 100 : (Number.isFinite(local.sim) ? Math.round(local.sim * 100) : null);
     const pct = document.createElement("span");
     pct.textContent = simPct === null ? "近似" : (simPct >= 100 ? "100%" : ("★" + simPct + "%"));
@@ -340,7 +890,38 @@ function mplBuildLocalInfoRow(local) {
     txt.style.cssText = "flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a9f7c3;font-size:12px;";
     txt.title = local.name;
     row.append(tag, pct, txt);
+    // 有修复回调（缺失 LoRA 面板）时给一个「本地匹配」按钮：
+    // 把这个缺失名字换成上面的本地文件，权重不动
+    if (typeof onFix === "function") {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "本地匹配";
+        btn.title = local.exact
+            ? "把引用换成这个本地文件（权重不变）"
+            : "这是近似匹配（不是同名文件），改之前请自己确认一下";
+        btn.style.cssText = "flex:0 0 auto;border:1px solid #3ddc84;border-radius:5px;background:#1f3d2b;color:#7dffab;font-size:11.5px;font-weight:700;padding:2px 9px;cursor:pointer;";
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            try { onFix(local.name); } catch (err) { console.warn("[MA Loader] 本地匹配失败:", err); }
+            btn.textContent = "已替换";
+            btn.disabled = true;
+            btn.style.opacity = "0.65";
+            btn.style.cursor = "default";
+        };
+        row.append(btn);
+    }
     return row;
+}
+
+// 近似候选只在「确实什么都没有」时才给：网络已有精确/放宽命中，
+// 或本机已有 ≥70% 的匹配，就把近似那条撤掉——不然它会跟更像的结果并列，反而误导。
+function mplDropApproxWhenBetterCands(cands, local) {
+    const list = cands || [];
+    if (!list.length) return list;
+    const strongLocal = !!(local && (local.exact || (Number.isFinite(local.sim) && local.sim >= 0.7)));
+    const hasRealNet = list.some(c => c && !c.error && !c.approx && mplCandidateSim(c, "") >= 0.7);
+    if (!strongLocal && !hasRealNet) return list;
+    return list.filter(c => !(c && c.approx));
 }
 
 // 加入节点前：有未定位 LoRA 才弹；返回 'links' / 'add' / null(取消)
@@ -609,6 +1190,26 @@ function mplModelKey(name) {
     return String(name || "").replace(/\\/g, "/").trim().toLowerCase();
 }
 
+// 本机补丁（12/03）：找出「同名文件在别的子目录」的情况——别人的工作流目录结构不一样时，
+// 引用里的相对路径对不上本机，但文件其实在（比如 krea2\xxx.safetensors 被写成 vvvv\xxx.safetensors）。
+// 返回本机真实相对路径；一个都对不上时返回 null（那就是真缺失）。
+function mplAltModelPath(name, folder) {
+    const raw = String(name || "").trim();
+    if (!raw) return null;
+    const list = (folder && _mplModelRawCache[folder]) || [];
+    if (!list.length) return null;
+    const key = mplModelKey(raw);
+    if (list.some(n => mplModelKey(n) === key)) return null;      // 精确存在，不算路径问题
+    const base = key.split("/").pop();
+    const cand = list.filter(n => mplModelKey(n).split("/").pop() === base);
+    if (!cand.length) return null;
+    // 有多个同名文件时只给「最可能是它的那个」：优先末级目录名一致的
+    const dir = key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : "";
+    const sameDir = cand.filter(n => mplModelKey(n).slice(0, Math.max(0, mplModelKey(n).lastIndexOf("/"))) === dir);
+    if (sameDir.length === 1) return sameDir[0];
+    return cand.length === 1 ? cand[0] : null;
+}
+
 function mplLooksLikeModelFile(v) {
     return typeof v === "string" && MPL_MODEL_EXT_RE.test(v.trim()) && v.trim().toLowerCase() !== "none";
 }
@@ -707,22 +1308,105 @@ function mplBestLocalMatch(name, rawList, contextFamilies) {
     const list = (rawList || []).filter(Boolean);
     if (!list.length) return null;
     try {
-        const r = mplResolveLoraFileName(w, list, contextFamilies);
+        // 本机补丁：取多个候选（默认 top1，这里要 top5 供面板勾选）
+        const r = mplResolveLoraFileName(w, list, contextFamilies, 5);
         if (r && r.found && !r.fuzzy) {
-            return { name: r.name, sim: 1, exact: true };
+            return { name: r.name, sim: 1, exact: true, all: [{ name: r.name, sim: 1, exact: true }] };
         }
         const cands = (r && r.candidates) || [];
         if (cands.length) {
-            const top = cands[0];
-            return { name: top.name, sim: Math.max(0, Math.min(0.99, top.score)), exact: false, fuzzy: !!(r && r.fuzzy) };
+            const all = cands.map(c => ({ name: c.name, sim: Math.max(0, Math.min(0.99, c.score)), exact: false }));
+            const top = all[0];
+            return { name: top.name, sim: top.sim, exact: false, fuzzy: !!(r && r.fuzzy), all };
         }
         if (r && r.found && r.fuzzy && r.name) {
-            return { name: r.name, sim: null, exact: false, fuzzy: true };
+            return { name: r.name, sim: null, exact: false, fuzzy: true, all: [{ name: r.name, sim: null, exact: false }] };
         }
     } catch (e) {
         console.warn("[MA Loader] 本地匹配失败:", e);
     }
     return null;
+}
+
+// 精度词：只对「底座 / CLIP」做兼容放宽——能跑 fp8 的显卡一定能跑 int8，
+// 反过来 int8 的卡不一定支持 fp8，所以只允许 fp8 → int8 这一个方向。
+const MPL_QUANT_WORDS = new Set([
+    "fp8", "fp8scaled", "fp8e4m3fn", "mxfp8", "nvfp4", "fp4", "fp16", "fp32", "bf16",
+    "int8", "int4", "q8", "q4", "convrot", "scaled", "gguf",
+]);
+function mplQuantOf(name) {
+    const toks = String(name || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "")
+        .replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([0-9])([A-Za-z])/g, "$1 $2")
+        .toLowerCase().split(/[^a-z0-9]+/);
+    const order = [
+        ["mxfp8", "mxfp8"], ["nvfp4", "nvfp4"], ["fp4", "fp4"], ["int4", "int4"],
+        ["fp16", "fp16"], ["bf16", "bf16"], ["fp32", "fp32"],
+        ["int8", "int8"], ["fp8", "fp8"], ["fp8scaled", "fp8"], ["fp8e4m3fn", "fp8"],
+    ];
+    for (const [word, cls] of order) if (toks.includes(word)) return cls;
+    return "";   // scaled / convrot / gguf 只是打包方式，不算精度
+}
+function mplQuantCompatible(target, cand) {
+    if (!target || !cand) return true;             // 任一边没精度词就不限制
+    if (target === cand) return true;
+    // 只放宽「高精度 → int8」：int8 是所有卡都能跑的兜底格式，
+    // fp8 / mxfp8 / nvfp4 这些新格式的卡必然也能跑 int8；反过来不行
+    if (cand === "int8" && (target === "fp8" || target === "mxfp8" || target === "nvfp4")) return true;
+    return false;
+}
+
+// 底座 / CLIP 用的停用词：只去掉发布渠道、后缀这类纯噪音。
+// 注意不能沿用 LoRA 那张表——那张表里有 krea2 / turbo / fp8，底模正是靠这些词区分具体版本的
+// （krea2_turbo_fp8_scaled vs krea2_turbo_nvfp4 全靠 turbo/精度词对齐）。
+const MPL_BASE_GENERIC_WORDS = new Set([
+    "safetensors", "ckpt", "pt", "pth", "bin", "gguf", "model", "base", "the", "and", "for",
+    "official", "comfy", "org", "comfyanonymous", "raw", "lora",
+]);
+// 本地近似：精确匹配 / 同家族匹配都失败时，按词重叠给最像的几个本地文件。
+// 只做「提示」用途（红色名字旁边列出来让你自己看），不会自动替换引用。
+// opts.quantSwap=true（只给底座 / CLIP 模型用）：比词时忽略精度词，并按 fp8≈int8 单向放宽。
+function mplApproxLocalMatches(name, rawList, contextFamilies, n, opts) {
+    const quantSwap = !!(opts && opts.quantSwap);
+    const stem = (v) => String(v || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
+    const stop = quantSwap ? MPL_BASE_GENERIC_WORDS : MPL_GENERIC_LORA_WORDS;
+    const toks = (v) => stem(v)
+        .replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([0-9])([A-Za-z])/g, "$1 $2")
+        .toLowerCase().split(/[^a-z0-9]+/)
+        .filter(t => t.length >= 2 && !stop.has(t));
+    const stripQuant = (set) => {
+        if (!quantSwap) return set;
+        const s = new Set(set);
+        MPL_QUANT_WORDS.forEach(q => s.delete(q));
+        return s;
+    };
+    const tq = quantSwap ? mplQuantOf(name) : "";
+    const tset = stripQuant(new Set(toks(name)));
+    if (!tset.size) return [];
+    // 同身份判定：把精度词、渠道词、打包词都拿掉后，两个名字剩下的词完全一样
+    //（krea2_turbo_fp8_scaled 与 krea2_turbo_int8_convrot 去掉精度后都是 krea2_turbo，
+    //  就是同一个官方底模的不同量化格式）→ 直接算近似，且排最前
+    const identKey = (set) => Array.from(set).sort().join("|");
+    const tkey = quantSwap ? identKey(tset) : "";
+    const tf = contextFamilies && contextFamilies.size ? contextFamilies : null;
+    const out = [];
+    (rawList || []).forEach((f) => {
+        if (!f) return;
+        if (quantSwap && !mplQuantCompatible(tq, mplQuantOf(f))) return;   // int8 想拿 fp8 顶替不算近似
+        const fset = stripQuant(new Set(toks(f)));
+        let shared = 0;
+        fset.forEach(t => { if (tset.has(t)) shared++; });
+        if (!shared) return;
+        const sameIdent = !!(tkey && identKey(fset) === tkey) ? 1 : 0;
+        const fams = mplBaseFamilies(f);
+        const sameFam = (tf && fams.size && Array.from(tf).some(x => fams.has(x))) ? 1 : 0;
+        const dice = (2 * shared) / (tset.size + fset.size);
+        out.push({ name: f, sim: Math.min(0.6, dice), exact: false, approxLocal: true,
+                   _k: [sameIdent, sameFam, shared, dice] });
+    });
+    out.sort((a, b) => b._k[0] - a._k[0] || b._k[1] - a._k[1] || b._k[2] - a._k[2] || b._k[3] - a._k[3]);
+    return out.slice(0, n || 2);
 }
 
 function mplModelMissing(name, set) {
@@ -736,24 +1420,12 @@ function mplModelMissing(name, set) {
     return true;
 }
 
-// ===== 缺失模型「一键修复」的持久化 =====
-// 这套前端没有工作流自动保存接口，改了内存里的值，Ctrl+F5 后会被还原。
-// 所以把「旧名字 → 本地文件」记在 localStorage，下次进页面时如果旧名字仍然缺，就自动再改一遍。
+// ===== 缺失模型「一键修复」记录 =====
+// 只作日志/排查用，不再参与任何自动改写：刷新后不自动重放（用户要求撤销该机制）。
 const MPL_FIXMAP_KEY = "MA_MISSING_FIXMAP";
 
 function mplFixMapLoad() {
     try { return JSON.parse(localStorage.getItem(MPL_FIXMAP_KEY) || "{}") || {}; } catch (e) { return {}; }
-}
-function mplFixMapAdd(oldName, newName) {
-    if (!oldName || !newName || oldName === newName) return;
-    try {
-        const map = mplFixMapLoad();
-        map[String(oldName)] = String(newName);
-        // 只留最近 200 条，别把 localStorage 撑爆
-        const keys = Object.keys(map);
-        if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete map[k]);
-        localStorage.setItem(MPL_FIXMAP_KEY, JSON.stringify(map));
-    } catch (e) {}
 }
 
 // 在节点所有字符串里替换名字（JSON 串按结构改，避免转义错乱）
@@ -831,28 +1503,6 @@ function mplReplaceNameEverywhere(node, oldName, newName) {
         node.widgets_values = fix(node.widgets_values);
     }
     return changed;
-}
-
-// 页面加载后把之前修过的名字再套一遍（只对「旧名字现在确实还缺」的条目动手）
-async function mplReapplySavedFixes() {
-    const map = mplFixMapLoad();
-    const olds = Object.keys(map);
-    if (!olds.length) return;
-    let union = null;
-    try { union = await mplLoadAllModels(); } catch (e) {}
-    if (!union) return;
-    let changed = 0;
-    (app?.graph?._nodes || []).forEach(node => {
-        olds.forEach(oldName => {
-            if (!mplModelMissing(oldName, union)) return;
-            changed += mplReplaceNameEverywhere(node, oldName, map[oldName]);
-        });
-    });
-    if (changed) {
-        try { app?.graph?.setDirtyCanvas?.(true, true); } catch (e) {}
-        try { app?.graph?.change?.(); } catch (e) {}
-        console.log("[MA Loader] 已按上次的一键修复结果自动修正 " + changed + " 处引用");
-    }
 }
 
 function mplNodeHasDownstream(node) {
@@ -938,6 +1588,19 @@ function mplWriteWidget(widget, value) {
     widget.value = value;
 }
 
+// 把「未保存改动」记进前端的工作流草稿（changeTracker）。
+// 这一条是关键：ComfyUI 刷新后能恢复临时工作流，靠的是 activeWorkflow.changeTracker 的
+// canvasState 快照；只改 widget.value 而不 captureCanvasState()，草稿里还是旧值，
+// 刷新就退回修复前——这也是之前「临时工作流修复后失效」的真正原因。
+function mplCaptureDraft() {
+    try {
+        const wf = app?.extensionManager?.workflow?.activeWorkflow;
+        if (wf && wf.changeTracker && typeof wf.changeTracker.captureCanvasState === "function") {
+            wf.changeTracker.captureCanvasState();
+        }
+    } catch (e) { /* 版本没有这个 API 就算了 */ }
+}
+
 function mplCollectCanvasModelRefs(includeMuted) {
     const refs = [];
     const add = (name, kind, node, folder, extra) => {
@@ -965,7 +1628,15 @@ function mplCollectCanvasModelRefs(includeMuted) {
             if (/weilin/i.test(String(node.type || ""))) {
                 const ents = mplWeilinActiveEntries(node);
                 if (ents.length) {
-                    ents.forEach(it => add(it.name, "LoRA", node, "loras", { owner, graph }));
+                    ents.forEach(it => {
+                        // 有些堆只把「不带扩展名的显示名」留在内存里；LoRA 文件在 ComfyUI 里都是 .safetensors，
+                        // 补上扩展名再交给磁盘清单判定，否则会被 add() 的「不是模型文件」过滤掉。
+                        // 注意：这里绝不做「裸名 → 子目录」的自动还原——前缀写错（少 krea2\）本身就是一条坏引用，
+                        // 还原掉就再也报不出来了（ComfyUI 按精确路径取，少前缀运行时就是找不到）。
+                        let nm = String(it.name || "").trim();
+                        if (nm && !mplLooksLikeModelFile(nm)) nm += ".safetensors";
+                        add(nm, "LoRA", node, "loras", { owner, graph });
+                    });
                     return;   // 已按生效清单处理，别再让通用控件扫描把 temp_lora_str 的停用项算进来
                 }
             }
@@ -979,15 +1650,15 @@ function mplCollectCanvasModelRefs(includeMuted) {
                 const value = mplReadWidget(w);
                 const found = mplDeepModelStrings(value, []);
                 if (!found.length) return;
-                const vals = mplWidgetValues(w);
                 const whole = typeof value === "string" ? value.trim() : "";
                 // 只用控件名 + 节点类型判断模型类别，不掺节点标题（标题经常被复制节点后忘了改）
                 const label = [wn, node.type].filter(Boolean).join(" ");
                 let folder = MPL_MODEL_FOLDER_MAP[wn];
                 if (!folder && /^lora_name(_\d+)?$/i.test(wn)) folder = "loras";
                 found.forEach(rawName => {
-                    const file = String(rawName).replace(/\\/g, "/").split("/").pop();
-                    if (vals && (vals.indexOf(rawName) >= 0 || vals.indexOf(file) >= 0)) return; // 下拉清单里就有 = 合法
+                    // 本机补丁（12/03）：以前这里只要「下拉选项里存在这个名字」就判为合法直接跳过，
+                    // 结果修复/重载之后选项表可能比磁盘新或比磁盘旧，真缺的文件反而永远扫不出来。
+                    // 现在一律交给磁盘清单（mplModelMissing）判定，不再信任控件的 options。
                     const kind = folder ? (MPL_FOLDER_KIND[folder] || folder) : mplGuessKind(label, rawName);
                     add(rawName, kind, node, folder || null, {
                         owner, graph, widgetName: wn, widgetObj: w, muted: node.mode === 2 || node.mode === 4 || (owner && (owner.mode === 2 || owner.mode === 4)),
@@ -1006,8 +1677,11 @@ function mplCollectCanvasModelRefs(includeMuted) {
     // 按「模型文件名」去重：同一个文件已经扫到过就不重复列
     const seenNames = new Set(refs.map(r => mplModelKey(r.name)));
     const findLive = (id) => {
+        // 本机补丁（12/02 真机实测）：本版 ComfyUI 节点 id 有 string/number 两种形态，
+        // 严格 === 比对失败 → ref 标成「未能定位节点」(node=null) → 修复写入链全跳过。
+        // 统一转字符串比对。
         let hit = null;
-        allGs.forEach(g => { if (hit) return; try { const n = (g._nodes || []).find(x => x && x.id === id); if (n) hit = n; } catch (e) {} });
+        allGs.forEach(g => { if (hit) return; try { const n = (g._nodes || []).find(x => x && String(x.id) === String(id)); if (n) hit = n; } catch (e) {} });
         return hit;
     };
     const walkNodes = (nodeList, ownerHint) => {
@@ -1031,15 +1705,9 @@ function mplCollectCanvasModelRefs(includeMuted) {
             names.forEach(nm => {
                 const key = mplModelKey(nm);
                 if (seenNames.has(key)) return;
-                // 已实例化的节点：值只要在下拉清单里就是合法的（说明已经修好了），不要再补一条
-                if (live) {
-                    const file = String(nm).replace(/\\/g, "/").split("/").pop();
-                    const okLive = (live.widgets || []).some(w => {
-                        const vals = mplWidgetValues(w);
-                        return vals && (vals.indexOf(nm) >= 0 || vals.indexOf(file) >= 0);
-                    });
-                    if (okLive) return;
-                }
+                // 本机补丁（12/03）：不再用「下拉选项里有这个名字」当合法依据——
+                // 选项表可能比磁盘新（模型被删/改名）或比磁盘旧，都会让真缺失的条目被漏掉。
+                // 真正合法性只由磁盘清单判定（scan 里的 mplModelMissing）。
                 seenNames.add(key);
                 add(nm, mplGuessKind(String(jn.type || ""), nm), live, null, { owner: ownerHint || null });
             });
@@ -1107,7 +1775,12 @@ function mplMissingWinPos() {
 // 调试钩子（控制台排查用）
 try {
     window.__mplMissingDebug = {
-        refs: mplCollectCanvasModelRefs, missing: mplModelMissing, folders: mplLoadModelFolder, reapply: mplReapplySavedFixes,
+        refs: mplCollectCanvasModelRefs, missing: mplModelMissing, folders: mplLoadModelFolder,
+        // 本机补丁（12/02）：画布引用查找/同步修复（批量替换引用用），挂出来供控制台实测
+        canvasRefs: mplCanvasRefsFor, fixCanvas: mplFixCanvasRefs,
+        writeWidget: mplWriteWidget, replaceEverywhere: mplReplaceNameEverywhere,
+        fixRefValueDeep: mplFixRefValueDeep,
+        sweepGraph: mplFixRefSweepGraph,
         // 一键诊断：画布里子图到底长什么样（给用户贴控制台用）
         dump: () => {
             const root = app?.graph;
@@ -1195,17 +1868,30 @@ function mplOpenMissingModelsPanel() {
     const refresh = document.createElement("button");
     refresh.textContent = "重新扫描";
     refresh.style.cssText = "padding:5px 12px;border:1px solid #4a6ca8;border-radius:6px;background:#1c2740;color:#9fc0ff;cursor:pointer;";
+    // 诊断：把扫描口径与每个判定的结果摊开（排查「该报缺失却没报」）
+    const diagBtn = document.createElement("button");
+    diagBtn.type = "button";
+    diagBtn.textContent = "诊断";
+    diagBtn.title = "列出每个模型引用的判定、以及没被计入扫描的模型值（静音/旁路/没接线/占位名）";
+    diagBtn.style.cssText = "padding:5px 12px;border:1px solid #6b5aa8;border-radius:6px;background:#241c40;color:#bda8ff;cursor:pointer;";
     const close = document.createElement("button");
     close.textContent = "关闭";
     close.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
-    close.onclick = () => { saveWin(); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); ov.remove(); };
+    // 本机补丁（12/03）：关窗时把「本地匹配/一键修复」攒下的改动统一收尾一次（有失败项则不落盘）
+    close.onclick = async () => {
+        try { if (pendingFix.refs || pendingFix.errors) await flushPendingFix(); } catch (e) { console.warn("[MA Loader] 收尾失败:", e); }
+        saveWin();
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        ov.remove();
+    };
     const fixAllBtn = document.createElement("button");
     fixAllBtn.type = "button";
     fixAllBtn.textContent = "一键修复引用";
     fixAllBtn.title = "把所有本地有 100% 同名文件的引用一次性换成那个文件";
     fixAllBtn.style.cssText = "margin-right:auto;padding:5px 12px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;font-weight:700;cursor:pointer;";
     fixAllBtn.onclick = () => fixAllLocal();
-    foot.append(fixAllBtn, refresh, close);
+    foot.append(fixAllBtn, diagBtn, refresh, close);
     box.append(head, tabs, list, foot);
     ov.appendChild(box);
     document.body.appendChild(ov);
@@ -1240,7 +1926,7 @@ function mplOpenMissingModelsPanel() {
         sl.textContent = "各站搜索：";
         sl.style.cssText = "color:#8b93a3;font-size:11px;";
         sr.appendChild(sl);
-        const eq = encodeURIComponent(String(rawName || "").replace(/\\/g, "/").split("/").pop());
+        const eq = encodeURIComponent(mplSiteSearchTerm(rawName));
         [
             ["RED/C站", "https://civitai.red/search/models?query=" + eq],
             ["魔塔", "https://www.modelscope.cn/models?name=" + eq],
@@ -1253,12 +1939,45 @@ function mplOpenMissingModelsPanel() {
         return sr;
     };
 
-    const renderCandidateRow = (container, rawName, cand) => {
+    // 每个缺失项从自己的模型目录取本机文件列表（Checkpoint 只跟 Checkpoint 比，UNet 只跟 UNet 比）
+    const localListFor = (it) => {
+        const f = (it && it.refs && it.refs[0] && it.refs[0].folder) || "";
+        return f ? (_mplModelRawCache[f] || []) : (_mplAllModelRaw || []);
+    };
+
+    // 底座 / CLIP 的「本地近似」是常驻的：有没有网络候选都显示，
+    // 只有本机已经匹配上（it.local 有值）时不再画（那些 local 行已经给出结论了）
+    const appendLocalNear = (container, rawName, rawList, kind, localMatched, it) => {
+        const isAdapter = /lora|lycoris|locon|dora/i.test(String(kind || ""));
+        if (isAdapter || localMatched) return;
+        const nm = mplHexAlias(rawName) || rawName;   // 十六进制串先还原成真名再比
+        try {
+            const near = mplApproxLocalMatches(nm, rawList || [], canvasBaseFams, 1, { quantSwap: true });
+            near.forEach(l => container.appendChild(mplBuildLocalInfoRow(l, it ? (name) => {
+                // 近似项也能一键改：临时把它当成「本地候选」，复用同一条修复链
+                it.local = { name, sim: l.sim, exact: false, approxLocal: true, all: [{ name, sim: l.sim, exact: false }] };
+                applyLocalFix(it);
+            } : undefined)));
+        } catch (e) { /* ignore */ }
+    };
+
+    const renderCandidateRow = (container, rawName, cand, noteText, rawList, kind, localMatched, it) => {
+        const isAdapter = /lora|lycoris|locon|dora/i.test(String(kind || ""));
         if (!cand) {
             const none = document.createElement("div");
-            none.textContent = "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
+            none.textContent = noteText || "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
             none.style.cssText = "color:#9aa3b2;font-size:12px;";
             container.appendChild(none);
+            // 本机近似：名字最像的本地文件（只提示，不自动替换）
+            // 底座 / CLIP 允许精度放宽：要 fp8 的卡一定能跑 int8，所以本地 int8 版也算近似
+            try {
+                const nearName = mplHexAlias(rawName) || rawName;
+                const near = mplApproxLocalMatches(nearName, rawList || [], canvasBaseFams, 1, { quantSwap: !isAdapter });
+                near.forEach(l => container.appendChild(mplBuildLocalInfoRow(l, (!isAdapter && it) ? (name) => {
+                    it.local = { name, sim: l.sim, exact: false, approxLocal: true, all: [{ name, sim: l.sim, exact: false }] };
+                    applyLocalFix(it);
+                } : undefined)));
+            } catch (e) { /* ignore */ }
             return;
         }
         container.appendChild(mplBuildCandidateRow(cand, { rawName, star: true }));
@@ -1324,9 +2043,15 @@ function mplOpenMissingModelsPanel() {
                 return;
             }
             // 值藏在 JSON/堆里：整段按结构替换
-            if (r.node) applied += mplReplaceNameEverywhere(r.node, r.name, it.local.name);
+            if (r.node) {
+                // WeiLin 堆走结构化改写（保持 JSON 合法）；其余节点走通用 sweep
+                applied += mplFixWeilinNode(r.node, r.name, it.local.name);
+                if (!/weilin/i.test(String(r.node.type || ""))) {
+                    applied += mplReplaceNameEverywhere(r.node, r.name, it.local.name);
+                }
+            }
         });
-        if (applied) mplFixMapAdd(it.name, it.local.name);
+        if (applied) { /* 不再写 fix map：撤销自动重放机制，记录仅保留历史 */ }
         return applied;
     };
     // 改完要通知前端重算（右上角缺模型的提示才会消失），并让工作流进入「已修改」状态
@@ -1375,28 +2100,70 @@ function mplOpenMissingModelsPanel() {
         await mplRefreshMissingModels();
         touchGraph(nodes);
         await mplPersistWorkflow();
+        mplCaptureDraft();
         try { app?.graph?.change?.(); app?.canvas?.setDirty?.(true, true); } catch (e) {}
     };
-    // 本地候选：直接用本机已有文件替换掉缺失的名字（用户确认像就用这个）
-    const applyLocalFix = (it) => {
-        const applied = applyRefs(it);
+    // 批量修复的延迟收尾：逐个改值时不再每条都「重算缺失 + 保存工作流」——
+    // 15 个条目会存 15 次工作流、弹 15 次完成提示，又慢又吵。改成只在最后统一收尾一次。
+    const pendingFix = { nodes: new Set(), refs: 0, errors: 0 };
+    const flushPendingFix = async () => {
+        const refs = pendingFix.refs, errs = pendingFix.errors, nodes = Array.from(pendingFix.nodes);
+        pendingFix.nodes.clear(); pendingFix.refs = 0; pendingFix.errors = 0;
+        if (!refs) {
+            if (errs) subEl.textContent = "修复没改成（" + errs + " 处节点值改不动），已取消保存，画布保持原样。";
+            return 0;
+        }
+        if (errs) {
+            // 有失败项：只清错误标记，不落盘（避免把「修了一半」写进工作流）
+            (nodes).forEach(mplClearNodeErrors);
+            try { app?.graph?.change?.(); app?.canvas?.setDirty?.(true, true); } catch (e) {}
+            subEl.textContent = "已改好 " + refs + " 处，但有 " + errs + " 处失败，为安全起见没有保存工作流（画布改动仍在，可重试）。";
+            return refs;
+        }
+        await mplAfterRepair(nodes);   // 一次收尾：清错误 → 重算缺失（红框消失）→ 保存工作流
+        mplCaptureDraft();             // 把改动记进浏览器草稿：临时工作流刷新后也能恢复
+        return refs;
+    };
+    // 本机补丁（12/02）：三条修复入口（本地匹配/一键修复/批量替换）统一的完整修复链——
+    // 活引用 → 对象控件深替换 → 官方写入链 → 图级兜底清扫 → 清错误标记 → 重算缺失（红框消失）→ 保存工作流。
+    // applied=0 时绝不保存（防止画布旧名写回磁盘复活）。
+    // opts.defer=true：只改节点值、把收尾留给 flushPendingFix（批量场景用它，省掉 N 次保存/重扫）
+    const fixItemEverywhere = async (it, opts) => {
+        const defer = !!(opts && opts.defer);
+        const refsNow = mplFreshRefsFor(it.name);   // 执行时刻的活引用，不是快照
+        let applied = 0;
+        refsNow.forEach(r => { applied += mplFixRefValueDeep(r, it.name, it.local.name); });
+        applied += applyRefs({ name: it.name, local: it.local, refs: refsNow });
+        applied += mplFixRefSweepGraph(it.name, it.local.name);
+        if (applied > 0) {
+            const nodes = refsNow.map(r => r.node).filter(Boolean);
+            if (defer) {
+                nodes.forEach(n => pendingFix.nodes.add(n));
+                pendingFix.refs += applied;
+            } else {
+                await mplAfterRepair(nodes);
+            }
+        } else {
+            pendingFix.errors += 1;
+        }
+        return applied;
+    };
+const applyLocalFix = async (it) => {
+        // 单个「本地匹配」也走延迟收尾：点一下只改值，关闭面板/点重新扫描时统一保存一次
+        const applied = await fixItemEverywhere(it, { defer: true });
         if (applied) {
             it.local = null;
             it.cand = undefined;
             it._candBox = null;
             const idx = allItems.indexOf(it);
             if (idx >= 0) allItems.splice(idx, 1);
-            touchGraph((it.nodes || []).map(r => r.node).filter(Boolean));
             renderTabs();
             renderList();
-            subEl.textContent = "已把 " + (applied) + " 处指向改成本地文件，还剩 " + allItems.length + " 个缺失模型。";
+            subEl.textContent = "已把 " + (applied) + " 处指向改成本地文件（关闭面板时统一保存），还剩 " + allItems.length + " 个缺失模型。";
         } else {
-            subEl.textContent = "这个节点的值没法直接改（不是普通控件），请手动在节点里选本地同名文件。";
+            subEl.textContent = "这个节点的值没法直接改（不是普通控件），请手动在节点里选本地同名文件，或用「批量替换引用」。";
         }
-    };
-
-    // 一键修复：只处理「模型文件名 100% 一样」的项（只是目录写错/名字带了子目录），和节点标题无关
-    // 名字不一样（只是相似，最高 99%）不自动替换，避免把 kirazuriAnima… 硬配到 anima-base 这类改错
+    }
     const fixAllLocal = async () => {
         if (!allItems.length) { subEl.textContent = "没有缺失模型。"; return; }
         const targets = allItems.filter(it => it.local && it.local.exact);
@@ -1409,21 +2176,32 @@ function mplOpenMissingModelsPanel() {
         }
         const done = [];
         let fixedRefs = 0, failed = 0;
-        targets.forEach(it => {
-            const applied = applyRefs(it);
+        subEl.textContent = "正在批量修复 0/" + targets.length + "…";
+        let i = 0;
+        for (const it of targets) {
+            // 只改节点值（延迟收尾），不再每条都保存+重扫
+            const applied = await fixItemEverywhere(it, { defer: true });
             if (applied) { fixedRefs += applied; done.push(it); } else { failed += 1; }
-        });
+            i += 1;
+            subEl.textContent = "正在批量修复 " + i + "/" + targets.length + "…";
+        }
         allItems = allItems.filter(it => done.indexOf(it) < 0);
-        const ns = done.flatMap(it => (it.nodes || []).flatMap(r => [r.node, r.owner])).filter(Boolean);
-        await mplAfterRepair(ns);
+        // 不在修复过程中做任何重算/保存/节点定义刷新：全部攒着，等「关闭」或「重新扫描」时统一处理一次
         renderTabs();
         renderList();
         const nearLeft = allItems.filter(it => it.local).length;
-        subEl.textContent = "已一键修复 " + done.length + " 个模型（" + fixedRefs + " 处引用）"
+        subEl.textContent = "已改好 " + done.length + " 个模型（" + fixedRefs + " 处引用）"
             + (failed ? "，" + failed + " 个节点改不动请手动处理" : "")
             + "；还剩 " + allItems.length + " 个缺失模型"
-            + (nearLeft ? "，其中 " + nearLeft + " 个是名字相似但不同名，需手动确认" : "") + "。";
-    };
+            + (nearLeft ? "，其中 " + nearLeft + " 个是名字相似但不同名，需手动确认" : "")
+            + "。关闭面板时统一更新（只保存一次、只刷一次节点定义）。";
+    }
+    // 本地候选：直接用本机已有文件替换掉缺失的名字（用户确认像就用这个）
+    ;
+
+    // 一键修复：只处理「模型文件名 100% 一样」的项（只是目录写错/名字带了子目录），和节点标题无关
+    // 名字不一样（只是相似，最高 99%）不自动替换，避免把 kirazuriAnima… 硬配到 anima-base 这类改错
+    ;
 
     const renderLocalRow = (container, it) => {
         if (!it.local) return;
@@ -1440,10 +2218,27 @@ function mplOpenMissingModelsPanel() {
         const localTag = document.createElement("span");
         localTag.textContent = "本地";
         localTag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:4px;padding:0 5px;line-height:16px;";
-        const txt = document.createElement("span");
-        txt.textContent = it.local.name;
-        txt.style.cssText = "flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a9f7c3;font-size:12px;";
-        txt.title = it.local.name;
+        // 本机补丁：多个本地候选时给下拉框，用户勾选哪个作为修复目标（选完直接改 it.local.name 供 applyRefs 用）
+        const allC = (it.local.all && it.local.all.length > 1) ? it.local.all : null;
+        let txt;
+        if (allC) {
+            const sel = document.createElement("select");
+            sel.style.cssText = "flex:1 1 260px;min-width:0;background:#14251c;color:#a9f7c3;border:1px solid #3ddc84;border-radius:4px;font-size:12px;padding:2px 4px;";
+            allC.forEach((c, idx) => {
+                const opt = document.createElement("option");
+                opt.value = c.name;
+                opt.textContent = (idx === 0 ? "★" : "  ") + c.name + (Number.isFinite(c.sim) ? "  [" + Math.round(c.sim * 100) + "%]" : "");
+                sel.appendChild(opt);
+            });
+            sel.onchange = (e) => { e.stopPropagation(); it.local.name = sel.value; it.local.sim = (allC.find(c => c.name === sel.value) || {}).sim; };
+            sel.title = "本机找到多个相似文件，勾选要用来修复的那个（★为最相似）";
+            txt = sel;
+        } else {
+            txt = document.createElement("span");
+            txt.textContent = it.local.name;
+            txt.style.cssText = "flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a9f7c3;font-size:12px;";
+            txt.title = it.local.name;
+        }
         const btn = document.createElement("button");
         btn.type = "button";
         btn.textContent = "本地匹配";
@@ -1454,6 +2249,57 @@ function mplOpenMissingModelsPanel() {
         btn.onclick = (e) => { e.stopPropagation(); applyLocalFix(it); };
         row.append(localTag, pct, txt);
         if ((it.refs || []).some(r => r.maItem || (r.writable && r.widgetObj) || r.node)) row.append(btn);
+        // 本机补丁：无论能否定位节点，都给「批量替换引用」入口（扫所有工作流/预设，勾选后批量改）
+        const refsBtn = document.createElement("button");
+        refsBtn.type = "button";
+        refsBtn.textContent = "批量替换引用";
+        refsBtn.style.cssText = "flex:0 0 auto;border:1px solid #c9a23f;border-radius:5px;background:#332a12;color:#ffd479;font-size:11.5px;font-weight:700;padding:2px 9px;cursor:pointer;";
+        refsBtn.title = "扫描所有工作流和预设里对这个旧名字的引用，列出清单让你勾选后批量替换（自动备份）";
+        refsBtn.onclick = (e) => {
+            e.stopPropagation();
+            // 本机补丁：画布条目走官方写入链——applyRefs 支持 maItem(LORA串)/widgetObj(控件)/
+            // JSON堆 三条写入路径，mplAfterRepair 清错误标记+重算缺失+重绘+保存工作流store。
+            // 关键（CDP 真机实测定案）：it.refs 是「扫描时刻」的快照且不含静音项，rgthree 这类
+            // 控件出现晚/被旁路的引用会漏掉——真机实测 4 条只修掉 2 条。所以 count 和 apply
+            // 都必须【点击/执行时刻重新收集 refs】，绝不用快照。
+            const freshRefs = () => mplFreshRefsFor(it.name);
+            const canvasCtx = {
+                count: freshRefs().length,
+                apply: async () => {
+                    const refsNow = freshRefs();   // 执行时刻的活引用，不是快照
+                    // ① 对象型控件（rgthree Power Lora Loader 等）官方写不进去，先深替换
+                    let applied = 0;
+                    refsNow.forEach(r => { applied += mplFixRefValueDeep(r, it.name, it.local.name); });
+                    // ② 其余走官方写入链（maItem(LORA串)/字符串控件/JSON堆）
+                    applied += applyRefs({ name: it.name, local: it.local, refs: refsNow });
+                    // ③ 图级兜底清扫：不依赖 refs 定位，扫所有活节点的全部值形状——
+                    // 「未能定位节点」(ref.node=null) 的引用靠这一步兜住（真机实测 applied=0 的根因）
+                    applied += mplFixRefSweepGraph(it.name, it.local.name);
+                    // ④ 一处都没修到时绝不保存工作流：画布还留着旧名，落盘会把刚替换好的
+                    // 磁盘文件又写回旧名（替换→复活→再替换的恶性循环根源）
+                    if (applied > 0) {
+                        const nodes = refsNow.map(r => r.node).filter(Boolean);
+                        await mplAfterRepair(nodes);
+                    }
+                    return applied;
+                },
+            };
+            // 不管替换了什么（磁盘/画布），完成后都实时重扫面板（等价自动点「重新扫描」），
+            // 画布上已修好的条目会立刻从面板消失，而不是等用户手动刷
+            const rescanNow = () => {
+                try {
+                    Object.keys(_mplModelListCache).forEach(k => delete _mplModelListCache[k]);
+                    Object.keys(_mplModelRawCache).forEach(k => delete _mplModelRawCache[k]);
+                    _mplAllModelSet = null;
+                    _mplAllModelRaw = [];
+                    _mplFolderNames = null;
+                    allItems = [];
+                    scan();
+                } catch (err) { /* 面板已关闭等情况忽略 */ }
+            };
+            void mplOpenRefsReplacePanel(it.name, it.local.name, () => rescanNow(), canvasCtx);
+        };
+        row.append(refsBtn);
         container.appendChild(row);
     };
 
@@ -1474,6 +2320,8 @@ function mplOpenMissingModelsPanel() {
             nm.textContent = it.name + (it.kind && it.kind !== "LoRA" ? "   [" + it.kind + "]" : "");
             nm.style.cssText = "font-weight:700;color:#ef8a98;margin-bottom:4px;word-break:break-all;";
             g.appendChild(nm);
+            // 路径不对的条目不再单独加黄色提示条（用户要求别多一行说明）：
+            // 它本来就以「本地 100% + 本地匹配」的形式出现在行里，一键修复会一起对齐路径。
             // 用到的节点（点一下定位，不关窗）
             const nd = document.createElement("div");
             nd.style.cssText = "font-size:11.5px;color:#8b93a3;margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;";
@@ -1500,39 +2348,109 @@ function mplOpenMissingModelsPanel() {
             list.appendChild(g);
             it._candBox = candBox;
         });
-        // 复用已算好的结果，没算的去搜（并发 3 个）
-        const queue = shown.filter(it => it.cand !== undefined && it._candBox);
-        queue.forEach(it => { it._candBox.textContent = ""; renderCandidateRow(it._candBox, it.name, it.cand); });
-        const need = shown.filter(it => it.cand === undefined);
+        // 复用已算好的结果，没算的去搜（并发 6 个：单个请求基本是网络等待，放宽能明显缩短整屏耗时）
+        const queue = shown.filter(it => it.cands !== undefined && it._candBox);
+        queue.forEach(it => {
+            it._candBox.textContent = "";
+            const top = (it.cands || []).slice(0, 1);   // 只给最像的那一条网络候选
+            if (top.length) {
+                top.forEach(c => renderCandidateRow(it._candBox, it.name, c, undefined, undefined, it.kind, !!it.local, it));
+                appendLocalNear(it._candBox, it.name, localListFor(it), it.kind, !!it.local, it);
+            } else renderCandidateRow(it._candBox, it.name, null, undefined, localListFor(it), it.kind, false, it);
+        });
+        const need = shown.filter(it => it.cands === undefined);
         if (need.length && !renderList._running) {
             renderList._running = true;
             (async () => {
-                for (let i = 0; i < need.length; i += 3) {
-                    await Promise.all(need.slice(i, i + 3).map(async it => {
-                        try {
-                            // 非 LoRA 的类型只认同类模型（C站模型页类型），避免拿 LoRA 结果冒充
-                            const wantTypes = { LoRA: ["lora", "locon", "dora"], Checkpoint: ["checkpoint"],
-                                                UNet: ["checkpoint", "unet"], ControlNet: ["controlnet"],
-                                                "放大模型": ["upscale"], Style: ["style"] }[it.kind] || [];
-                            if (!wantTypes.length) { it.cand = null; return; }
-                            const cands = (await mplSearchLoraCandidates(it.name, canvasBaseFams) || []).filter(c => !c.error);
-                            const hit = cands.find(c => wantTypes.some(t =>
-                                String(c.type || "").toLowerCase().includes(t) ||
-                                String(c.mtype || "").toLowerCase().includes(t)));
-                            it.cand = hit || null; // 只取 1 条
-                        } catch (e) { it.cand = null; }
-                    }));
-                }
+                // 逐条渲染：某一条搜完就立刻填它自己的候选框，不再等同一批里最慢的那条
+                // （原来按 6 个一批 Promise.all 完再整体刷新，整批要等最慢的一个）
+                const fill = (it) => {
+                    const box = it._candBox;
+                    if (!box) return;
+                    box.textContent = "";
+                    const top = (it.cands || []).slice(0, 1);   // 只给最像的那一条网络候选
+                    if (top.length) {
+                        top.forEach(c => renderCandidateRow(box, it.name, c, undefined, undefined, it.kind, !!it.local, it));
+                        appendLocalNear(box, it.name, localListFor(it), it.kind, !!it.local, it);
+                    } else renderCandidateRow(box, it.name, null, it._quotaHint, localListFor(it), it.kind, false, it);
+                };
+                const searchOne = async (it, preArch) => {
+                    try {
+                        // 非 LoRA 的类型只认同类模型（C站模型页类型），避免拿 LoRA 结果冒充
+                        const wantTypes = { LoRA: ["lora", "locon", "dora"], Checkpoint: ["checkpoint"],
+                                            UNet: ["checkpoint", "unet"], ControlNet: ["controlnet"],
+                                            "放大模型": ["upscale"], Style: ["style"] }[it.kind] || [];
+                        if (!wantTypes.length) { it.cands = []; return; }
+                        const list = (await mplSearchLoraCandidates(mplHexAlias(it.name) || it.name, canvasBaseFams, preArch) || []).filter(c => !c.error);
+                        // 每个缺失项只留最像的那一条：同系列/相近名字的其它候选一律不列，
+                        // 否则几条 60% 上下的「长得像」会让人误以为是同一模型的不同版本
+                        const filtered = list.filter(c => wantTypes.some(t =>
+                            String(c.type || "").toLowerCase().includes(t) ||
+                            String(c.mtype || "").toLowerCase().includes(t)))
+                            .sort((a, b) => mplCandidateSim(b, it.name) - mplCandidateSim(a, it.name));
+                        it.cands = mplDropApproxWhenBetterCands(filtered.slice(0, 1), it.local);
+                    } catch (e) { it.cands = []; }
+                    finally { fill(it); }
+                };
+                // 档案站这一批一次取回：浏览器对同一主机（127.0.0.1:8188）只有 6 个并发连接，
+                // 逐条发会被卡成 15/6≈3 批，每批 ~3s 就是 9s 的来源；批量接口里本机线程池并发查，
+                // 15 条 ≈ 单条耗时（一次往返）。RED 兜底仍是逐条发。
+                let batch = {};
+                let batchQuota = null;
+                try {
+                    const ctl = new AbortController();
+                    const timer = setTimeout(() => ctl.abort(), 25000);
+                    const r = await fetch("/malora/lora/archive_search_batch", {
+                        method: "POST", headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            names: need.map(it => it.name),
+                            families: Array.from(canvasBaseFams || []),
+                        }),
+                        signal: ctl.signal,
+                    });
+                    const j = await r.json();
+                    batch = (j && j.items) || {};
+                    batchQuota = (j && j.quota) || null;
+                    clearTimeout(timer);
+                } catch (e) { batch = {}; }
+                let cursor = 0;
+                const worker = async () => {
+                    while (cursor < need.length) {
+                        const it = need[cursor++];
+                        const pre = Array.isArray(batch[it.name]) ? batch[it.name] : undefined;
+                        // 档案站配额打满时不能把「没查成」说成「没这个模型」：
+                        // 队列照走 RED 兜底，空结果处标注真实原因
+                        if (pre && !pre.length && batchQuota && batchQuota.blocked) {
+                            const mins = Math.max(1, Math.round((batchQuota.waitSec || 0) / 60));
+                            it._quotaHint = `档案站接口配额已满（约 ${mins} 分钟后恢复），本条只查了 RED`;
+                        }
+                        await searchOne(it, pre);
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(12, need.length) }, worker));
                 renderList._running = false;
-                renderList();
             })();
         }
+    };
+
+    // 面板抬头always带一行扫描统计：出问题时光看截图就能判断是「引用没扫到」还是「判定/候选出错」
+    const mplScanStatText = (refCount) => {
+        try {
+            const d = window.__mplScanDebug || {};
+            const g = d.graphs != null ? d.graphs : mplAllGraphs().length;
+            return "　·　扫描：图 " + g + " / 引用 " + (refCount || 0) + " / 命中缺失 " + allItems.length;
+        } catch (e) { return ""; }
     };
 
     const scan = async () => {
         subEl.textContent = "正在扫描画布…";
         list.innerHTML = "";
         refresh.disabled = true;
+        // 先把 loras 清单拉到（cookie 里有缓存时 0 次请求）：WeiLin 堆里只留裸名时要靠它还原真实路径
+        try { await mplLoadModelFolder("loras"); } catch (e) {}
+        // 每次打开面板先把旧的修复映射重放一遍：刷新后没落盘的临时工作流也能恢复到修好的状态
+        // （force：面板是用户主动打开的，这里重放是可见的；页面加载时的自动重放受开关控制）
+        // 打开面板时不再重放任何历史修复：修复只由用户当次操作触发
         const refs = mplCollectCanvasModelRefs(false);
         // 画布底模家族：从 checkpoint / UNet 加载器推断，用来筛掉跨家族的本地/下载候选
         const baseFams = canvasBaseFams = new Set();
@@ -1553,29 +2471,103 @@ function mplOpenMissingModelsPanel() {
             const key = r.kind + "|" + mplModelKey(r.name);
             if (!groups.has(key)) {
                 const rawList = r.folder ? (_mplModelRawCache[r.folder] || []) : _mplAllModelRaw;
+                // 同名文件在别的子目录里 → 不是缺文件，是「路径不对」（别人工作流的目录结构不同）
+                const altPath = mplAltModelPath(r.name, r.folder);
+                let local = mplBestLocalMatch(r.name, rawList, baseFams);
+                if (altPath && (!local || !local.exact)) {
+                    // 有确切同名文件就直接当 100% 本地匹配，让「本地匹配/一键修复」能一键把路径对齐
+                    local = { name: altPath, sim: 1, exact: true, all: [{ name: altPath, sim: 1 }] };
+                }
                 groups.set(key, {
                     name: r.name, kind: r.kind, nodes: [], refs: [], cand: undefined,
-                    local: mplBestLocalMatch(r.name, rawList, baseFams),
+                    local, altPath, pathBroken: !!altPath,
                 });
             }
             const g = groups.get(key);
             if (!g.nodes.some(x => x.node === r.node && x.owner === (r.owner || null))) g.nodes.push(r);
             g.refs.push(r);
         });
-        allItems = [...groups.values()].sort((a, b) => {
+        const sortItems = (a, b) => {
             const ka = MPL_KIND_ORDER.indexOf(a.kind), kb = MPL_KIND_ORDER.indexOf(b.kind);
             return (ka < 0 ? 99 : ka) - (kb < 0 ? 99 : kb) || a.name.localeCompare(b.name);
-        });
+        };
+        allItems = [...groups.values()].sort(sortItems);
+        // 双保险（12/03 实测：画布扫描只认出 1 个，ComfyUI 顶栏却报 8 个问题）：
+        // 官方缺失清单永远合并进来，不再只在「自己扫到 0 个」时才用。
+        // 我们自己的 refs 收集依赖节点是否接线/控件值形状，容易整类漏掉（如成排的 LoraLoaderModelOnly）；
+        // 官方那份是驱动红框的，权威性更高，直接当补充来源。
+        let officialNote = "";
+        window.__mplScanDebug = { graphs: mplAllGraphs().length, refs: refs.length, itemsByRefs: allItems.length };
+        try {
+            const res = typeof app?.refreshMissingModels === "function"
+                ? await app.refreshMissingModels({ reloadDefs: false, silent: true })
+                : null;
+            const cands = (res && Array.isArray(res.confirmedCandidates) ? res.confirmedCandidates : [])
+                .filter(c => c && c.isMissing === true && c.name && mplLooksLikeModelFile(c.name));
+            const findNode = (id) => {
+                let hit = null;
+                mplAllGraphs().forEach(g => { (g?._nodes || []).forEach(n => { if (!hit && String(n.id) === String(id)) hit = n; }); });
+                return hit;
+            };
+            let added = 0;
+            // 同一份模型在两个来源里 kind 可能不一样（自己按控件猜成 UNet、官方按节点类型给 UNet），
+            // 分组键里带 kind 会导致同一个文件重复两行 → 先按「模型名」查重
+            const byName = new Map();
+            groups.forEach(g => { const k = mplModelKey(g.name); if (k && !byName.has(k)) byName.set(k, g); });
+            cands.forEach(c => {
+                const nk = mplModelKey(c.name);
+                const exist = byName.get(nk);
+                if (exist) {
+                    // 已有行：只补节点/引用，不再新建分组
+                    const node = findNode(c.nodeId);
+                    if (node && !exist.nodes.some(x => x.node === node)) {
+                        exist.nodes.push({ node, owner: null });
+                        exist.refs.push({ node, folder: MPL_MODEL_FOLDER_MAP[c.widgetName] || null, kind: exist.kind, name: c.name, official: true });
+                    }
+                    return;
+                }
+                const key = "Model|" + nk;
+                if (groups.has(key)) return;
+                const node = findNode(c.nodeId);
+                const folder = MPL_MODEL_FOLDER_MAP[c.widgetName] || null;
+                const rawList = folder ? (_mplModelRawCache[folder] || []) : _mplAllModelRaw;
+                const altPath = folder ? mplAltModelPath(c.name, folder) : null;
+                const kind = mplGuessKind([c.widgetName, c.nodeType].filter(Boolean).join(" "), c.name);
+                let local = mplBestLocalMatch(c.name, rawList, baseFams);
+                if (altPath && (!local || !local.exact)) {
+                    local = { name: altPath, sim: 1, exact: true, all: [{ name: altPath, sim: 1 }] };
+                }
+                const g = {
+                    name: c.name,
+                    kind,
+                    nodes: node ? [{ node, owner: null }] : [],
+                    refs: node ? [{ node, folder, kind, name: c.name, official: true }] : [],
+                    cand: undefined,
+                    local, altPath, pathBroken: !!altPath,
+                };
+                groups.set(key, g);
+                byName.set(nk, g);
+                added += 1;
+            });
+            if (added) {
+                allItems = [...groups.values()].sort(sortItems);
+                officialNote = "（其中 " + added + " 个是画布扫描没算到、从 ComfyUI 官方缺失清单补进来的，同样可一键修复）";
+            }
+            window.__mplScanDebug.officialMissing = cands.length;
+            window.__mplScanDebug.officialAdded = added;
+        } catch (e) { console.warn("[MA Loader] 官方缺失清单核对失败:", e); }
         const scopeNote = "只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）";
         subEl.textContent = allItems.length
-            ? "画布上缺 " + allItems.length + " 个模型（" + scopeNote + "）。每个只给 1 条候选。"
-            : "画布上没有缺失的模型 🎉";
+            ? "画布上缺 " + allItems.length + " 个模型（" + scopeNote + "）。每个只给 1 条候选。" + officialNote + mplScanStatText(refs.length)
+            : "画布上没有缺失的模型 🎉（本次扫到 " + refs.length + " 个模型引用；若你确认还缺，点「重新扫描」或按 Ctrl+F5 再试）" + mplScanStatText(refs.length);
         refresh.disabled = false;
         renderTabs();
         renderList();
     };
 
-    refresh.onclick = () => {
+    refresh.onclick = async () => {
+        // 重扫前先把「本地匹配」攒下的改动收尾，否则重扫会把未保存的改动直接冲掉
+        try { if (pendingFix.refs || pendingFix.errors) await flushPendingFix(); } catch (e) { console.warn("[MA Loader] 收尾失败:", e); }
         Object.keys(_mplModelListCache).forEach(k => delete _mplModelListCache[k]);
         Object.keys(_mplModelRawCache).forEach(k => delete _mplModelRawCache[k]);
         _mplAllModelSet = null;
@@ -1583,6 +2575,54 @@ function mplOpenMissingModelsPanel() {
         _mplFolderNames = null;
         allItems = [];
         scan();
+    };
+    // 诊断：把扫描口径、每个引用的判定、以及「没被计入」的模型值全摊开
+    diagBtn.onclick = async () => {
+        subEl.textContent = "正在诊断…";
+        const out = [];
+        const graphs = mplAllGraphs();
+        let nodeTotal = 0, nodeLinked = 0;
+        graphs.forEach(g => { (g?._nodes || []).forEach(n => { nodeTotal++; if (mplNodeLinked(n, false)) nodeLinked++; }); });
+        const refs = mplCollectCanvasModelRefs(false);
+        const folders = [...new Set(refs.filter(r => r.folder).map(r => r.folder))];
+        let union = null;
+        try { union = await mplLoadAllModels(); } catch (e) {}
+        try { await mplLoadModelFolder("loras"); } catch (e) {}
+        const sets = {};
+        await Promise.all(folders.map(async f => { sets[f] = await mplLoadModelFolder(f); }));
+        out.push("图 " + graphs.length + "个 / 节点 " + nodeTotal + " / 计入运行 " + nodeLinked + " / 模型引用 " + refs.length);
+        refs.forEach(r => {
+            const set = r.folder ? sets[r.folder] : union;
+            const alt = set ? mplAltModelPath(r.name, r.folder) : null;
+            const miss = !set ? "无清单"
+                : alt ? ("路径≠→" + alt)
+                : (mplModelMissing(r.name, set) ? "缺★" : "有");
+            out.push("[" + miss + "] " + r.kind + " · " + (r.folder || "?") + " · " + r.name + " · 清单" + (set ? set.size : 0));
+        });
+        const seen = new Set(refs.map(r => (r.node ? String(r.node.id) : "?") + "|" + mplModelKey(r.name)));
+        graphs.forEach(g => (g?._nodes || []).forEach(n => {
+            (n.widgets || []).forEach(w => {
+                mplDeepModelStrings(mplReadWidget(w), []).forEach(nm => {
+                    if (!mplLooksLikeModelFile(nm)) return;
+                    if (seen.has(String(n.id) + "|" + mplModelKey(nm))) return;
+                    out.push("[没计入] " + n.type + "#" + n.id + " · " + (w.name || "?") + " · " + nm
+                        + " · mode=" + n.mode + " linked=" + mplNodeLinked(n, false));
+                });
+            });
+            if (!(n.widgets || []).length && Array.isArray(n.widgets_values)) {
+                mplDeepModelStrings(n.widgets_values, []).forEach(nm => {
+                    if (!mplLooksLikeModelFile(nm)) return;
+                    if (seen.has(String(n.id) + "|" + mplModelKey(nm))) return;
+                    out.push("[没计入·values] " + n.type + "#" + n.id + " · " + nm + " · mode=" + n.mode + " linked=" + mplNodeLinked(n, false));
+                });
+            }
+        }));
+        list.innerHTML = "";
+        const pre = document.createElement("pre");
+        pre.style.cssText = "margin:0;white-space:pre-wrap;word-break:break-all;font:11.5px/1.55 ui-monospace,Consolas,monospace;color:#c8cad6;";
+        pre.textContent = out.join("\n");
+        list.appendChild(pre);
+        subEl.textContent = "诊断完成：共 " + out.length + " 行（★=判定缺失）。截图或复制这些行发我。";
     };
     scan();
 }
@@ -1756,7 +2796,11 @@ function mplShowManagerSettings() {
     closeBtn.type = "button";
     closeBtn.textContent = "关闭";
     closeBtn.style.cssText = "padding:7px 16px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#c8cad6;font-size:12.5px;cursor:pointer;";
-    closeBtn.onclick = () => overlay.remove();
+    closeBtn.onclick = async () => {
+        // 关窗前把「本地匹配」攒下的改动一次性收尾（只保存一次）；有失败项就不落盘
+        try { if (pendingFix.refs || pendingFix.errors) await flushPendingFix(); } catch (e) { console.warn("[MA Loader] 收尾失败:", e); }
+        overlay.remove();
+    };
     foot.appendChild(closeBtn);
 
     box.appendChild(head);
@@ -3007,8 +4051,50 @@ function mplLoraTokenScore(tokens, compact) {
     };
 }
 
-function mplResolveLoraFileName(raw, options, contextFamilies) {
-    const wanted = String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+// 下载器（迅雷之类）把中文文件名写成 UTF-8 十六进制串，ASCII 部分保持原样：
+//   E794B5E5BDB1E5B883E5B180E9.ZjWx.safetensors  →  电影布局
+//   E38090KREA2E6B7B7E59088…E883.ZDXH            →  【KREA2混合风格】朦
+// 每个中文 = 3 字节 = 6 位 hex，夹着的 ASCII（KREA2 等）原样保留。
+// 这种名字在本地和站上都永远匹配不到，解码后拿真名去匹配才对得上。
+function mplHexAlias(raw) {
+    const name = String(raw || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
+    const isCJK = (ch) => {
+        const o = ch.codePointAt(0);
+        return (o >= 0x4e00 && o <= 0x9fff) || (o >= 0x3000 && o <= 0x303f) || (o >= 0xff00 && o <= 0xffef);
+    };
+    const dec = new TextDecoder("utf-8", { fatal: true }); // strict：3 字节必须完整合法
+    const out = [];
+    let i = 0;
+    while (i < name.length) {
+        const seg = name.substr(i, 6);
+        if (/^[0-9A-Fa-f]{6}$/.test(seg)) {
+            try {
+                const bytes = new Uint8Array(3);
+                for (let k = 0; k < 3; k++) bytes[k] = parseInt(seg.substr(k * 2, 2), 16);
+                const ch = dec.decode(bytes);
+                if ([...ch].length === 1 && isCJK(ch)) {
+                    out.push(ch);
+                    i += 6;
+                    continue;
+                }
+            } catch (e) { /* 不是完整中文的 3 字节，当普通字符 */ }
+        }
+        out.push(name[i]);
+        i += 1;
+    }
+    let text = out.join("");
+    // 没解出中文就返回空（普通英文文件名 / 哈希不误伤）
+    if (![...text].some(isCJK)) return "";
+    // 剥掉尾部残留：下载器随机后缀（.ZDXH / .ZjWx）和截断的半截 hex
+    text = text.replace(/\.[A-Za-z0-9]+$/, "").replace(/[0-9A-Fa-f]{1,6}$/, "");
+    return text.trim();
+}
+
+function mplResolveLoraFileName(raw, options, contextFamilies, candLimit) {
+    let wanted = String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    const hexAlias = mplHexAlias(wanted);
+    if (hexAlias) wanted = hexAlias;   // 十六进制串还原成中文真名再匹配
     if (!wanted) return { name: "", found: false };
     const norm = (s) => String(s || "").replace(/\\/g, "/").replace(/^\.\//, "")
         .toLowerCase().replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
@@ -3021,6 +4107,11 @@ function mplResolveLoraFileName(raw, options, contextFamilies) {
     if (Array.isArray(list) && list.length) {
         const exact = list.find(f => norm(f) === target);
         if (exact) return { name: exact, found: true };
+        // 十六进制改名只解出了原名的一段（电影布局 ← E794B5…），本地真名里包含它就认
+        if (hexAlias) {
+            const inc = list.find(f => norm(f).includes(hexAlias.toLowerCase()));
+            if (inc) return { name: inc, found: true };
+        }
         // 同名文件可能在多个子目录：优先与引用同一目录的，其次同底座家族，最后取路径最短
         const byBaseHits = list.filter(f => norm(f).split("/").pop() === base);
         if (byBaseHits.length) {
@@ -3095,9 +4186,9 @@ function mplResolveLoraFileName(raw, options, contextFamilies) {
                 || (best.hits >= 2 && best.score >= 0.5)
                 || (best.hits === 1 && best.digitHit && targetTokens.length <= 2);
             if (auto) {
-                return { name: best.name, found: true, fuzzy: true, candidates: topCandidates(1) };
+                return { name: best.name, found: true, fuzzy: true, candidates: topCandidates(candLimit || 1) };
             }
-            return { name: wanted, found: false, candidates: topCandidates(1) };
+            return { name: wanted, found: false, candidates: topCandidates(candLimit || 1) };
         }
     }
     return { name: wanted, found: false };
@@ -3109,7 +4200,26 @@ function mplParseLoraString(text, options, families) {
     const seen = new Set();
     const clampW = (v) => Math.max(-10, Math.min(10, Math.round(v * 100) / 100));
     const push = (rawName, rawW, rawC) => {
-        const resolved = mplResolveLoraFileName(rawName, options, families);
+        let resolved = mplResolveLoraFileName(rawName, options, families);
+        // 占位名（-- preview 这类）：画布上同一条目的真名在 display_name 里，用真名再解析一次，
+        // 解析不到本地文件也至少显示真名，别把「--preview」当成模型名
+        if (!resolved.found && mplLooksLikePlaceholderLora(rawName)) {
+            let alias = null;
+            try { alias = mplCanvasLoraAliases().get(mplNormalizeLoraName(rawName)) || null; } catch (e) { alias = null; }
+            if (!alias) {
+                // 路径里的名字是占位，但目录名可能不是：拿目录 + 真名的组合再试（Krea2专用/xxx）
+                alias = null;
+            }
+            if (alias) {
+                const r2 = mplResolveLoraFileName(alias, options, families);
+                resolved = {
+                    name: (r2 && r2.found && r2.name) ? r2.name : alias,
+                    found: !!(r2 && r2.found),
+                    fuzzy: !!(r2 && r2.fuzzy),
+                    candidates: (r2 && r2.candidates) || [],
+                };
+            }
+        }
         const key = resolved.name.toLowerCase();
         if (!resolved.name || seen.has(key)) return;
         seen.add(key);
@@ -3184,7 +4294,18 @@ function mplLoraSlotOn(obj) {
 function mplLoraEntryFromObject(obj) {
     if (!obj || typeof obj !== "object") return null;
     // WeiLin 堆的 lora 是带扩展名的完整路径，name 只是去扩展名的显示名，优先用 lora
-    const rawName = obj.lora || obj.lora_name || obj.loraName || obj.name;
+    // 本机补丁（12/03）：节点实例化后，控件内存里可能只剩 {name:"…"（不带扩展名）} 这一份，
+    // 这时要回头找带扩展名的字段（display_name / lora），否则整条 LoRA 引用会被「不是模型文件」过滤掉，
+    // 表现就是「缺失面板一个 LoRA 都扫不出来」。
+    const fileField = obj.lora || obj.lora_name || obj.loraName;
+    let rawName = fileField;
+    if (!(typeof rawName === "string" && mplLooksLikeModelFile(rawName.trim()))) {
+        rawName = ["display_name", "displayName", "lora", "lora_name", "loraName", "name"]
+            .map(k => obj[k])
+            .find(v => typeof v === "string" && mplLooksLikeModelFile(v.trim()))
+            || fileField
+            || obj.name;
+    }
     if (!mplIsRealLoraName(rawName)) return null;
     if (!mplLoraSlotOn(obj)) return null;
     const weight = mplNumOrNull(obj.strength_model != null ? obj.strength_model
@@ -3250,11 +4371,37 @@ function mplLorasFromHashesText(text) {
     return out;
 }
 
+// 宽松 JSON 解析：WeiLin 堆的字符串里常出现 `krea2\xxx` 这种「单个反斜杠」的非法转义
+// （官方 replace 直接往 JSON 文本里塞新名字就会这样），严格 JSON.parse 会整段报错、
+// 结果就是一整堆 LoRA 从面板里凭空消失。这里把非法反斜杠补成合法转义再解析。
+function mplFixJsonEscapes(s) {
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c !== "\\") { out += c; continue; }
+        const nx = s[i + 1];
+        if (nx === undefined) { out += "\\\\"; continue; }
+        if (nx === "\\" || nx === '"' || nx === "/" || nx === "b" || nx === "f" || nx === "n" || nx === "r" || nx === "t") {
+            out += c + nx; i++; continue;
+        }
+        if (nx === "u" && /^[0-9a-fA-F]{4}$/.test(s.substr(i + 2, 4))) { out += c + nx; i++; continue; }
+        out += "\\\\";   // krea2\(Krea 2)… 这种单反斜杠非法转义补成 \\
+    }
+    return out;
+}
+function mplParseLoose(s) {
+    if (typeof s !== "string" || !s.trim()) return null;
+    try { return JSON.parse(s); } catch (e) { /* 继续尝试修复 */ }
+    try { return JSON.parse(mplFixJsonEscapes(s)); } catch (e) { /* 兜底返回 null */ }
+    return null;
+}
+
 function mplLoraStackEntries(value, sink) {
     if (typeof value === "string") {
         const s = value.trim();
         if (!s.startsWith("[") && !s.startsWith("{")) return;
-        try { value = JSON.parse(s); } catch (e) { return; }
+        value = mplParseLoose(s);
+        if (!value) return;
     }
     if (Array.isArray(value)) {
         value.forEach((item) => { const e = mplLoraEntryFromObject(item); if (e) sink(e); });
@@ -3270,6 +4417,35 @@ function mplLoraStackEntries(value, sink) {
     if (Array.isArray(value.loras)) mplLoraStackEntries(value.loras, sink);
 }
 
+// 占位名 → 真实名 的别名表：WeiLin 堆里偶尔把 lora 字段写成「-- preview.safetensors」这种
+// 占位路径，真正的模型名存在 display_name 里（列表里显示成「MGWR: M87 - v1.0」那种）。
+// 导入 LORA 串时靠它把占位名换回真名，否则面板里只能看到一个没信息量的 " --preview"。
+let MPL_CANVAS_ALIAS_CACHE = null;
+function mplCanvasLoraAliases() {
+    if (MPL_CANVAS_ALIAS_CACHE) return MPL_CANVAS_ALIAS_CACHE;
+    const map = new Map();
+    try {
+        mplAllGraphs().forEach(g => {
+            (g?._nodes || []).forEach(n => {
+                if (!/weilin/i.test(String(n?.type || ""))) return;
+                (mplWeilinActiveEntries(n) || []).forEach(e => {
+                    const alias = (e.alt || []).map(a => String(a || "").trim())
+                        .find(a => a && !/^--/.test(a) && !mplLooksLikePlaceholderLora(a));
+                    if (!alias) return;
+                    const key = mplNormalizeLoraName(e.name);
+                    if (key && !map.has(key)) map.set(key, alias);
+                });
+            });
+        });
+    } catch (e) { /* 画布还没准备好就算了 */ }
+    MPL_CANVAS_ALIAS_CACHE = map;
+    return map;
+}
+function mplLooksLikePlaceholderLora(name) {
+    const base = String(name || "").replace(/\\/g, "/").split("/").pop().replace(MPL_LORA_FILE_RE, "").trim();
+    return /^-+$/.test(base) || /^-+\s*preview$/i.test(base) || /^preview$/i.test(base);
+}
+
 // WeiLin 堆：lora_str 是真正生效的清单，temp_lora_str 是编辑器里的完整堆（hidden=true = 没启用）。
 // 两个字段谁在前会随前端版本/序列化顺序变化，所以不按位置挑，统一解析后只留启用项并去重。
 function mplWeilinActiveEntries(node) {
@@ -3282,11 +4458,15 @@ function mplWeilinActiveEntries(node) {
         foundNamed = true;
         mplLoraStackEntries(mplReadWidget(w), (e) => parsed.push(e));
     });
-    if (!foundNamed) {
-        // 控件还没实例化（序列化补扫）时退回 widgets_values
+    // 本机补丁（12/03）：控件的实时对象可能只剩「改过之后的子集」（修复引用后实测会丢条），
+    // 序列化里的 widgets_values 往往还保留着完整清单 —— 两份都收，按名字去重，宁可多扫不要漏。
+    {
+        // 不再只取 wv[0]/wv[1]：不同 WeiLin 版本把生效清单放在 wv[2]/wv[3]，按位置取会整段漏掉
         const wv = node?.widgets_values;
-        (Array.isArray(wv) ? [wv[0], wv[1]] : [wv]).forEach(v => {
+        const arr = Array.isArray(wv) ? wv : [wv];
+        arr.forEach(v => {
             if (typeof v === "string" && v.trim()) mplLoraStackEntries(v, (e) => parsed.push(e));
+            else if (v && typeof v === "object") mplLoraStackEntries(v, (e) => parsed.push(e));
         });
     }
     parsed.forEach(e => {
@@ -3818,7 +4998,11 @@ async function mplLoadThumbs(names, w, kind) {
             MPL_THUMB_MEM.set(mplThumbKey(name, w), uri);
             if (uri) toPersist.push({ key: mplThumbKey(name, w), d: uri });
         }
-        if (toPersist.length) mplThumbsPersist(toPersist);
+        if (toPersist.length) {
+            mplThumbsPersist(toPersist);
+            // 通知画廊：新缩略图进缓存了，可以在空闲时提前解码（它用的是同一份 Map）
+            try { window.dispatchEvent(new CustomEvent("mpl-thumbs-updated")); } catch (e) { /* ignore */ }
+        }
     } catch (e) {
         // 后端还没热重启 / 接口不存在：不写缓存，让调用方回退到逐张 <img src>，
         // 否则会整屏显示 No Image（比慢更糟）
@@ -3904,6 +5088,27 @@ async function mplFlushThumbQueue() {
         mplThumbFlushing = false;
     }
 }
+
+// ---- 把「添加/替换 LoRA」这套缩略图缓存暴露给画廊等其它界面 ----
+// 关键点：画廊直接复用**同一个内存 Map**（不是自己再拷一份），
+// 所以弹窗里刚取到的图，画廊下一次打开当场就命中，不用等刷新后从 IndexedDB 回填。
+// 键统一走 mplThumbKey（<名字，反斜杠归一成 /> | <宽>），宽默认 200，与 wst 文件共用。
+window.__mplThumbStore = {
+    width: MPL_THUMB_WIDTH,
+    key: mplThumbKey,
+    has: (key) => MPL_THUMB_MEM.has(key),
+    get: (key) => MPL_THUMB_MEM.get(key),
+    set: (key, value) => { MPL_THUMB_MEM.set(key, value); return value; },
+    delete: (key) => MPL_THUMB_MEM.delete(key),
+    keys: () => MPL_THUMB_MEM.keys(),
+    clear: () => MPL_THUMB_MEM.clear(),
+    get size() { return MPL_THUMB_MEM.size; },
+    // 批量取 LoRA 缩略图：内部自带 pending 去重 + IndexedDB 持久化
+    load: (names, w) => mplLoadThumbs(names, w || MPL_THUMB_WIDTH, "lora"),
+    hydrate: () => mplThumbsHydrate(),
+    done: () => mplThumbsDone,
+    dropNulls: () => mplThumbDropNulls(),
+};
 
 // 侧边栏全局数据（预设分类 + 收藏夹），所有节点共享同一份
 const MPL_SIDEBAR = {
@@ -4456,6 +5661,36 @@ async function loadLoraNameList() {
         }
     })();
     return loraNamesLoadPromise;
+}
+
+// 本机列表「实扫」：不能拿页面加载时那份 loraNamesOptionsCache 当准。
+// 用户刚下载/移动进 loras 目录的模型，浏览器这边还是旧名单，面板会把它判成缺失。
+// 网络候选照旧走缓存；本地必须重新读取（并清掉 ComfyUI 侧的目录缓存，rescan=1）。
+let mplRescanLoraPromise = null;
+async function mplRescanLoraNames() {
+    if (mplRescanLoraPromise) return mplRescanLoraPromise;
+    mplRescanLoraPromise = (async () => {
+        try {
+            const resp = await api.fetchApi("/malora/lora/list?rescan=1");
+            const data = await resp.json();
+            const files = Array.isArray(data?.files) ? data.files : null;
+            if (!files) return null;
+            mplSetLoraNameList(files);
+            // 本地候选/近似用的是各目录总表，一起作废，下次按新目录读
+            Object.keys(_mplModelListCache).forEach(k => delete _mplModelListCache[k]);
+            Object.keys(_mplModelRawCache).forEach(k => delete _mplModelRawCache[k]);
+            _mplAllModelSet = null;
+            _mplAllModelRaw.length = 0;
+            _mplFolderNames = null;
+            return files;
+        } catch (e) {
+            console.warn("[MA Loader] 重扫本机 LoRA 列表失败:", e);
+            return null;
+        } finally {
+            mplRescanLoraPromise = null;
+        }
+    })();
+    return mplRescanLoraPromise;
 }
 
 // 加载所有LoRA图片列表（类似参考代码的loadImageList）
@@ -5097,9 +6332,7 @@ app.registerExtension({
         const observer = new MutationObserver(schedule);
         observer.observe(document.body, { childList: true, subtree: true });
         schedule();
-        // 工作流恢复有先后（有的版本是 restore、有的是手动加载），多试几次，
-        // 把上次「一键修复」改过的名字在刷新后再套一遍
-        [1500, 4000, 8000].forEach(ms => setTimeout(() => { void mplReapplySavedFixes(); }, ms));
+        // （已撤销）刷新/加载工作流后自动重放历史修复：会让别人的工作流一打开就被静默改值，用户要求去掉
         // 空闲预热「添加/替换 LoRA」弹窗的缩略图：弹窗本身建卡片很快，
         // 冷启动慢在后端第一次现场生成缩略图。这里在页面空闲时提前塞进内存缓存，
         // 用户点开弹窗时直接命中，和画廊的热启动一样快。
@@ -6200,6 +7433,7 @@ app.registerExtension({
                     (n) => n && typeof n === "object");
                 const old = document.querySelector(".mpl-lorastring-overlay");
                 if (old) old.remove();
+                MPL_CANVAS_ALIAS_CACHE = null;   // 每次打开重新扫一遍画布上的占位名别名
 
                 const overlay = document.createElement("div");
                 overlay.className = "mpl-lorastring-overlay";
@@ -6382,18 +7616,29 @@ app.registerExtension({
                     const results = [];
                     const searchOne = async (item) => {
                         const rawName = item._rawName || item.alt?.[0] || item.name;
+                        // 十六进制串（E794B5… .ZjWx.safetensors）先还原成中文真名再查/再比
+                        const queryName = mplHexAlias(rawName) || rawName;
                         let candidates = [];
                         try {
-                            candidates = await mplSearchLoraCandidates(rawName, _mplStringImportFams);
+                            candidates = await mplSearchLoraCandidates(queryName, _mplStringImportFams);
                         } catch (e) {
                             candidates = [{ error: String(e?.message || e) }];
                         }
                         // 只查 C站/RED（其他站实测很难命中同名文件，不再自动补第 4 条）
-                        return { name: item.name, raw: rawName, candidates };
+                        // 本地近似：只有「网络完全没有候选」时才算（纯本地比对，不发请求）；
+                        // 底座/CLIP 面板才是常驻，LoRA 这边不给固定近似，避免跟更像的候选并列
+                        let localNear = [];
+                        if (!candidates.length || candidates.every(c => c && c.error)) {
+                            const localList = (loraNamesOptionsCache && loraNamesOptionsCache.length)
+                                ? loraNamesOptionsCache : (_mplModelRawCache["loras"] || []);
+                            try { localNear = mplApproxLocalMatches(queryName, localList, _mplStringImportFams, 1); }
+                            catch (e) { localNear = []; }
+                        }
+                        return { name: item.name, raw: rawName, query: queryName, candidates, localNear };
                     };
-                    // 每个缺失 LoRA 独立搜索；同时跑 3 个，别一条一条排队
-                    for (let i = 0; i < missing.length; i += 3) {
-                        const rs = await Promise.all(missing.slice(i, i + 3).map(searchOne));
+                    // 每个缺失 LoRA 独立搜索；同时跑 6 个，别一条一条排队
+                    for (let i = 0; i < missing.length; i += 6) {
+                        const rs = await Promise.all(missing.slice(i, i + 6).map(searchOne));
                         rs.forEach(r => results.push(r));
                     }
                     return results;
@@ -6433,9 +7678,23 @@ app.registerExtension({
                     render();
                     schedulePrefetch();
                 };
+                // 重扫后重算「本机/缺失」但保留用户勾选状态
+                const reparseKeepEnabled = () => {
+                    const prevEnabled = new Map(parsed.map(x => [x.name, x.enabled]));
+                    parsed = mplParseLoraString(ta.value, undefined, _mplStringImportFams);
+                    parsed.forEach(x => { if (prevEnabled.has(x.name)) x.enabled = prevEnabled.get(x.name); });
+                    render();
+                };
                 // 手动改文本时不再沿用上一次导入文件推断出的底座家族
                 ta.addEventListener("input", () => { _mplStringImportFams = null; parseAndRender(); });
                 parseAndRender();
+                // 打开面板先用已有名单渲染（不卡界面），随后实扫一遍本机：
+                // 刚下载/移动进 loras 目录的模型不会一直挂在「缺失」里
+                void mplRescanLoraNames().then((files) => {
+                    if (!files) return;
+                    reparseKeepEnabled();
+                    schedulePrefetch();
+                });
 
                 // 本机补丁：点击「查找缺失 LoRA 链接」→ 对每个未定位的 LoRA 抓 C站/RED站候选链接
                 // RED 站 API 支持 CORS(*)，前端可直接 fetch；C站链接用同一 model id 拼出。
@@ -6453,30 +7712,63 @@ app.registerExtension({
                     h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:10px;color:#f2f3f7;";
                     box.appendChild(h);
                     const hint = document.createElement("div");
-                    hint.textContent = "下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度，后面是实际下载文件名。按 C站 modelVersions 文件名精确比对，每个只给最相似的 1 条（跨底座家族的候选已过滤，XL/光辉视为同系）；标题与文件名无关时会按作者反查。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。";
+                    hint.textContent = "下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度（按整个文件名逐字比对，只有文件名完全一致才是 100%；同一系列的不同作品会明显更低），后面是实际下载文件名。先查档案站（civitaiarchive.com）的精确同名文件——它按文件名检索，命中给 RED 模型页；档案站没有才回落到 C站/RED 标题搜索（文件名 100% 命中即停）。跨底座家族的候选已过滤（XL/光辉视为同系，文件名里能认出底座时优先按它筛）。按相似度只留最像的 1 条（其它相近名字不再列）。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。";
                     hint.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:12px;line-height:1.5;";
                     box.appendChild(hint);
+                    const stemOf = (v) => String(v || "").replace(/\\/g, "/").split("/").pop()
+                        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
+                    // 「本地匹配」：把这个缺失名字在下面的 LORA 串里整体换成该本地文件，
+                    // 权重/CLIP 权重原样保留（<lora:旧名:1.00:1.00> → <lora:新名:1.00:1.00>）
+                    const applyLocalFixInString = (rawName, localName) => {
+                        const variants = Array.from(new Set([String(rawName || ""), stemOf(rawName)]))
+                            .filter(Boolean).sort((a, b) => b.length - a.length);
+                        let text = ta.value, changed = 0;
+                        variants.forEach((v) => {
+                            if (!text.includes(v)) return;
+                            const esc = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                            const re = new RegExp("(<lora:)" + esc + "(?=[:>])", "gi");
+                            const hits = text.match(re);
+                            if (hits) {
+                                text = text.replace(re, "<lora:" + localName.replace(/\$/g, "$$$$"));
+                                changed += hits.length;
+                            }
+                        });
+                        if (changed) { ta.value = text; parseAndRender(); }
+                        return changed;
+                    };
                     results.forEach(r => {
                         const g = document.createElement("div");
                         g.style.cssText = "border:1px solid #353844;border-radius:8px;padding:8px 10px;margin-bottom:8px;";
                         const nm = document.createElement("div");
-                        nm.textContent = r.name;
+                        nm.textContent = (r.query && r.query !== r.name) ? (r.name + "  →  " + r.query) : r.name;
                         nm.style.cssText = "font-weight:700;color:#ef8a98;margin-bottom:6px;word-break:break-all;";
                         g.appendChild(nm);
                         // 本机已有：≥70% 才显示，只给一条
                         const localList = (loraNamesOptionsCache && loraNamesOptionsCache.length)
                             ? loraNamesOptionsCache : (_mplModelRawCache["loras"] || []);
                         const localHit = mplBestLocalMatch(r.raw || r.name, localList, _mplStringImportFams);
-                        if (localHit) g.appendChild(mplBuildLocalInfoRow(localHit));
-                        const cands = (r.candidates || []).map(c => Object.assign({}, c, {
-                            _sim: c.error ? 0 : mplCandidateSim(c, r.raw || r.name),
+                        if (localHit) g.appendChild(mplBuildLocalInfoRow(localHit, (n) => {
+                            const cnt = applyLocalFixInString(r.raw || r.name, n);
+                            if (!cnt) void mplAlert("文本里没找到「" + (r.raw || r.name) + "」，请手动改");
+                        }));
+                        const cands = mplDropApproxWhenBetterCands((r.candidates || []).map(c => Object.assign({}, c, {
+                            _sim: c.error ? 0 : mplCandidateSim(c, r.query || r.raw || r.name),
                         })).sort((a, b) => (b._sim || 0) - (a._sim || 0) || (b.score || 0) - (a.score || 0))
-                            .slice(0, 1);   // 只给最相似的一条
+                            .slice(0, 5), localHit);   // 按相似度排序取前 5 条；本机已有更像的就撤掉近似
+                        // 本地近似：只在「网络没有候选 + 本机也没有匹配」时给一条（LoRA 不做固定近似）
+                        const nearRows = localHit ? [] : (r.localNear || []);
+                        const appendNear = () => nearRows.forEach(l => g.appendChild(mplBuildLocalInfoRow(l, (n) => {
+                            const cnt = applyLocalFixInString(r.raw || r.name, n);
+                            if (!cnt) void mplAlert("文本里没找到「" + (r.raw || r.name) + "」，请手动改");
+                        })));
                         if (!cands.length) {
                             const none = document.createElement("div");
-                            none.textContent = "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
+                            none.textContent = localHit
+                                ? "网络没有更贴近的候选（上面那条本地匹配已经更像，直接用它即可）"
+                                : "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
                             none.style.cssText = "color:#9aa3b2;font-size:12px;";
                             g.appendChild(none);
+                            appendNear();
                         }
                         cands.forEach(c => {
                             g.appendChild(mplBuildCandidateRow(c, { rawName: r.raw || r.name, star: true }));
@@ -6488,8 +7780,8 @@ app.registerExtension({
                         sl.textContent = "各站搜索：";
                         sl.style.cssText = "color:#8b93a3;font-size:11px;";
                         sr.appendChild(sl);
-                        // 各站搜索是手动入口，直接按原始名字搜（不去掉版本号/词根）
-                        const eq = encodeURIComponent(String(r.raw || r.name || "").replace(/\\/g, "/").split("/").pop());
+                        // 各站搜索是手动入口：只去 .safetensors 后缀和路径，保留版本号/词根
+                        const eq = encodeURIComponent(mplSiteSearchTerm(r.raw || r.name));
                         [
                             ["RED/C站", "https://civitai.red/search/models?query=" + eq],
                             ["魔塔", "https://www.modelscope.cn/models?name=" + eq],
@@ -6525,10 +7817,20 @@ app.registerExtension({
                     document.body.appendChild(ov);
                 };
                 findLinksBtn.onclick = async () => {
-                    const missing = missingNow();
-                    if (!missing.length) { void mplAlert("当前没有未定位的 LoRA"); return; }
                     findLinksBtn.disabled = true;
                     const oldTxt = findLinksBtn.textContent;
+                    // 先实扫本机再判定缺失：下载完放回目录、但面板还没重新识别的情况很常见，
+                    // 不重扫会把已经下好的模型也拉去搜网（网络候选本身仍走缓存）
+                    findLinksBtn.textContent = "检查本机…";
+                    await mplRescanLoraNames();
+                    reparseKeepEnabled();
+                    const missing = missingNow();
+                    if (!missing.length) {
+                        findLinksBtn.disabled = false;
+                        findLinksBtn.textContent = oldTxt;
+                        void mplAlert("本机已经都有：刚下载的 LoRA 已被识别，没有未定位的项");
+                        return;
+                    }
                     findLinksBtn.textContent = prefetch.done ? "打开…" : "搜索中…";
                     const results = await ensureMissingResults();
                     findLinksBtn.disabled = false;
@@ -6720,6 +8022,36 @@ app.registerExtension({
                 dlg.append(head, body);
                 overlay.appendChild(dlg);
                 document.body.appendChild(overlay);
+                // 拖放判定扩到整个弹窗：虚线框、文本框、预设名、结果列表、按钮之间的空白，全算投放区。
+                // 以前只有虚线框和文本框收文件，落在别处只闪一下提示；现在整块弹窗都能接，
+                // 并且照样拦住事件不穿透到画布（否则图会被当作「拖入画布」加载）
+                const hintDropZone = () => {
+                    drop.style.borderColor = "#f0a64e";
+                    drop.style.background = "#2a2418";
+                    drop.style.boxShadow = "0 0 0 3px rgba(240,166,78,.22) inset";
+                    clearTimeout(overlay.__maHintTimer);
+                    overlay.__maHintTimer = setTimeout(() => setDropActive(false), 900);
+                };
+                const panelDrag = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const types = e.dataTransfer && e.dataTransfer.types;
+                    const hasFiles = !!(types && Array.from(types).some(t => t === "Files"));
+                    if (e.type === "drop") {
+                        setDropActive(false);
+                        const files = (e.dataTransfer && e.dataTransfer.files) || [];
+                        if (files.length) void applyFiles(files);
+                        return;
+                    }
+                    if (hasFiles) setDropActive(true);
+                };
+                ["dragenter", "dragover", "dragleave", "dragend", "drop"].forEach((ev) => {
+                    dlg.addEventListener(ev, panelDrag);
+                });
+                // 弹窗外那圈遮罩也吞掉，避免图直接落到画布上
+                ["dragover", "drop"].forEach((ev) => {
+                    overlay.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); });
+                });
                 // 记住上次拖动后的窗口位置（localStorage），首次打开仍居中
                 const WINPOS_KEY = "MA_LORA_STRING_WIN";
                 const saveWinPos = () => {
