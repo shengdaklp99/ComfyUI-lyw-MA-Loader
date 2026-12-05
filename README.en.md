@@ -10,6 +10,11 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.20
+
+- Fixed empty **presets and favorites sidebar** after creating a loader from the top bar ("LoRA models" / "LoRA string import") on a canvas that had none
+- The ready state of "Find missing LoRA links" now reads **LoRA missing-link search ready**
+
 ### 1.0.19
 
 - LoRA string import gains **📝 Grab prompt** / **⚙ Grab sampling params**: metadata is prefetched right after an image or workflow is imported, and each button shows its own state (fetching / ready / no data) before you open the text
@@ -23,6 +28,10 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 - Model picker now has three separate view buttons — **Thumbnail / Icon / Text** — with a uniform 2px green selection border; gallery thumbnails share one cache with the LoRA dialog and are pre-decoded while idle, so covers are ready the moment the menu opens
 - Fixed bugs in the Missing models panel and Find missing LoRA links, plus a few other small issues
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.17)</summary>
+
 ### 1.0.17
 
 - New **Missing models** panel in the M menu: scans the loaders that actually run on the canvas and lists locally missing models by type, one RED/Civitai candidate each
@@ -32,10 +41,6 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 - Thumbnails ride the browser HTTP cache, so scrolling lists no longer refetches every image; a warm start costs almost no requests
 - LoRA / base-model grids now render the first screen only and append as you scroll, so switching folders no longer rebuilds the whole folder
 - Card covers appear together with the card itself — no black frame first, and no spinner or fade
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.16)</summary>
 
 ### 1.0.16
 

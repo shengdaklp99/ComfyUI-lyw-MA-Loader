@@ -1057,6 +1057,17 @@ function mplPickTopbarMaNode() {
     return selectedNodes.find(mplIsMaNode) || mplMaNodes()[0] || null;
 }
 let _mplLoraModalEl = null;   // 最近一次打开的「LoRA 模型」窗口（临时实例也能被再点一次关掉）
+// 未入图的临时实例（顶栏弹窗用的那一个）不在 graph._nodes 里，
+// 遍历「所有加载器」刷新侧栏时会漏掉它 → 预设/收藏夹一直空白。这里单独登记一份。
+const MPL_EPHEMERAL_NODES = new Set();
+function mplTrackEphemeral(node) {
+    if (!node) return;
+    const inGraph = (n) => {
+        try { return (app?.graph?._nodes || []).indexOf(n) >= 0; } catch (e) { return false; }
+    };
+    MPL_EPHEMERAL_NODES.forEach(n => { if (n !== node && !inGraph(n)) MPL_EPHEMERAL_NODES.delete(n); });
+    MPL_EPHEMERAL_NODES.add(node);
+}
 function mplOpenTopbarLoraModal() {
     let node = mplPickTopbarMaNode();
     if (!node) {
@@ -1065,7 +1076,7 @@ function mplOpenTopbarLoraModal() {
         try {
             node = LiteGraph.createNode(NODE_NAME);
             if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
-            if (node) node.__mplEphemeral = true;
+            if (node) { node.__mplEphemeral = true; mplTrackEphemeral(node); }
         } catch (e) {
             node = null;
         }
@@ -1087,7 +1098,7 @@ function mplOpenTopbarLoraString() {
         try {
             node = LiteGraph.createNode(NODE_NAME);
             if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
-            if (node) node.__mplEphemeral = true;
+            if (node) { node.__mplEphemeral = true; mplTrackEphemeral(node); }
         } catch (e) {
             node = null;
         }
@@ -1136,7 +1147,12 @@ function mplPlaceEphemeralNode(node) {
         node.pos = [Math.round(cx - size[0] / 2), Math.round(cy - size[1] / 2)];
         node.id = -1;
         delete node.__mplEphemeral;
+        MPL_EPHEMERAL_NODES.delete(node);
         graph.add(node);
+        // 入图后立刻把列表和侧栏重画一遍：临时实例期间侧栏数据可能已经加载完，
+        // 但那时它不在 graph 里、刷新被跳过，不重画就是空白
+        try { node.renderEmbeddedList?.(); } catch (e) { /* ignore */ }
+        try { node._renderSidebar?.(); } catch (e) { /* ignore */ }
         try { app.canvas?.selectNode?.(node); } catch (e) { /* ignore */ }
         try { node.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
         try { graph.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
@@ -5394,8 +5410,13 @@ async function mplSaveFavorites() {
     } catch (e) { console.warn("[MA Loader] 保存收藏夹失败:", e); }
 }
 function mplRefreshAllSidebars() {
-    (app?.graph?._nodes || []).forEach(n => {
-        if (n && typeof n._renderSidebar === "function") n._renderSidebar();
+    const seen = new Set();
+    const hits = [];
+    (app?.graph?._nodes || []).forEach(n => { if (n && !seen.has(n)) { seen.add(n); hits.push(n); } });
+    // 还没入图的临时实例也要刷：否则顶栏新建节点后，预设/收藏夹是空的
+    MPL_EPHEMERAL_NODES.forEach(n => { if (n && !seen.has(n)) { seen.add(n); hits.push(n); } });
+    hits.forEach(n => {
+        if (typeof n._renderSidebar === "function") n._renderSidebar();
     });
 }
 
@@ -8768,7 +8789,7 @@ app.registerExtension({
                     if (ready) {
                         const hit = ready.filter(r => (r.candidates && r.candidates.length)
                             || (r.localNear && r.localNear.length)).length;
-                        findLinksBtn.textContent = "🔗 候选已就绪" + (hit ? "（" + hit + "/" + miss.length + "）" : "");
+                        findLinksBtn.textContent = "🔗 LoRA缺失查找已就绪" + (hit ? "（" + hit + "/" + miss.length + "）" : "");
                         findLinksBtn.title = "候选已按 LoRA 分组准备好，点击打开查看";
                         findLinksBtn.style.borderColor = "#3f8f6b";
                         findLinksBtn.style.background = "#12301f";
