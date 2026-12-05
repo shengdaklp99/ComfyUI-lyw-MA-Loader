@@ -35,3 +35,10 @@ node.zip
 
 # 档案站候选缓存（运行期生成）
 /.ca_cand_cache.json
+
+# Civitai 响应缓存（运行期生成）
+/.civitai_data_cache.json
+/.civitai_data_cache.json.tmp
+
+# 档案站构建缓存（运行期生成）
+/.ca_build_cache.json

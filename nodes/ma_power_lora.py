@@ -1665,6 +1665,12 @@ async def get_lora_list(request):
             except Exception as e:
                 print(f"⚠️ [MA Loader] 清 loras 目录缓存失败: {e}")
         lora_names = folder_paths.get_filename_list("loras")
+        # 页面加载时后台预热档案站（buildId + 几条 TLS 隧道），不阻塞本请求；
+        # 等用户点开「缺失下载」面板时连接已热，省掉首页 3s 和每条新握手的 1~2s
+        try:
+            _ca_bg_prewarm()
+        except Exception:
+            pass
         # 附上每个 LoRA 实际文件的修改时间（mtime），供前端按修改时间排序
         file_mtimes = {}
         for name in lora_names:
@@ -3788,6 +3794,70 @@ def _civitai_host():
     return host
 
 
+_CIVITAI_TLS = None
+_CIVITAI_SESS = None
+_CVC_WARM_AT = 0
+
+
+def _civitai_sess_lock():
+    global _CIVITAI_TLS
+    if _CIVITAI_TLS is None:
+        import threading
+        _CIVITAI_TLS = threading.Lock()
+    return _CIVITAI_TLS
+
+
+def _civitai_session():
+    """全局共享的 keep-alive 连接池：省掉每次请求重做 DNS + TLS 握手。
+
+    以前是每线程一个 Session，结果「后台抓模型介绍」的线程每次都是新线程，
+    每条都要重新握手（实测 +1.4s）。连接池本身是线程安全的，共享一份即可。
+    """
+    global _CIVITAI_SESS
+    if _CIVITAI_SESS is not None:
+        return _CIVITAI_SESS
+    try:
+        import requests
+        import threading
+    except Exception:
+        return None
+    with _civitai_sess_lock():
+        if _CIVITAI_SESS is None:
+            sess = requests.Session()
+            adapter = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=0)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            _CIVITAI_SESS = sess
+    return _CIVITAI_SESS
+
+
+def _civitai_bg_prewarm():
+    """后台把 Civitai 接口站 / 图片站的 DNS+TLS 握手先做掉（约 1~3s），
+    用户真正点爬取时就不用再付这笔冷启动成本。2 分钟内只做一次。"""
+    global _CVC_WARM_AT
+    now = time.time()
+    if now - float(_CVC_WARM_AT or 0) < 120:
+        return
+    _CVC_WARM_AT = now
+
+    def _run():
+        sess = _civitai_session()
+        if sess is None:
+            return
+        for url, kw in ((f"https://{_civitai_host()}/", {}),
+                        ("https://image.civitai.com/", {"proxies": _preview_proxies('https://image.civitai.com/')})):
+            try:
+                sess.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=(5, 8), **kw)
+            except Exception:
+                pass
+
+    try:
+        import threading
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        pass
+
+
 def _civitai_json_request(url, phase, max_retries, api_delay):
     headers = {'User-Agent': 'Mozilla/5.0 Magic-Assistant/LoRA-Metadata'}
     api_key = _civitai_api_key()
@@ -3799,14 +3869,22 @@ def _civitai_json_request(url, phase, max_retries, api_delay):
             # 只在重试之间退避，首次请求不额外等待
             if api_delay and attempt:
                 time.sleep(api_delay * (2 ** (attempt - 1)))
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-                if response.status != 200:
-                    raise _CivitaiRequestError(f"获取 Civitai {phase}失败（HTTP {response.status}）", response.status,
-                                               response.getheader("Retry-After"))
-                data = json.loads(response.read().decode("utf-8"))
-                if not isinstance(data, dict):
-                    raise ValueError(f"Civitai 返回了无效的{phase}")
-                return data
+            sess = _civitai_session()
+            if sess is not None:
+                resp = sess.get(url, headers=headers, timeout=(6, 25))
+                if resp.status_code != 200:
+                    raise _CivitaiRequestError(f"获取 Civitai {phase}失败（HTTP {resp.status_code}）",
+                                               resp.status_code, resp.headers.get("Retry-After"))
+                data = resp.json()
+            else:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+                    if response.status != 200:
+                        raise _CivitaiRequestError(f"获取 Civitai {phase}失败（HTTP {response.status}）", response.status,
+                                                   response.getheader("Retry-After"))
+                    data = json.loads(response.read().decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError(f"Civitai 返回了无效的{phase}")
+            return data
         except urllib.error.HTTPError as e:
             retry_after = e.headers.get("Retry-After") if e.headers else None
             last_error = _CivitaiRequestError(f"获取 Civitai {phase}失败（HTTP {e.code}）", e.code, retry_after)
@@ -3814,18 +3892,37 @@ def _civitai_json_request(url, phase, max_retries, api_delay):
                 break
         except _CivitaiRequestError as e:
             last_error = e
+            if e.status == 429:
+                # 触发 Civitai 限流时按 Retry-After 等一下再试，不要直接判失败
+                try:
+                    wait = float(e.retry_after) if e.retry_after else 4.0
+                except (TypeError, ValueError):
+                    wait = 4.0
+                time.sleep(max(1.0, min(wait, 15.0)))
+                continue
             if e.status and e.status < 500:
                 break
         except Exception as e:
-            last_error = _CivitaiRequestError(f"获取 Civitai {phase}失败: {e}")
+            _st = getattr(getattr(e, "response", None), "status_code", None)
+            last_error = _CivitaiRequestError(f"获取 Civitai {phase}失败: {e}", _st)
+            if _st and _st < 500:
+                break
     raise last_error
 
 
-def fetch_civitai_data_by_hash(hash_string, max_retries=3, api_delay=0.2, strict=False, include_model=True):
-    """Model-description failures preserve the valid version response and its fields."""
+def fetch_civitai_version_by_hash(hash_string, max_retries=3, api_delay=0.2, strict=False):
+    """只取版本信息（by-hash 一发），模型介绍由调用方决定何时补。"""
     hnorm = (hash_string or "").strip()
     if not hnorm:
         return None
+    _hit = _cvc_get("h:" + hnorm.lower())
+    if isinstance(_hit, dict):
+        if _hit.get("_not_found"):
+            return None
+        if _hit:
+            out = _cvc_copy(_hit)
+            out.pop("model", None)
+            return out
     try:
         data = _civitai_json_request(f"https://{_civitai_host()}/api/v1/model-versions/by-hash/{hnorm.upper()}",
                                      "模型版本", max_retries, api_delay)
@@ -3833,18 +3930,36 @@ def fetch_civitai_data_by_hash(hash_string, max_retries=3, api_delay=0.2, strict
             raise _CivitaiRequestError("Civitai 返回了无效的模型版本信息")
     except _CivitaiRequestError as e:
         if e.status == 404:
+            # 404 也记下来，批量里没收录的 LoRA 重跑时不必再问一次
+            _cvc_put("h:" + hnorm.lower(), {"_not_found": True})
             return None
         if strict:
             raise
         return None
-    if not include_model:
+    _cvc_put("h:" + hnorm.lower(), _cvc_copy(data))
+    return data
+
+
+def attach_civitai_model(data, max_retries=3, api_delay=0.2):
+    """把模型介绍（/api/v1/models/<modelId>）挂到版本数据上，带 m: 缓存。"""
+    if not isinstance(data, dict):
+        return data
+    mid = _normalize_civitai_version_id(data.get("modelId"))
+    if (mid or 0) <= 0:
+        data["model"] = {}
+        return data
+    _mid_key = "m:%s" % mid
+    _mhit = _cvc_get(_mid_key)
+    if isinstance(_mhit, dict) and _mhit:
+        data["model"] = _cvc_copy(_mhit)
         return data
     try:
         model = _civitai_json_request(f"https://{_civitai_host()}/api/v1/models/{data['modelId']}",
                                       "模型介绍", max_retries, api_delay)
-        if _normalize_civitai_version_id(model.get("id")) != _normalize_civitai_version_id(data["modelId"]):
+        if _normalize_civitai_version_id(model.get("id")) != mid:
             raise _CivitaiRequestError("Civitai 返回了不匹配的模型介绍")
         data["model"] = model
+        _cvc_put(_mid_key, model)
     except _CivitaiRequestError as e:
         data["model"] = {}
         data["_model_error"] = str(e)
@@ -3852,6 +3967,127 @@ def fetch_civitai_data_by_hash(hash_string, max_retries=3, api_delay=0.2, strict
             data["_stop_queue"] = True
             data["_retry_after"] = e.retry_after
     return data
+
+
+def _start_model_prefetch(version_data):
+    """后台抓模型介绍（/api/v1/models），与写触发词、下预览图并行；返回 join 用的 holder。"""
+    try:
+        import threading
+    except Exception:
+        return None
+    holder = {"event": threading.Event(), "data": None}
+
+    def _run():
+        try:
+            holder["data"] = attach_civitai_model(dict(version_data))
+        except Exception:
+            holder["data"] = None
+        finally:
+            holder["event"].set()
+
+    worker = threading.Thread(target=_run, daemon=True)
+    worker.start()
+    return holder
+
+
+def fetch_civitai_data_by_hash(hash_string, max_retries=3, api_delay=0.2, strict=False, include_model=True):
+    """Model-description failures preserve the valid version response and its fields."""
+    data = fetch_civitai_version_by_hash(hash_string, max_retries, api_delay, strict)
+    if data is None or not include_model:
+        return data
+    return attach_civitai_model(data, max_retries, api_delay)
+
+
+# --- Civitai 响应磁盘缓存：同一个 sha256 / 版本号第二次爬取直接 0 请求 ---------
+# Lora-Manager 把这三样（hash、版本信息、模型介绍）存在自己的 sqlite 里，所以它第二次爬
+# 几乎是瞬时的；本插件以前每次都重新发 by-hash + models 两发请求（走代理 0.5~1.5s/发），
+# 批量 30 个就是几十秒。这里按 hash（以及版本号兜底）落盘，TTL 7 天，条目上限 3000。
+import copy as _copy_mod
+
+_CVC_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         ".civitai_data_cache.json")
+_CVC_MEM = None
+_CVC_LOCK = None
+_CVC_TIMER = None
+_CVC_TTL = 24 * 3600
+_CVC_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _cvc_load():
+    global _CVC_MEM
+    if _CVC_MEM is not None:
+        return _CVC_MEM
+    try:
+        with open(_CVC_PATH, "r", encoding="utf-8") as f:
+            _CVC_MEM = json.load(f) or {}
+    except Exception:
+        _CVC_MEM = {}
+    return _CVC_MEM
+
+
+def _cvc_copy(data):
+    try:
+        return _copy_mod.deepcopy(data)
+    except Exception:
+        return json.loads(json.dumps(data))
+
+
+def _cvc_get(key):
+    d = _cvc_load().get(key)
+    if not isinstance(d, dict):
+        return None
+    if time.time() - float(d.get("t") or 0) > _CVC_TTL:
+        return None
+    return d.get("v")
+
+
+def _cvc_flush():
+    """把内存缓存落盘（由 debounce 定时器调用）。"""
+    global _CVC_TIMER
+    with _CVC_LOCK:
+        _CVC_TIMER = None
+        disk = _cvc_load()
+        try:
+            tmp = _CVC_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(disk, f, ensure_ascii=False)
+            os.replace(tmp, _CVC_PATH)
+        except Exception:
+            pass
+
+
+def _cvc_put(key, value):
+    global _CVC_LOCK, _CVC_TIMER
+    try:
+        import threading
+        if _CVC_LOCK is None:
+            _CVC_LOCK = threading.Lock()
+        # 原样保存整份响应：缓存命中后写出的 .civitai.info / 预览必须与现抓的一致
+        payload = _cvc_copy(value)
+        try:
+            nbytes = len(json.dumps(payload, ensure_ascii=False))
+        except Exception:
+            nbytes = 0
+        with _CVC_LOCK:
+            disk = _cvc_load()
+            disk[key] = {"t": time.time(), "v": payload, "n": nbytes}
+            if len(disk) > 3000:
+                for k in sorted(disk, key=lambda x: float((disk[x] or {}).get("t") or 0))[:len(disk) - 3000]:
+                    disk.pop(k, None)
+            total = sum(int((disk[k] or {}).get("n") or 0) for k in disk)
+            if total > _CVC_MAX_BYTES:
+                order = sorted(disk, key=lambda x: float((disk[x] or {}).get("t") or 0))
+                while total > _CVC_MAX_BYTES and len(order) > 1:
+                    old = order.pop(0)
+                    total -= int((disk.get(old) or {}).get("n") or 0)
+                    disk.pop(old, None)
+        # 落盘做 2 秒 debounce：批量写 30 个不必序列化 30 次大 JSON
+        if _CVC_TIMER is None:
+            _CVC_TIMER = threading.Timer(2.0, _cvc_flush)
+            _CVC_TIMER.daemon = True
+            _CVC_TIMER.start()
+    except Exception:
+        pass
 
 
 def _atomic_write_lora_text(destination_path, content, before_replace=None):
@@ -3868,6 +4104,44 @@ def _atomic_write_lora_text(destination_path, content, before_replace=None):
         if os.path.exists(temp_path):
             os.remove(temp_path)
 
+def _preview_proxies(url):
+    """Civitai 图片 CDN 国内直连会连不上（实测 connect timeout），有系统代理就走代理。"""
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+    except Exception:
+        return None
+    if "civitai.com" not in host:
+        return None
+    proxy = _ca_proxy()
+    if not proxy:
+        return None
+    return {"http": proxy, "https": proxy}
+
+
+def _open_preview_stream(url, headers):
+    """返回 (可读流, content-type, closer)；代理优先，失败再直连。"""
+    attempts = [_preview_proxies(url), None]
+    last = None
+    for px in attempts:
+        try:
+            sess = _civitai_session()
+            if sess is not None:
+                resp = sess.get(url, headers=headers, timeout=(5, 30), stream=True, proxies=px)
+                if resp.status_code != 200:
+                    raise _CivitaiRequestError(f"预览下载失败（HTTP {resp.status_code}）", resp.status_code,
+                                               resp.headers.get("Retry-After"))
+                resp.raw.decode_content = True
+                return resp.raw, resp.headers.get("Content-Type", "") or "", resp.close
+            resp = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+            if resp.status != 200:
+                raise _CivitaiRequestError(f"预览下载失败（HTTP {resp.status}）", resp.status,
+                                           resp.getheader("Retry-After"))
+            return resp, resp.getheader("Content-Type") or "", resp.close
+        except Exception as e:
+            last = e
+    raise last
+
+
 def download_file(url, destination_path, before_replace=None, strict=False):
     """下载文件，如果是视频则提取第一帧"""
     headers = {
@@ -3876,52 +4150,49 @@ def download_file(url, destination_path, before_replace=None, strict=False):
     temp_path = None
     video_path = None
     cap = None
+    closer = None
     try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as response:
-            if response.status == 200:
-                content_type = response.getheader('Content-Type', '')
-                url_path = urllib.parse.urlparse(url).path.lower()
-                is_video = content_type.startswith('video/') or url_path.endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm'))
-                if is_video and not CV2_AVAILABLE:
-                    raise _MetadataSourceError("来源预览是视频，当前环境无法提取预览帧", "unsupported")
-                os.makedirs(os.path.dirname(destination_path), exist_ok=True)
-                fd, temp_path = tempfile.mkstemp(
-                    prefix=".magic-lora-", suffix=os.path.splitext(destination_path)[1], dir=os.path.dirname(destination_path)
-                )
-                os.close(fd)
-                if is_video:
-                    fd, video_path = tempfile.mkstemp(prefix=".magic-lora-", suffix=".mp4", dir=os.path.dirname(destination_path))
-                    os.close(fd)
-                    with open(video_path, 'wb') as out_file:
-                        shutil.copyfileobj(response, out_file)
-                    cap = cv2.VideoCapture(video_path)
-                    if cap.isOpened():
-                        ret, frame = cap.read()
-                        if not ret or not cv2.imwrite(temp_path, frame):
-                            return False
-                    else:
-                        return False
-                else:
-                    with open(temp_path, 'wb') as out_file:
-                        shutil.copyfileobj(response, out_file)
-                    # Civitai 有时返回无后缀图像；也避免把错误页保存成预览。
-                    with Image.open(temp_path) as source:
-                        source.load()
-                        source_format = source.format
-                        preview = source.copy()
-                    output_format = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.webp': 'WEBP'}.get(
-                        os.path.splitext(destination_path)[1].lower()
-                    )
-                    if output_format and source_format != output_format:
-                        if output_format == 'JPEG':
-                            preview = preview.convert('RGB')
-                        preview.save(temp_path, format=output_format)
-                if before_replace:
-                    before_replace()
-                os.replace(temp_path, destination_path)
-                return True
-            raise _CivitaiRequestError(f"预览下载失败（HTTP {response.status}）", response.status, response.getheader("Retry-After"))
+        response, content_type, closer = _open_preview_stream(url, headers)
+        url_path = urllib.parse.urlparse(url).path.lower()
+        is_video = content_type.startswith('video/') or url_path.endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm'))
+        if is_video and not CV2_AVAILABLE:
+            raise _MetadataSourceError("来源预览是视频，当前环境无法提取预览帧", "unsupported")
+        os.makedirs(os.path.dirname(destination_path), exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(
+            prefix=".magic-lora-", suffix=os.path.splitext(destination_path)[1], dir=os.path.dirname(destination_path)
+        )
+        os.close(fd)
+        if is_video:
+            fd, video_path = tempfile.mkstemp(prefix=".magic-lora-", suffix=".mp4", dir=os.path.dirname(destination_path))
+            os.close(fd)
+            with open(video_path, 'wb') as out_file:
+                shutil.copyfileobj(response, out_file)
+            cap = cv2.VideoCapture(video_path)
+            if cap.isOpened():
+                ret, frame = cap.read()
+                if not ret or not cv2.imwrite(temp_path, frame):
+                    return False
+            else:
+                return False
+        else:
+            with open(temp_path, 'wb') as out_file:
+                shutil.copyfileobj(response, out_file)
+            # Civitai 有时返回无后缀图像；也避免把错误页保存成预览。
+            with Image.open(temp_path) as source:
+                source.load()
+                source_format = source.format
+                preview = source.copy()
+            output_format = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.webp': 'WEBP'}.get(
+                os.path.splitext(destination_path)[1].lower()
+            )
+            if output_format and source_format != output_format:
+                if output_format == 'JPEG':
+                    preview = preview.convert('RGB')
+                preview.save(temp_path, format=output_format)
+        if before_replace:
+            before_replace()
+        os.replace(temp_path, destination_path)
+        return True
     except urllib.error.HTTPError as e:
         if strict:
             raise _CivitaiRequestError(f"预览下载失败（HTTP {e.code}）", e.code,
@@ -3932,6 +4203,11 @@ def download_file(url, destination_path, before_replace=None, strict=False):
             raise
         print(f"下载文件时出错 {url}: {e}")
     finally:
+        if closer is not None:
+            try:
+                closer()
+            except Exception:
+                pass
         if cap is not None:
             cap.release()
         for path in (temp_path, video_path):
@@ -3996,21 +4272,40 @@ def _fetch_civitai_by_version(version_id, include_model=True):
         vid = int(version_id)
     except (TypeError, ValueError):
         return None
+    if include_model:
+        _hit = _cvc_get("v:%d" % vid)
+        if isinstance(_hit, dict):
+            if _hit.get("_not_found"):
+                return None
+            if _hit:
+                return _cvc_copy(_hit)
     try:
         data = _civitai_json_request(f"https://{_civitai_host()}/api/v1/model-versions/{vid}",
                                      "模型版本", 2, 0.2)
     except Exception as e:
         print(f"⚠️ [MA Loader] 按版本 ID 获取失败: {e}")
+        if getattr(e, "status", None) == 404:
+            _cvc_put("v:%d" % vid, {"_not_found": True})
         return None
     if not isinstance(data, dict):
         return None
     if include_model and data.get("modelId"):
+        _mid_key = "m:%s" % _normalize_civitai_version_id(data.get("modelId"))
+        _mhit = _cvc_get(_mid_key)
+        if isinstance(_mhit, dict) and _mhit:
+            data["model"] = _cvc_copy(_mhit)
+            _cvc_put("v:%d" % vid, data)
+            return data
         try:
             model = _civitai_json_request(f"https://{_civitai_host()}/api/v1/models/{data['modelId']}",
                                           "模型介绍", 2, 0.2)
             data["model"] = model if isinstance(model, dict) else {}
+            if data["model"]:
+                _cvc_put(_mid_key, data["model"])
         except Exception:
             data["model"] = {}
+    if include_model and data.get("model"):
+        _cvc_put("v:%d" % vid, data)
     return data
 
 
@@ -4295,10 +4590,12 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
     need_rec_fetch = options.get("download_rec", True) is not False and saved_rec_w is None
     force_refresh = force_refresh or overwrite or update_existing
 
-    # 与 Lora-Manager 同步：直接调用它自己的下载接口，让它一次把来源信息、
-    # sidecar、预览图、数据库和内存缓存全部更新。LM 界面能立刻显示，本插件
-    # 读同一份数据也随之同步；LM 不可用或确实查不到时再回退到插件自身的爬取。
-    if update_existing or not _lm_is_complete(lora_path):
+    # 与 Lora-Manager 保持一致的数据源（Civitai by-hash + models），但下载链走自己：
+    # 结果照样写 LM 可读的 sidecar、同目录预览，LM 界面刷新后完全一样。
+    # 只有「更新已有信息」这种明确要 LM 覆盖的场景才转交给 LM。
+    # 普通补全改由插件自己爬：LM 那边的接口一次只处理一条，批量里 6 个并发
+    # 全堵在它身上，反而比自己爬慢（我们有自己的响应缓存 + 6 并发）。
+    if update_existing:
         lm_ok, lm_error = _lm_fetch_metadata_via_manager(lora_path)
         if lm_ok:
             words = lm_sidecar.trigger_words(_lm_meta(lora_path))
@@ -4357,6 +4654,17 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
         warn_record(e)
     states = _metadata_field_states(initial_paths, facts, local_reviews)
     lm_kinds = _lm_provided_kinds(lora_path)
+    # 快速通道：所选信息本地/LM 都已经有了，且没要求强制刷新 → 立刻返回。
+    # 以前这种情况也要先算 sha256、再打 by-hash + models 两发 Civitai 请求，
+    # 最后才发现「文件已存在、保留原样」，批量里全是这种白跑。
+    if (not force_refresh and not need_rec_fetch and selected
+            and all(states[k].get("state") in ("present", "user_skipped") for k in selected)):
+        try:
+            _apply_recommended_weight(result, lora_path, quiet=True)
+        except Exception:
+            pass
+        result.update(status="skipped", message="本地已有触发词与预览图，无需重新爬取", field_states=states)
+        return result
     pending = []
     for kind in selected:
         if not overwrite and (initial_paths[kind] or lm_kinds.get(kind) or states[kind]["state"] in ("invalid", "local_error")):
@@ -4422,6 +4730,7 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
         return result
 
     civitai_data = None
+    model_job = None
     try:
         if not sha256:
             # 先用 Lora-Manager / .sha256 里现成的哈希，省掉整文件读取
@@ -4451,11 +4760,15 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
                     print(f"⚠️ [MA Loader] 同步预览到 LM 失败: {e}")
                 result.update(status="skipped", message="已复用相同模型的来源检查记录，无需重复获取")
                 return finish()
-        civitai_data = fetch_civitai_data_by_hash(sha256, strict=True, include_model=True)
+        civitai_data = fetch_civitai_version_by_hash(sha256, strict=True)
         if civitai_data is None:
             # by-hash 找不到时，用 Lora-Manager 数据库里记录的版本 ID 兜底（与 LM 行为一致）
             row = _lm_db_row(lora_path) or {}
             civitai_data = _fetch_civitai_by_version(row.get("civitai_id"), include_model=True)
+            model_job = None
+        else:
+            # 版本到手就先起线程抓模型介绍，和下面的写触发词 / 下预览图并行
+            model_job = _start_model_prefetch(civitai_data)
         if civitai_data is not None and not isinstance(civitai_data, dict):
             raise _MetadataSourceError("来源模型版本响应格式异常")
         if civitai_data is not None and (((_normalize_civitai_version_id(civitai_data.get("id")) or 0) <= 0)
@@ -4516,9 +4829,16 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
                                         if destination_signatures.get(os.path.join(save_dir, lora_basename + suffix)) is not None),
                                        destination)
                 guard_destination(kind, destination)
-                if not download_file(content, destination, before_replace=lambda: guard_destination(kind, destination), strict=True):
+                # 同一来源 URL 且本地图还在 → 不再重复下载（强制刷新时这是最耗时的一步）
+                _prev_url = _cvc_get("p:" + destination)
+                if (not overwrite and _prev_url == content and os.path.isfile(destination)
+                        and os.path.getsize(destination) > 0):
+                    saved_image = destination
+                elif not download_file(content, destination, before_replace=lambda: guard_destination(kind, destination), strict=True):
                     raise _MetadataSourceError("预览下载失败或图像不可用")
-                saved_image = destination
+                else:
+                    _cvc_put("p:" + destination, content)
+                    saved_image = destination
             else:
                 destination = initial_paths[kind] if update_existing and initial_paths[kind] else os.path.join(save_dir, f"{lora_basename}.{kind}")
                 guard_destination(kind, destination)
@@ -4541,6 +4861,19 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
             messages.append(f"{labels[kind]}处理失败: {e}")
             if getattr(e, "stop_queue", False):
                 result.update(stop_queue=True, retry_after=getattr(e, "retry_after", None))
+    if model_job is not None:
+        try:
+            model_job["event"].wait(30)
+        except Exception:
+            pass
+        _prefetched = model_job.get("data")
+        if isinstance(_prefetched, dict):
+            civitai_data["model"] = _prefetched.get("model") or {}
+            for _key in ("_model_error", "_stop_queue", "_retry_after"):
+                if _prefetched.get(_key) is not None:
+                    civitai_data[_key] = _prefetched[_key]
+        if civitai_data.get("_stop_queue"):
+            result.update(stop_queue=True, retry_after=civitai_data.get("_retry_after"))
     _sync_lm_sidecar(
         lora_path, civitai=civitai_data, sha256=sha256,
         title=_civitai_title(civitai_data) or lm_sidecar.title(_lm_meta(lora_path)) or None,
@@ -4567,6 +4900,8 @@ async def fetch_metadata(request):
             return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
         options = data.get("options", {})
         save_path_mode = data.get("save_path_mode", "same_dir")
+        # 先把 Civitai 的 DNS+TLS 预热掉，用户点完全部爬取时少一段冷启动
+        _civitai_bg_prewarm()
         overwrite = data.get("overwrite", True)
         update_existing = data.get("update_existing", False)
         force_refresh = data.get("force_refresh", False)
@@ -5441,6 +5776,36 @@ def _ca_http_get(url: str, timeout: float = 6.0, retries: int = 2, want: str = "
 # /_next/data/<buildId>/<route>.json —— 实测 API 429 时它照样 200，体积 6KB、
 # 耗时 0.8~1.1s（和 API 基本同速），所以直接把它当主路径，/api 只做兜底。
 _CA_BUILD_ID = {"id": "", "t": 0.0}
+# buildId 也落盘：重启 ComfyUI 后第一次查档案站不用再抓一遍首页
+# （走代理时那次首页要 3s+，正好卡在用户点开面板的那一刻）
+_CA_BUILD_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                              ".ca_build_cache.json")
+_CA_BUILD_LOADED = {"done": False}
+
+
+def _ca_build_disk_load():
+    if _CA_BUILD_LOADED["done"]:
+        return
+    _CA_BUILD_LOADED["done"] = True
+    try:
+        with open(_CA_BUILD_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f) or {}
+        bid, ts = str(d.get("id") or ""), float(d.get("t") or 0)
+        if bid and time.time() - ts < 86400:
+            _CA_BUILD_ID["id"] = bid
+            _CA_BUILD_ID["t"] = ts
+    except Exception:
+        pass
+
+
+def _ca_build_disk_save():
+    try:
+        tmp = _CA_BUILD_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"id": _CA_BUILD_ID["id"], "t": _CA_BUILD_ID["t"]}, f)
+        os.replace(tmp, _CA_BUILD_PATH)
+    except Exception:
+        pass
 
 
 def _ca_warm(n: int = 12):
@@ -5466,6 +5831,7 @@ def _ca_warm(n: int = 12):
 
 
 def _ca_build_id(force: bool = False) -> str:
+    _ca_build_disk_load()
     now = time.time()
     if not force and _CA_BUILD_ID["id"] and now - _CA_BUILD_ID["t"] < 86400:
         return _CA_BUILD_ID["id"]
@@ -5478,6 +5844,7 @@ def _ca_build_id(force: bool = False) -> str:
         if m:
             _CA_BUILD_ID["id"] = m.group(1)
             _CA_BUILD_ID["t"] = now
+            _ca_build_disk_save()
             return m.group(1)
     except Exception:
         pass
@@ -5505,6 +5872,35 @@ def _ca_front_json(route: str, query: str = ""):
         except Exception:
             return None
     return None
+
+
+# 后台预热：页面加载（/malora/lora/list）时顺手把 buildId 和几条 TLS 隧道备好。
+# 首次访问档案站走代理要现开隧道 + 抓首页（实测首页 3s+），这几秒以前正好卡在
+# 用户点开「缺失下载」面板的那一刻；提前在页面加载时跑掉，面板就只剩两次纯往返。
+_CA_PREWARM = {"at": 0.0, "running": False}
+
+
+def _ca_bg_prewarm(tunnels: int = 8):
+    """非阻塞预热，60s 内只跑一次。"""
+    import threading
+    now = time.time()
+    if _CA_PREWARM["running"] or now - float(_CA_PREWARM["at"] or 0) < 60:
+        return
+    _CA_PREWARM["at"] = now
+    _CA_PREWARM["running"] = True
+
+    def go():
+        try:
+            _ca_build_id()
+            if _ca_session() is not None:
+                _ca_warm(tunnels)
+        except Exception:
+            pass
+        finally:
+            _CA_PREWARM["running"] = False
+
+    threading.Thread(target=go, daemon=True).start()
+    _civitai_bg_prewarm()
 
 
 def _ca_search_hop(qtext: str, page: int):
@@ -5562,6 +5958,7 @@ def _ca_json_hedged(url: str, timeout: float = 4.0, delay: float = 1.2):
 # 结果落盘：同一个文件名第二次扫（甚至重启 ComfyUI 后）直接命中，不再走网络
 _CA_DISK_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".ca_cand_cache.json")
 _CA_DISK = None
+_CA_DISK_LOCK = None
 
 
 def _ca_disk_load() -> dict:
@@ -5577,12 +5974,19 @@ def _ca_disk_load() -> dict:
 
 
 def _ca_disk_save():
+    # 批量查时 15 个线程会同时命中这里；没锁时既会把整份 JSON 反复序列化（几千条时上百 ms），
+    # 也可能两个线程同时写 tmp 互相踩。加锁串行，后到的直接复用前一次写盘结果。
+    global _CA_DISK_LOCK
     try:
-        data = _ca_disk_load()
-        tmp = _CA_DISK_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, _CA_DISK_PATH)
+        import threading
+        if _CA_DISK_LOCK is None:
+            _CA_DISK_LOCK = threading.Lock()
+        with _CA_DISK_LOCK:
+            data = _ca_disk_load()
+            tmp = _CA_DISK_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, _CA_DISK_PATH)
     except Exception:
         pass
 
@@ -6070,6 +6474,30 @@ def _ca_archive_candidates(name: str, pages: int = 1, max_items: int = 3, famili
     qlist = [stem or raw_name]
     if spaced and spaced not in qlist:
         qlist.append(spaced)
+    # 近似搜索与上面的精确搜索并行发出：精确命中就直接丢弃这发的结果（只多发一个请求，
+    # 实测档案站 24 并发全 200、不触发限流）；没命中时近似行已经在手里，
+    # 省掉原来「确认 miss 之后再等 0.9s」的那一跳。
+    # 打分逻辑、0.28 阈值、排序都不变，只是数据提前到了。
+    _apx_rows_pre = None
+    _apx_ev = None
+    try:
+        _apx_toks = _ca_approx_tokens(_hex_alias or raw_name)
+    except Exception:
+        _apx_toks = []
+    _apx_q = _apx_toks[0] if _apx_toks else None
+    if _apx_q and _apx_q not in qlist and not _ca_quota_blocked():
+        _apx_ev = threading.Event()
+
+        def _apx_go(_q=_apx_q):
+            nonlocal _apx_rows_pre
+            try:
+                _apx_rows_pre = _ca_search_hop(_q, 1) or []
+            except Exception:
+                _apx_rows_pre = []
+            finally:
+                _apx_ev.set()
+
+        threading.Thread(target=_apx_go, daemon=True).start()
     for qi, qtext in enumerate(qlist):
         for p in range(1, max(1, pages) + 1):
             # rating=all 必须带：站点默认只返回 SFW 结果，而 LoRA 里 NSFW 占大头，
@@ -6150,7 +6578,17 @@ def _ca_archive_candidates(name: str, pages: int = 1, max_items: int = 3, famili
     # 放宽也没有 → 近似兜底：拿最有辨识度的一个词搜，沾一个词就列出来（标「档案站·近似」，
     # 相似度低、可能跨底座，只供人工判断，miss 路径多花一跳搜索）
     if not exact and _can_fallback:
-        exact = _ca_approx_rows(raw_name, tf, max_items)
+        # 近似行：抬头那发并行搜索基本已经回来了（最多等 6s 兜底）。
+        # 先在「精确搜索已拿回的行」里挑，再在「并行预取的近似行」里挑——两步都是本地打分、
+        # 不花网络；两个来源都不行才补发一次搜索（预取失败/空结果的兜底）。
+        if _apx_ev is not None:
+            _apx_ev.wait(6)
+        _apx_rows = _apx_rows_pre or []
+        exact = _ca_approx_rows(raw_name, tf, max_items, rows) if rows else []
+        if not exact and _apx_rows:
+            exact = _ca_approx_rows(raw_name, tf, max_items, _apx_rows)
+        if not exact:
+            exact = _ca_approx_rows(raw_name, tf, max_items)
         approx = bool(exact)
     # 同名文件常有多个上传者（同一个 sha 挂着几条记录），按「civitai 源优先 + 下载量」排序，
     # 取最权威那条；同 sha 只保留一次。同系列候选还要按真实相似度保持先后（别被下载量顶掉）
@@ -6171,47 +6609,68 @@ def _ca_archive_candidates(name: str, pages: int = 1, max_items: int = 3, famili
             kept.append(r)
         exact = kept
     out = []
-    # 档案站里同一个文件名常被各平台转存很多份（modelscope / 抱脸 / other），
-    # 只有 platform=civitai 的那些才有 modelId→RED 页。有 civitai 源时先只查这些，
-    # 少抓一半以上 sha256 详情（vvvv 那些同名三份的典型）
-    civ_only = [r for r in exact if str(r.get("platform") or "") == "civitai"]
-    src_rows = civ_only if civ_only else exact
-    # 先按排好的顺序取前 max_items 个不同 sha（同名多上传者大多指向同一个 sha，去重后通常只剩 1~2 个）
-    hashes = []
-    _hash_cap = 2 if approx else max_items
-    for r in src_rows:
-        h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
-        if h and h not in hashes:
-            hashes.append(h)
-        if len(hashes) >= _hash_cap:
-            break
-    # 这些 sha256 查询互不依赖，并发（原来是一条一条串行，3 个候选要 3 个往返）
+    # 说明：下面按 exact 的排序逐个按需抓 sha256 详情，抓到第 1 条能用的就停
+    # （civitai 源优先的排序已在 _exact_rank 里做过，不需要再单独筛一份列表）
+    # 这些 sha256 详情页按需抓：面板最终只留 1 条（见函数末尾 out[:1]），
+    # 以前先给 3 个候选各抓一次 sha256（每个 ~0.8s，走代理 1~2s），命中的第 1 个就够，
+    # 白花两跳。这里改成边用边抓、够 1 条立即停；只有前面几条都没身份时才继续往后抓，最多 3 个。
     pages = {}
-    if hashes:
+    _loads = [0]
+    _pg_lock = threading.Lock()
+
+    def _page_for(h):
+        with _pg_lock:
+            if h in pages:
+                return pages[h]
+            if _loads[0] >= 3:
+                return {}
+            _loads[0] += 1
+        # 直接拿整份 pageProps（里面有 files[] 每条的 model_id / model_version_id），
+        # 才知道「这个 sha 到底属于哪个模型」——只看 models[0] 会把别的模型安上来
+        pp = _ca_front_json("sha256/" + h)
+        if not isinstance(pp, dict) or not pp.get("models"):
+            pp2 = {}
+            if not _ca_quota_blocked() and not approx:  # 数据路由失败才退回抓整页 __NEXT_DATA__；
+                # 近似档不抓整页：多花 2~3s 只为一条低置信候选不值当，抓不到就跳过这一行
+                try:
+                    pp2 = _ca_next_data("https://civitaiarchive.com/sha256/" + h, 6.0)
+                except Exception:
+                    pp2 = {}
+            pp = pp2 if isinstance(pp2, dict) and pp2.get("models") else (pp if isinstance(pp, dict) else {})
+        pages[h] = pp
+        return pp
+
+    def _prefetch_pages(rows_iter, limit=3):
+        """把前 limit 条 sha256 详情并发抓回来（同一个连接池，3 条 ≈ 1 条的耗时）。
+        只给「需要连着试好几条」的近似档用；精确档仍是抓到第 1 条就停，不预取。"""
+        todo = []
+        for r in rows_iter:
+            h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
+            if h and "/" not in h and h not in todo:
+                todo.append(h)
+            if len(todo) >= limit:
+                break
+        if len(todo) < 2:
+            return
         from concurrent.futures import ThreadPoolExecutor
-        def _load(h):
-            # 直接拿整份 pageProps（里面有 files[] 每条的 model_id / model_version_id），
-            # 才知道「这个 sha 到底属于哪个模型」——只看 models[0] 会把别的模型安上来
-            pp = _ca_front_json("sha256/" + h)
-            if not isinstance(pp, dict) or not pp.get("models"):
-                pp2 = {}
-                if not _ca_quota_blocked() and not approx:  # 数据路由失败才退回抓整页 __NEXT_DATA__；
-                    # 近似档不抓整页：多花 2~3s 只为一条低置信候选不值当，抓不到就跳过这一行
-                    try:
-                        pp2 = _ca_next_data("https://civitaiarchive.com/sha256/" + h, 6.0)
-                    except Exception:
-                        pp2 = {}
-                pp = pp2 if isinstance(pp2, dict) and pp2.get("models") else (pp if isinstance(pp, dict) else {})
-            return h, pp
-        with ThreadPoolExecutor(max_workers=min(len(hashes), 4)) as pool:
-            for h, mv in pool.map(_load, hashes):
-                pages[h] = mv
+        with ThreadPoolExecutor(max_workers=len(todo)) as pool:
+            list(pool.map(_page_for, todo))
+
     _seen_mids = set()
+    # 近似档要连着试几条（很多只是抱脸/魔塔转存、没有 model_id 会被跳过），
+    # 串行一条条抓 3 跳 ≈ 2.4s；这里把前 3 条的详情页一次性并发抓回（≈0.8s）
+    if approx:
+        _prefetch_pages(exact, 3)
     for r in exact:
         h = str(r.get("url") or "").split("/sha256/")[-1].strip("/")
-        if not h or h not in pages:
+        # 非 sha256 记录（tensorart / modelscope 这类纯镜像行）：url 里没有 /sha256/，
+        # 以前会把整条 URL 当 hash 去请求 → 404 再退回抓整页 __NEXT_DATA__（6s 超时）白等。
+        # 这种行本来也拿不到 model_id，直接跳过，少一次注定失败的网络往返。
+        if not h or "/" in h:
             continue
-        pp = pages.pop(h) or {}
+        pp = _page_for(h) or {}
+        if not pp:
+            continue
         models = pp.get("models") or []
         pfiles = pp.get("files") or []
         # 身份以「这个 sha 对应的那条文件记录」为准：pageProps.files[] 里每条都带
@@ -6321,9 +6780,8 @@ def _ca_archive_candidates(name: str, pages: int = 1, max_items: int = 3, famili
             "relaxed": bool(relaxed),
             "approx": bool(approx),
         })
-        # 近似档只要一条：内部仍按多条抓详情（有的只是抱脸转存、没有 RED 编号会被跳过），
-        # 但真正给出去的只留最像的那一个
-        if len(out) >= (1 if approx else max_items):
+        # 面板只展示最像的 1 条（函数末尾统一 out[:1]），攒够 1 条就不再往后抓详情页
+        if len(out) >= 1:
             break
     print(f"🗂️ [MA Loader] CivArchive 精确同名 {len(out)} 个（{name}，扫描 {len(rows)} 行，"
           f"{round((time.time() - _ca_t0) * 1000)}ms）")

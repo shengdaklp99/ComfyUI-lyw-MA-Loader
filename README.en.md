@@ -10,6 +10,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 Only notable changes are listed here; minor visual or text tweaks are omitted.
 
+### 1.0.19
+
+- LoRA string import gains **📝 Grab prompt** / **⚙ Grab sampling params**: metadata is prefetched right after an image or workflow is imported, and each button shows its own state (fetching / ready / no data) before you open the text
+- Prompt grabbing no longer requires a sampler wired straight into CLIPTextEncode: text is traced upstream through WeiLin prompt nodes, text links, Set/Get relays and guider chains; a negative zeroed by ConditioningZeroOut is labelled as effectively empty
+- The M menu can stay on screen as a floating panel (Settings → Show floating panel): draggable, collapses into an icon strip, and remembers its position and state
+- Locally missing LoRAs are highlighted red with a **⚠ missing** tag in front of the name; folder headers and the top bar also report how many are missing
+- Civitai metadata fetching is faster: on-disk cache, connection reuse and parallel preview downloads
+
 ### 1.0.18
 
 - Model picker now has three separate view buttons — **Thumbnail / Icon / Text** — with a uniform 2px green selection border; gallery thumbnails share one cache with the LoRA dialog and are pre-decoded while idle, so covers are ready the moment the menu opens
@@ -25,16 +33,16 @@ Only notable changes are listed here; minor visual or text tweaks are omitted.
 - LoRA / base-model grids now render the first screen only and append as you scroll, so switching folders no longer rebuilds the whole folder
 - Card covers appear together with the card itself — no black frame first, and no spinner or fade
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.16)</summary>
+
 ### 1.0.16
 
 - Top-bar M menu gains **LoRA string import**; when the canvas holds several loaders you can choose which one to add to
 - Sharper image parsing: LoRAs are read even from Civitai-Saver images that only store hashes; muted, bypassed or unconnected nodes are ignored
 - "Find missing LoRA links" shows up to 3 RED/Civitai candidates with a similarity score, 100% same-name hits highlighted, one click to open or copy
 - The import dialog remembers its position; links open in your default browser
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.15)</summary>
 
 ### 1.0.15
 
@@ -176,6 +184,8 @@ Drop a generated image (PNG / WebP / JPG) or a workflow `.json` into the import 
 
 The dialog remembers where you left it, and when the canvas holds several loaders you pick which one to add to. For files still missing, "Find missing LoRA links" lists 3 RED/Civitai candidates with a similarity score (100% same-name highlighted) to open or copy.
 
+The same dialog carries two read-only buttons, **📝 Grab prompt** and **⚙ Grab sampling params**. Metadata is prefetched automatically after import and each button reports its own state (fetching / ready / no data); opening it shows the positive and negative text plus segmented sampling settings. Text is traced upstream along the links, so WeiLin prompt nodes, text links, Set/Get relays and guider chains all resolve; a negative zeroed by ConditioningZeroOut is labelled as effectively empty.
+
 <img src="docs/preview-lora-string.png" width="520" alt="LoRA string import dialog">
 
 ### Presets and favorites
@@ -209,7 +219,7 @@ Trigger words and preview images are resolved by SHA256 against Civitai; when th
 
 ### Base models page
 
-The M icon in the node title bar opens a small menu: **Base models / LoRA models / LoRA string import / Missing models / Settings**. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
+The M icon in the node title bar opens a small menu: **Base models / LoRA models / LoRA string import / Missing models / Settings**. Settings can turn this menu into a **floating panel** that stays on screen: drag it anywhere, click once to collapse it into an icon strip, and its position and state are remembered; click the same entry again to close it. The base-model page browses every checkpoint and diffusion_model in your `models` folder:
 
 - grid of previews, folders, sorting, and a search box that is focused as soon as the page opens
 - remembers the folder you were in when you come back
@@ -226,6 +236,7 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 - click an item to jump to its node on the canvas (subgraphs are opened first)
 - **Fix references in one click**: when a local file of the same name exists it is swapped in, errors cleared, missing models rescanned and the workflow saved; the fix is remembered and reapplied next time
 - candidates are filtered by base-model family (Krea2 / Anima / Flux / XL family / SD1.5 / Moss / Qwen / HiDream / Chroma / Wan)
+- missing LoRAs are highlighted red in the list with a **⚠ missing** tag in front of the name; folder headers and the top bar also report how many are missing, visible even when folded
 
 ### Lora Manager integration (optional)
 
