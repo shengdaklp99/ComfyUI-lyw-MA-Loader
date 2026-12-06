@@ -6,6 +6,8 @@ English: [README.en.md](README.en.md)
 
 如果这个插件对你有帮助，欢迎点个 ⭐ **Star**，能让更多 ComfyUI 用户找到它。
 
+📺 **中文视频教学（B 站）**：[教学 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [教学 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/)
+
 ## 更新介绍
 
 这里只记录重要更新，颜色、文案等小改动不写入。
