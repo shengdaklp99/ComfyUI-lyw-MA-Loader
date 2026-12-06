@@ -8,8 +8,6 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-Only notable changes are listed here; minor visual or text tweaks are omitted.
-
 ### 1.0.20
 
 - Fixed empty **presets and favorites sidebar** after creating a loader from the top bar ("LoRA models" / "LoRA string import") on a canvas that had none
