@@ -1057,6 +1057,244 @@ function mplPickTopbarMaNode() {
     return selectedNodes.find(mplIsMaNode) || mplMaNodes()[0] || null;
 }
 let _mplLoraModalEl = null;   // 最近一次打开的「LoRA 模型」窗口（临时实例也能被再点一次关掉）
+// 拖进来的文件里有没有「从资源管理器拖文件」——只有这种才算导入，画布内拖行不带 Files
+function mplDroppedFiles(e) {
+    const types = e && e.dataTransfer && e.dataTransfer.types;
+    if (!types || !Array.from(types).some(t => t === "Files")) return null;
+    const dt = e.dataTransfer;
+    let files = dt.files && dt.files.length ? Array.from(dt.files) : [];
+    // 少数浏览器 / 部分来源在 drop 时 files 仍为空，退回收 items
+    if (!files.length && dt.items && dt.items.length) {
+        files = Array.from(dt.items)
+            .filter(it => it && it.kind === "file" && typeof it.getAsFile === "function")
+            .map(it => it.getAsFile())
+            .filter(Boolean);
+    }
+    return files.length ? files : null;
+}
+// 悬停阶段（dragenter / dragover）浏览器出于「保护模式」可能不给 files，只能看 types。
+// 这里只判断「是不是文件拖拽」，真正取文件放在 drop 里做。
+function mplIsFileDrag(e) {
+    const types = e && e.dataTransfer && e.dataTransfer.types;
+    if (!types) return false;
+    return Array.from(types).some(t => t === "Files" || t === "application/x-moz-file");
+}
+// 把带信息的图片 / 工作流 json 拖到 MA 节点或悬浮面板上：直接开「LORA 串导入」并把文件丢进去解析
+function mplOpenStringImportWithFiles(files, preferNode) {
+    const list = Array.from(files || []).filter(Boolean);
+    if (!list.length) return false;
+    const ok = list.every(f => /\.(png|webp|jpe?g|json)$/i.test(String(f.name || ""))
+        || /^image\//.test(String(f.type || "")) || /json/.test(String(f.type || "")));
+    if (!ok) return false;
+    let node = (preferNode && mplIsMaNode(preferNode)) ? preferNode : mplPickTopbarMaNode();
+    let ephemeral = false;
+    if (!node) {
+        try {
+            node = LiteGraph.createNode(NODE_NAME);
+            if (node && !node.loraData) node.loraData = { loras: [], folders: [] };
+            if (node) { node.__mplEphemeral = true; mplTrackEphemeral(node); ephemeral = true; }
+        } catch (e) { node = null; }
+    }
+    if (!node || typeof node.showLoraStringModal !== "function") return false;
+    if (ephemeral && typeof node.updateWidget === "function") {
+        // 和顶栏「LORA 串导入」一致：写过控件值就说明用户点了「加入节点」，把临时实例真正放进画布
+        const origUpdate = node.updateWidget.bind(node);
+        node.updateWidget = function(...args) {
+            const r = origUpdate(...args);
+            mplPlaceEphemeralNode(node);
+            return r;
+        };
+    }
+    _mplStringImportFams = null;
+    const maNodes = mplMaNodes();
+    const targets = ephemeral
+        ? (maNodes.length ? maNodes.concat([node]) : [node])
+        : null;   // 拖到具体节点上就加到这个节点，不再弹「加到哪个」
+    node.showLoraStringModal({ targets: (targets && targets.length > 1) ? targets : null, files: list });
+    return true;
+}
+// 给一个 DOM 区域挂上「拖文件即导入」：有文件才接管，画布内的排序拖拽原样放行
+function mplBindFileDropZone(el, getTargetNode) {
+    if (!el || el.__mplFileDropBound) return;
+    el.__mplFileDropBound = true;
+    let depth = 0;
+    const paint = (on) => {
+        el.style.outline = on ? "2px dashed #6c8cff" : "";
+        el.style.outlineOffset = on ? "-2px" : "";
+    };
+    el.addEventListener("dragenter", (e) => {
+        if (!mplIsFileDrag(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        depth += 1;
+        paint(true);
+    });
+    el.addEventListener("dragover", (e) => {
+        if (!mplIsFileDrag(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        try { e.dataTransfer.dropEffect = "copy"; } catch (err) {}
+    });
+    el.addEventListener("dragleave", (e) => {
+        if (!mplIsFileDrag(e)) return;
+        depth = Math.max(0, depth - 1);
+        if (!depth) paint(false);
+    });
+    el.addEventListener("drop", (e) => {
+        const files = mplDroppedFiles(e);
+        if (!files) return;
+        e.preventDefault(); e.stopPropagation();
+        // 同一个元素上还挂着节点自己的排序拖拽 ondrop，文件拖入时别再让它跑
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        depth = 0;
+        paint(false);
+        const target = typeof getTargetNode === "function" ? getTargetNode() : null;
+        if (!mplOpenStringImportWithFiles(files, target)) {
+            mplFlash("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json", 2600);
+        }
+    });
+}
+
+// 整个 MA 节点界面（画布上的标题栏 / 端口行 / 绿色空白区 + DOM 的列表 / 侧栏 / 底部按钮）都算拖入区。
+// 在 window 捕获阶段接管文件拖拽：先于 ComfyUI「拖 json 打开工作流」和 LiteGraph 的默认投放，避免被抢走。
+let _mplGlobalDropInstalled = false;
+let _mplGlobalDropHover = null;
+function mplScreenToGraph(clientX, clientY) {
+    const c = app?.canvas;
+    const el = c?.canvas;
+    if (!el || !c.ds) return null;
+    const r = el.getBoundingClientRect();
+    const s = c.ds.scale || 1;
+    const o = c.ds.offset || [0, 0];
+    return [(clientX - r.left) / s - o[0], (clientY - r.top) / s - o[1]];
+}
+function mplMaNodeAtPoint(cx, cy, clientX, clientY) {
+    const nodes = mplMaNodes();
+    for (let i = nodes.length - 1; i >= 0; i--) {
+        const n = nodes[i];
+        if (!n || n.flags?.collapsed) continue;
+        const b = (typeof n.getBounding === "function")
+            ? n.getBounding()
+            : [n.pos?.[0] || 0, n.pos?.[1] || 0, n.size?.[0] || 0, n.size?.[1] || 0];
+        if (b && cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] && cy <= b[1] + b[3]) return n;
+        // DOM 区域比节点框大时（列表撑开）也算
+        const div = n.embeddedDiv;
+        if (div) {
+            const r = div.getBoundingClientRect();
+            if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return n;
+        }
+    }
+    return null;
+}
+function mplPaintNodeDropHover(node, on) {
+    if (!node || !node.embeddedDiv) return;
+    node.embeddedDiv.style.outline = on ? "2px dashed #6c8cff" : "";
+    node.embeddedDiv.style.outlineOffset = on ? "-2px" : "";
+    try { app.canvas?.setDirty?.(true, true); } catch (e) {}
+}
+// 清掉所有「拖拽悬停」残留：文件夹行金色虚线、侧栏分组蓝框、节点蓝色虚线
+function mplClearDropPaint() {
+    try {
+        document.querySelectorAll(".mpl-folder-row.drag-over, .mpl-folder-row.mpl-top-drop-before, .mpl-folder-row.mpl-top-drop-after")
+            .forEach(el => el.classList.remove("drag-over", "mpl-top-drop-before", "mpl-top-drop-after"));
+        document.querySelectorAll(".mpl-side-group.mpl-side-drop").forEach(el => el.classList.remove("mpl-side-drop"));
+        document.querySelectorAll(".mpl-sidebar, .mpl-list-scroll, .mpl-footer, .mpl-main-pane, .mpl-main-split")
+            .forEach(el => { el.style.outline = ""; el.style.outlineOffset = ""; });
+        mplMaNodes().forEach(n => { if (n.embeddedDiv) { n.embeddedDiv.style.outline = ""; n.embeddedDiv.style.outlineOffset = ""; } });
+    } catch (e) {}
+}
+function mplInstallGlobalFileDrop() {
+    if (_mplGlobalDropInstalled) return;
+    _mplGlobalDropInstalled = true;
+    const hit = (e, forDrag) => {
+        if (forDrag ? !mplIsFileDrag(e) : !mplDroppedFiles(e)) return null;
+        // 1) 落点在 MA 节点自己的 DOM 里（列表 / 侧栏 / 标题行 / 底部按钮）：按祖先直查，最稳
+        let el = e.target;
+        let guard = 0;
+        while (el && guard++ < 40) {
+            if (el.__mplNodeRef && mplIsMaNode(el.__mplNodeRef)) return el.__mplNodeRef;
+            el = el.parentElement || (el.getRootNode && el.getRootNode().host) || null;
+        }
+        // 2) 画布上画的部分（标题栏 / 端口行 / 空白区）：按坐标判
+        const p = mplScreenToGraph(e.clientX, e.clientY);
+        if (!p) return null;
+        return mplMaNodeAtPoint(p[0], p[1], e.clientX, e.clientY);
+    };
+    try { window.__mplDropDebug = { hit, toGraph: mplScreenToGraph, nodeAt: mplMaNodeAtPoint }; } catch (e) {}
+    const setHover = (node) => {
+        if (_mplGlobalDropHover === node) return;
+        mplPaintNodeDropHover(_mplGlobalDropHover, false);
+        _mplGlobalDropHover = node;
+        mplPaintNodeDropHover(node, !!node);
+    };
+    // 整个 MA 节点界面都当拖入区：捕获阶段接管文件拖拽，先于 ComfyUI / LiteGraph 的默认投放。
+    // 同时挂在 window / document / 画布元素三层，任何一层被别的插件打断都还有下一层兜底。
+    const seen = new WeakSet();
+    const once = (e) => {
+        if (seen.has(e)) return false;
+        seen.add(e);
+        return true;
+    };
+    const onEnter = (e) => {
+        if (!once(e)) return;
+        const node = hit(e, true);
+        if (!node) { setHover(null); return; }
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        setHover(node);
+    };
+    const onOver = (e) => {
+        if (!once(e)) return;
+        const node = hit(e, true);
+        if (!node) { setHover(null); return; }
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        try { e.dataTransfer.dropEffect = "copy"; } catch (err) {}
+        setHover(node);
+    };
+    const onLeave = (e) => {
+        if (!mplIsFileDrag(e)) return;
+        if (!hit(e, true)) setHover(null);
+    };
+    const onDrop = (e) => {
+        const files = mplDroppedFiles(e);
+        if (!files) return;
+        const node = hit(e);
+        if (!node) { setHover(null); mplClearDropPaint(); return; }
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        setHover(null);
+        mplClearDropPaint();
+        if (!mplOpenStringImportWithFiles(files, node)) {
+            mplFlash("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json", 2600);
+        }
+    };
+    const bind = (target) => {
+        if (!target || target.__mplFileDropGlobal) return;
+        target.__mplFileDropGlobal = true;
+        target.addEventListener("dragenter", onEnter, true);
+        target.addEventListener("dragover", onOver, true);
+        target.addEventListener("dragleave", onLeave, true);
+        target.addEventListener("drop", onDrop, true);
+        target.addEventListener("dragend", () => { setHover(null); mplClearDropPaint(); }, true);
+    };
+    bind(window);
+    bind(document);
+    const bindCanvas = () => {
+        const el = app?.canvas?.canvas;
+        if (!el) return false;
+        bind(el);   // 同一个守卫 WeakSet，多层重复触发只处理一次
+        return true;
+    };
+    if (!bindCanvas()) {
+        let tries = 0;
+        const t = setInterval(() => {
+            if (bindCanvas() || ++tries > 40) clearInterval(t);
+        }, 500);
+    }
+}
 // 未入图的临时实例（顶栏弹窗用的那一个）不在 graph._nodes 里，
 // 遍历「所有加载器」刷新侧栏时会漏掉它 → 预设/收藏夹一直空白。这里单独登记一份。
 const MPL_EPHEMERAL_NODES = new Set();
@@ -5546,8 +5784,12 @@ function mplAlert(message, title = "提示") {
 
 function mplMetaParseJson(text) {
     if (!text) return null;
-    try { return JSON.parse(text); }
-    catch (e) { try { return JSON.parse(String(text).replace(/\bNaN\b/g, "null")); } catch (e2) { return null; } }
+    const t = String(text);
+    // 12/07 十一修：≥16 位整数先引成字符串再 parse（JSON.parse 会把大种子丢精度，
+    // 面板显示与画布对不上、同步比较也可能误判）。只处理 "键": 数字 形态，小数不受影响。
+    const safe = t.replace(/(:\s*)(-?\d{16,})(\s*[},\]])/g, '$1"$2"$3');
+    try { return JSON.parse(safe); }
+    catch (e) { try { return JSON.parse(t.replace(/\bNaN\b/g, "null")); } catch (e2) { return null; } }
 }
 function _mplIsSamplerClass(ct) {
     ct = String(ct || "");
@@ -5750,6 +5992,42 @@ function mplMossChains(raw) {
     }
     return out.length ? out : null;
 }
+// 画廊/选图节点的 JSON 载荷里常常存着这条图的 prompt（SuperCivitaiGalleryNode 的
+// selection_data、SuperGalleryNode 的 selections 等）。正文只在这些 JSON 里时从这儿取。
+function mplGalleryPromptFromJson(s) {
+    if (typeof s !== "string") return null;
+    const t = s.trim();
+    if (t.length < 40 || t[0] !== "{") return null;
+    let o = null;
+    try { o = JSON.parse(t); } catch (e) { return null; }
+    let best = "";
+    const scan = (v, depth) => {
+        if (!v || depth > 6) return;
+        if (Array.isArray(v)) { v.slice(0, 24).forEach(x => scan(x, depth + 1)); return; }
+        if (typeof v !== "object") return;
+        for (const k in v) {
+            if (/^prompt$/i.test(k) && typeof v[k] === "string" && v[k].trim().length > best.length) best = v[k];
+            else scan(v[k], depth + 1);
+        }
+    };
+    scan(o, 0);
+    if (best.trim()) return best;
+    // 没有 prompt 字段：退一步取最长的一段像正文的字符串（跳过 url / 路径 / 纯 id）
+    const cands = [];
+    const walk = (v, depth) => {
+        if (!v || depth > 6) return;
+        if (typeof v === "string") {
+            const x = v.trim();
+            if (x.length >= 24 && /[ ,，]/.test(x) && !/^(https?:\/\/|[A-Za-z]:[\\/]|\/)/.test(x)) cands.push(x);
+            return;
+        }
+        if (Array.isArray(v)) { v.slice(0, 24).forEach(x => walk(x, depth + 1)); return; }
+        if (typeof v === "object") { for (const k in v) walk(v[k], depth + 1); }
+    };
+    walk(o, 0);
+    cands.sort((a, b) => b.length - a.length);
+    return cands[0] || null;
+}
 function mplPromptsFromPrompt(promptText) {
     const g = mplMetaParseJson(promptText);
     if (!g || typeof g !== "object") return null;
@@ -5784,6 +6062,30 @@ function mplPromptsFromPrompt(promptText) {
             if (b && b.trim()) parts.push(b.trim());
             return parts.length ? parts.join(d) : null;
         }
+        // ShowText（pysssss 等）：「把链上的文本显示出来」的节点，text_0 就是最终正文。
+        // 有些工作流把真正进 CLIP 的那条链接到了合并节点（ZML_MergeText 等）上，正文只剩在这里。
+        if (/^ShowText/i.test(ct)) {
+            const st = (typeof ins.text_0 === "string" && ins.text_0.trim())
+                ? ins.text_0
+                : (typeof ins.text === "string" && ins.text.trim() ? ins.text : null);
+            if (st && !/^(（空|\(empty|empty)/i.test(st.trim())) return st;
+        }
+        // 合并类节点（ZML_MergeText / TextMerge / Concat…）：按 文本1、文本2… 的顺序拼上游，
+        // 分隔符取节点自己的「分隔符 / delimiter」，没有就用换行
+        if (/MergeText|TextMerge|TextConcat|Concat|JoinText|TextCombine/i.test(ct)) {
+            const dRaw = (typeof ins["分隔符"] === "string") ? ins["分隔符"]
+                : (typeof ins.delimiter === "string" ? ins.delimiter : "\n\n");
+            const d = String(dRaw).replace(/\\n/g, "\n");
+            const keys = Object.keys(ins).filter(k => Array.isArray(ins[k]));
+            keys.sort((a, b) => ((parseInt(String(a).replace(/[^\d]/g, ""), 10) || 0)
+                - (parseInt(String(b).replace(/[^\d]/g, ""), 10) || 0)));
+            const parts = [];
+            for (const k of keys) {
+                const r = textOf(L(ins[k]), seen, depth + 1, side);
+                if (r && r.trim()) parts.push(r.trim());
+            }
+            if (parts.length) return parts.join(d);
+        }
         // ConditioningZeroOut = 负向置零，不读（穿透会把正向文本当成负向，误导）。
         if (/ConditioningZeroOut/i.test(ct)) return null;
         // 正文判定按**内容**而不是类名（12/05 三修）：类名含 Lora 会误杀 WeiLinPromptUIWithoutLora
@@ -5796,6 +6098,12 @@ function mplPromptsFromPrompt(promptText) {
         }
         // moss_box：boxes 原文就是进 CLIP 的画框载荷（正向正文就是它，CMV 同款显示）
         if (/moss_box/i.test(ct) && typeof ins.boxes === "string" && ins.boxes.trim()) return ins.boxes;
+        // 画廊 / 选图节点：正文藏在 selection_data 这类 JSON 里
+        for (const k in ins) {
+            if (typeof ins[k] !== "string") continue;
+            const gp = mplGalleryPromptFromJson(ins[k]);
+            if (gp) return gp;
+        }
         // link 兜底：文本类输入名优先，避免一头扎进 model/clip 侧
         const linkKeys = Object.keys(ins).filter(k => Array.isArray(ins[k]));
         linkKeys.sort((a, b) => ((/text|prompt|cond|string/i.test(b) ? 1 : 0) - (/text|prompt|cond|string/i.test(a) ? 1 : 0)));
@@ -5821,6 +6129,47 @@ function mplPromptsFromPrompt(promptText) {
             if (upNeg && /ConditioningZeroOut/i.test(String(upNeg.class_type || ""))) negZero = true;
             const t = textOf(String(ins.negative[0]), {}, 0);
             if (t && t.trim()) neg.push(t.trim());
+        }
+    }
+    // ShowText 显示的正是最终送进 CLIP 的正文（节点自带预览，长文本一般只留在这里）。
+    // 链上取到的可能是画廊原图 prompt 之类的“上游来源”，跟本次实际生成不一致，所以有 ShowText 就以它为准。
+    let showBest = "";
+    for (const id in g) {
+        const n = g[id];
+        if (!n || !/^ShowText/i.test(String(n.class_type || ""))) continue;
+        const ins = n.inputs || {};
+        const t = (typeof ins.text_0 === "string" && ins.text_0.trim())
+            ? ins.text_0
+            : (typeof ins.text === "string" ? ins.text : "");
+        if (t && t.trim().length > showBest.length) showBest = t.trim();
+    }
+    if (showBest.length >= 30 && showBest !== pos.join("\n\n").trim()) {
+        pos.length = 0;
+        pos.push(showBest);
+    }
+    // 兜底：采样器上没接正负、或者链上全是合并/显示节点取不到正文时，
+    // 扫全图的长字符串字段，最长的一段当正向（JSON 载荷、LoRA 串、路径、参数行不算）
+    if (!pos.length && !neg.length && !moss) {
+        let best = "", bestAt = "";
+        for (const id in g) {
+            const n = g[id];
+            if (!n) continue;
+            const ins = n.inputs || {};
+            for (const k in ins) {
+                const v = ins[k];
+                if (typeof v !== "string") continue;
+                const s = v.trim();
+                if (s.length < 24) continue;
+                if (/^[[{]/.test(s)) continue;
+                if (/^\s*<lora:/i.test(s)) continue;
+                if (s.indexOf('"safetensors"') >= 0) continue;
+                if (/^(https?:\/\/|[A-Za-z]:[\\/]|\/)/.test(s)) continue;
+                if (s.length > best.length) { best = s; bestAt = id + "/" + k; }
+            }
+        }
+        if (best) {
+            pos.push(best);
+            if (diag.length < 24) diag.push({ ct: "兜底取长文本 " + bestAt, strs: {} });
         }
     }
     if (!pos.length && !neg.length && !moss && !negZero) return null;
@@ -5936,22 +6285,37 @@ function mplPromptsFromWorkflowGraph(wf) {
             if (t && t.trim()) { found = true; (nm === "positive" ? pos : neg).push(t.trim()); }
         });
     });
-    // 兜底：条件经 guider / Set-Get 中转、采样器上根本没接 positive 时，按「文本载体节点」扫一遍，
+    // 兜底：条件经 guider / Set-Get 中转、采样器上根本没接 positive，或链上只取到
+    // 极短占位（"balanced" 之类）时，按「文本载体节点」扫一遍，
     // 最长的一段当正向，其余（同图里另外的文本载体）当负向候选；置零链上的节点不取。
-    if (!found) {
+    if (!found || !pos.some(p => p.trim().length >= 24)) {
         const cands = [];
         nodes.forEach(n => {
             if (Number(n.mode) === 4) return;
             const ct = String(n.type || "");
+            // 画廊节点：正文在 widgets 里的 JSON（selection_data / selections）
+            if (/Gallery/i.test(ct)) {
+                (Array.isArray(n.widgets_values) ? n.widgets_values : []).forEach(v => {
+                    const gp = mplGalleryPromptFromJson(v);
+                    if (gp && gp.trim() && !cands.some(c => c.t === gp.trim())) cands.push({ t: gp.trim() });
+                });
+                return;
+            }
             if (!/CLIPTextEncode|WeiLinPrompt|Prompt|Text|String/i.test(ct)) return;
             const t = textOf(String(n.id), {}, 0);
             if (!t) return;
             const s = t.trim();
-            if (s.length < 2) return;
+            // 太短的（"balanced"、采样器名之类）不算正文，宁可报「无数据」也别给错文本
+            if (s.length < 24) return;
             if (!cands.some(c => c.t === s)) cands.push({ t: s });
         });
         cands.sort((a, b) => b.t.length - a.t.length);
         if (cands.length) {
+            // 扫到了更长的正文就顶掉链上那段短占位，别把 "balanced" 当正向显示
+            if (pos.some(p => p.trim().length < 24) || !pos.length) {
+                pos.length = 0;
+                neg.length = 0;
+            }
             pos.push(cands[0].t);
             cands.slice(1).forEach(c => neg.push(c.t));
             found = true;
@@ -6130,6 +6494,56 @@ function _mplTopoRanks(ids, edges) {
 //   ② 同类型里按「参数值重合数」贪心选最像的（一段一段配，互不抢占）
 //   ③ 类型不同（图：标准 K 采样器 / 画布：高级版）也可配，但只有种子能映射（seed↔noise_seed），
 //      steps/denoise 语义完全不同，绝不自动换算
+// 画布采样节点自己的底模家族（12/07 十修）：沿 model/unet 输入向上游追到加载器，
+// 只认 ckpt_name / unet_name / model_name（底模），不认 lora_name（K2 画布挂 moss 名 LoRA 会误拦）。
+// 之前用「画布全部 loader 家族并集」，混合流画布或残留 moss 加载器会让 MOSS 段畅通无阻写进 K2 节点。
+function _mplCanvasNodeFams(allNodes, node) {
+    const fams = new Set();
+    if (!node) return fams;
+    const graph = app && app.graph;
+    const L = graph && graph.links;
+    const getLink = (lid) => {
+        if (!L) return null;
+        let l = L[lid] || L[String(lid)];
+        if (l) return l;
+        if (typeof L.find === "function") return L.find(x => x && (x.id === lid || String(x.id) === String(lid))) || null;
+        return null;
+    };
+    const seen = new Set([String(node.id)]);
+    const visit = (n, depth) => {
+        if (depth > 12 || !n) return;
+        (n.widgets || []).forEach(w => {
+            if (typeof w.value === "string" && /^(ckpt_name|unet_name|model_name)$/i.test(String(w.name || ""))) {
+                mplBaseFamilies(w.value).forEach(f => fams.add(f));
+            }
+        });
+        ((n.inputs) || []).forEach(inp => {
+            if (!inp || inp.link == null) return;
+            if (!/model|unet/i.test(String(inp.name || ""))) return;
+            const link = getLink(inp.link);
+            if (!link) return;
+            const up = allNodes.find(x => String(x.id) === String(link.origin_id));
+            if (!up || seen.has(String(up.id))) return;
+            seen.add(String(up.id));
+            visit(up, depth + 1);
+        });
+    };
+    visit(node, 0);
+    return fams;
+}
+// 种子控件界面显示刷新（12/07 十四修）：种子控件是 DOM widget，内部 .value 改了界面未必跟着变；
+// 残留显示会让用户误以为「写不动」，所以连「未改动（same）」分支也要刷显示。
+function _mplSetWidgetDisplay(w, nv) {
+    const txt = String(nv);
+    try { if (w && w.input && "value" in w.input) w.input.value = txt; } catch (e) {}
+    try {
+        const el = w && w.element;
+        if (el) {
+            const inp = (el.tagName === "INPUT") ? el : (el.querySelector && el.querySelector("input"));
+            if (inp && "value" in inp) inp.value = txt;
+        }
+    } catch (e) {}
+}
 function mplPairSegmentsToCanvas(segs, segFams) {
     const allNodes = ((app && app.graph && app.graph._nodes) || []);
     const nodes = allNodes.filter(n => _mplIsSamplerClass(n.type));
@@ -6140,16 +6554,19 @@ function mplPairSegmentsToCanvas(segs, segFams) {
         if (!/(checkpoint|unet|diffusion)/i.test(String(n.type || ""))) return;
         (n.widgets || []).forEach(w => { if (typeof w.value === "string") mplBaseFamilies(w.value).forEach(f => canvasFams.add(f)); });
     });
-    const famOK = (idx) => {
+    const famOK = (idx, node) => {
         const f = (segFams || [])[idx];
-        if (!f || !f.size || !canvasFams.size) return true;
-        return [...f].some(x => canvasFams.has(x));
+        if (!f || !f.size) return true;
+        // 12/07 十修：按「配对目标节点自己的底模家族」隔离，不再用画布并集
+        const nf = _mplCanvasNodeFams(allNodes, node);
+        if (!nf.size) return true;   // 画布侧认不出家族 → 不拦
+        return [...f].some(x => nf.has(x));
     };
     const used = new Set();
     const pairs = segs.map(seg => ({ seg: seg, node: null, how: "", cross: false }));
     pairs.forEach((p, i) => {
         const n = nodes.find(n => !used.has(n) && String(n.id) === String(p.seg.id));
-        if (n) { p.node = n; p.how = "id"; used.add(n); }
+        if (n && famOK(i, n)) { p.node = n; p.how = "id"; used.add(n); }
     });
     // ② 阶段拓扑配对（12/05 八修）：两侧段数=画布采样节点数且 ≥2 时，按潜空间链阶段序
     //    一一对应（首采对首采、二采对二采）。放在相似度之前——相似度会被上次同步写进
@@ -6160,9 +6577,9 @@ function mplPairSegmentsToCanvas(segs, segFams) {
         const rankToNode = new Map();
         nodes.forEach(n => { const rk = canvasRanks.get(String(n.id)); if (!rankToNode.has(rk)) rankToNode.set(rk, n); });
         pairs.forEach((p, i) => {
-            if (p.node || !famOK(i)) return;
+            if (p.node) return;
             const n = rankToNode.get(p.seg.rank);
-            if (n && !used.has(n)) {
+            if (n && !used.has(n) && famOK(i, n)) {
                 p.node = n; p.how = "rank";
                 p.cross = mplSamplerKind(n.type) !== mplSamplerKind(p.seg.type);
                 used.add(n);
@@ -6174,7 +6591,7 @@ function mplPairSegmentsToCanvas(segs, segFams) {
         const t = mplSamplerKind(p.seg.type);
         let best = null, bestScore = -1;
         nodes.forEach(n => {
-            if (used.has(n) || mplSamplerKind(n.type) !== t) return;
+            if (used.has(n) || mplSamplerKind(n.type) !== t || !famOK(i, n)) return;
             let score = 0;
             const wv = {};
             (n.widgets || []).forEach(w => { wv[w.name] = w.value; });
@@ -6186,7 +6603,7 @@ function mplPairSegmentsToCanvas(segs, segFams) {
     pairs.forEach((p, i) => {
         if (p.node || !famOK(i)) return;
         const t = mplSamplerKind(p.seg.type);
-        const cand = nodes.find(n => !used.has(n) && mplSamplerKind(n.type) !== t);
+        const cand = nodes.find(n => !used.has(n) && mplSamplerKind(n.type) !== t && famOK(i, n));
         if (cand) { p.node = cand; p.how = "cross"; p.cross = true; used.add(cand); }
     });
     return pairs;
@@ -6252,7 +6669,7 @@ async function mplSyncSampleParamsToCanvas(rows) {
         if (typeof L.find === "function") return L.find(x => x && (x.id === lid || String(x.id) === String(lid))) || null;
         return null;
     };
-    let written = 0, linked = 0, same = 0, missed = 0;
+    let written = 0, linked = 0, same = 0, missed = 0, failed = 0;
     const touched = new Set();
     rows.forEach(r => {
         const tgt = r._tgt;
@@ -6267,30 +6684,60 @@ async function mplSyncSampleParamsToCanvas(rows) {
             const num = Number(it.v);
             const inp = (node.inputs || []).find(i => i && i.name === it.wname && i.link != null);
             if (inp) {
-                // 连线优先：追上游值节点写（生效值在上游）
+                // 连线优先（12/07 十二修）：沿连线向上游走最多 3 跳找种子控件——不再限定节点类型名
+                //（rgthree/Easy-Use/Primitive 命名五花八门，旧的单跳+类型白名单经常追不到），
+                // 找「名字带 seed 或值是纯数字形态」的控件写；值类型跟随目标（number→数值，string→精确原文，
+                // bigint→BigInt）；写不进如实计 failed / linked
                 const link = getLink(inp.link);
-                const up = link && nodes.find(n => String(n.id) === String(link.origin_id));
-                if (up && Array.isArray(up.widgets_values) && up.widgets_values.length
-                    && /Primitive|Seed|seed|RandomNoise|Random/i.test(String(up.type || ""))) {
-                    const nv = typeof up.widgets_values[0] === "number" ? num : it.v;
-                    if (String(up.widgets_values[0]) !== String(nv)) {
-                        up.widgets_values[0] = nv;
-                        if (up.widgets && up.widgets[0]) { try { up.widgets[0].value = nv; } catch (e) {} }
-                        written++;
-                    } else same++;
-                } else linked++;
+                let hop = link && nodes.find(n => String(n.id) === String(link.origin_id));
+                let hops = 0, handled = false;
+                while (hop && hops < 3) {
+                    const ws = (hop.widgets || []);
+                    const cand = ws.find(w2 => /seed/i.test(String(w2.name || "")))
+                        || ws.find(w2 => (typeof w2.value === "number" && isFinite(w2.value))
+                            || (typeof w2.value === "bigint")
+                            || (typeof w2.value === "string" && /^-?\d{6,}$/.test(w2.value)));
+                    if (cand) {
+                        let nv2 = (typeof cand.value === "number") ? num : it.v;
+                        if (typeof cand.value === "bigint") { try { nv2 = BigInt(it.v); } catch (e) { nv2 = it.v; } }
+                        if (String(cand.value) !== String(nv2)) {
+                            cand.value = nv2;
+                            _mplSetWidgetDisplay(cand, nv2);
+                            const idx2 = ws.indexOf(cand);
+                            if (Array.isArray(hop.widgets_values) && idx2 >= 0 && idx2 < hop.widgets_values.length) hop.widgets_values[idx2] = nv2;
+                            if (String(cand.value) === String(nv2)) written++; else failed++;
+                        } else { same++; _mplSetWidgetDisplay(cand, nv2); }   // 十四修
+                        handled = true;
+                        break;
+                    }
+                    const ninp = (hop.inputs || []).find(i2 => i2 && i2.link != null && /seed/i.test(String(i2.name || "")));
+                    if (!ninp) break;
+                    const l2 = getLink(ninp.link);
+                    hop = l2 && nodes.find(n2 => String(n2.id) === String(l2.origin_id));
+                    hops++;
+                }
+                // 上游写完后，把本节点上（被连线接管、显示用）的种子控件也顺手刷新，避免显示还是旧值
+                if (handled && w && String(w.value) !== String(items[0].v)) {
+                    try { w.value = items[0].v; } catch (e) {}
+                    _mplSetWidgetDisplay(w, items[0].v);
+                }
+                if (!handled) linked++;
                 return;
             }
             const nv = typeof w.value === "number" && isFinite(num) ? num : it.v;
             if (String(w.value) !== String(nv)) {
                 w.value = nv;
+                // 12/07 十三修：同步刷新 DOM 输入框——只改 .value 界面显示不动，用户会误以为没写入
+                _mplSetWidgetDisplay(w, nv);
                 const idx = (node.widgets || []).indexOf(w);
                 if (Array.isArray(node.widgets_values) && idx >= 0 && idx < node.widgets_values.length) node.widgets_values[idx] = nv;
-                written++;
-            } else same++;
+                // 12/07 十一修：写后验证——控件 getter/setter 拦截时如实计 failed
+                if (String(w.value) === String(nv) || String(node.widgets_values[idx]) === String(nv)) written++;
+                else failed++;
+            } else { same++; _mplSetWidgetDisplay(w, nv); }   // 十四修：值相同也要刷残留显示
         });
     });
-    if (!touched.size) return { written: 0, linked: 0, same: 0, missed: missed, nodes: 0 };
+    if (!touched.size) return { written: 0, linked: 0, same: 0, missed: missed, failed: failed, nodes: 0 };
     // 收尾：标 dirty + 走工作流 store 保存（刷新后仍在）
     try { app.graph.change(); } catch (e) {}
     try { app.canvas && app.canvas.setDirty && app.canvas.setDirty(true, true); } catch (e) {}
@@ -6300,7 +6747,7 @@ async function mplSyncSampleParamsToCanvas(rows) {
     if (manager && wf && typeof manager.saveWorkflow === "function") {
         try { wf.changeTracker && wf.changeTracker.prepareForSave && wf.changeTracker.prepareForSave(); await manager.saveWorkflow(wf); } catch (e) {}
     }
-    return { written: written, linked: linked, same: same, missed: missed, nodes: touched.size };
+    return { written: written, linked: linked, same: same, missed: missed, failed: failed, nodes: touched.size };
 }
 // 画框元素清单：正向正文里的画框 JSON（items/frames）渲染成易读中文行（对齐 CMV 的展示效果）
 function _mplFrameLines(items) {
@@ -7448,6 +7895,7 @@ function mplGetSubfolderNames(folderTree, pathParts) {
 app.registerExtension({
     name: "MA.Power.Lora",
     setup() {
+        mplInstallGlobalFileDrop();   // 整个 MA 节点界面（画布区 + DOM 区）都当拖入区
         void mplThumbsHydrate();   // 跨刷新的缩略图缓存，越早恢复越好
         let timer = 0;
         const schedule = () => {
@@ -7687,6 +8135,8 @@ app.registerExtension({
                 this.embeddedDiv = document.createElement("div");
                 this.embeddedDiv.className = "mpl-embedded-container notranslate";
                 this.embeddedDiv.setAttribute("translate", "no");
+                // 反查用：DOM 事件目标向上找得到所属节点（拖入判定不再只靠坐标）
+                try { this.embeddedDiv.__mplNodeRef = this; } catch (e) {}
                 
                 // 🛑 核心修复：全域事件拦截 🛑
                 // 必须配合 CSS 中的 pointer-events: auto 才能生效
@@ -7708,6 +8158,9 @@ app.registerExtension({
                 // --- 列表容器 ---
                 this.listContainer = document.createElement("div");
                 this.listContainer.className = "mpl-list-scroll";
+                // 拖入带 LoRA 信息的图片 / 工作流：自动开「LORA 串导入」并把文件解析好
+                mplBindFileDropZone(this.listContainer, () => this);
+                mplBindFileDropZone(this.embeddedDiv, () => this);
                 
                 // 拖拽文件进入的处理
                 this.listContainer.ondragover = (e) => e.preventDefault();
@@ -8010,6 +8463,8 @@ app.registerExtension({
                     add.onclick = (e) => { e.stopPropagation(); onAdd(); };
                     head.appendChild(lab);
                     head.appendChild(add);
+                    // 标题行本身也接受拖文件（不依赖全局捕获，浏览器差异更稳）
+                    mplBindFileDropZone(head, () => this);
                     const list = document.createElement("div");
                     list.className = "mpl-side-list";
                     sec.appendChild(head);
@@ -8024,12 +8479,25 @@ app.registerExtension({
                 presets.list.addEventListener("drop", (e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    // 文件拖进来（图片 / 工作流）：走「拖入即导入」，不当成拖文件夹存预设
+                    const files = mplDroppedFiles(e);
+                    if (files) {
+                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        mplOpenStringImportWithFiles(files, this);
+                        return;
+                    }
                     this._mplDropFolderAsPreset(e, "");
                 });
                 favors.list.addEventListener("dragover", (e) => e.preventDefault());
                 favors.list.addEventListener("drop", (e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    const files = mplDroppedFiles(e);
+                    if (files) {
+                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                        mplOpenStringImportWithFiles(files, this);
+                        return;
+                    }
                     this._mplDropLoraLoose(e);
                 });
                 side.appendChild(presets.sec);
@@ -8037,6 +8505,8 @@ app.registerExtension({
                 this._presetListEl = presets.list;
                 this._favListEl = favors.list;
                 void mplLoadSidebar().then(() => mplRefreshAllSidebars());
+                // 整条侧栏（含分组行、条目、空白处）都能拖文件进来
+                mplBindFileDropZone(side, () => this);
                 return side;
             };
 
@@ -8085,6 +8555,8 @@ app.registerExtension({
                     wrap.addEventListener("dragover", (e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        // 外部文件拖入走「拖入即导入」，不挂分组高亮（避免 drop 被外层接走后残留）
+                        if (mplIsFileDrag(e)) return;
                         row.classList.add("mpl-side-drop");
                     });
                     wrap.addEventListener("dragleave", (e) => {
@@ -8095,6 +8567,13 @@ app.registerExtension({
                         e.preventDefault();
                         e.stopPropagation();
                         row.classList.remove("mpl-side-drop");
+                        // 拖进来的是文件（图片 / 工作流）：交回外层「拖入即导入」，不当作预设投放
+                        const files = mplDroppedFiles(e);
+                        if (files) {
+                            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                            mplOpenStringImportWithFiles(files, this);
+                            return;
+                        }
                         onDrop(e);
                     });
                 }
@@ -9248,14 +9727,8 @@ app.registerExtension({
                         // 底模家族隔离：段模型认得出家族、画布也认得出、且完全不交集 → 提示不建议套用
                         const segModelRow = seg.rows.find(r2 => r2.k === "_model");
                         const segFams = segModelRow ? mplBaseFamilies(segModelRow.v) : new Set();
-                        const canvasFams = (() => {
-                            const fams = new Set();
-                            try { ((app && app.graph && app.graph._nodes) || []).forEach(n2 => {
-                                if (!/(checkpoint|unet|diffusion)/i.test(String(n2.type || ""))) return;
-                                (n2.widgets || []).forEach(w2 => { if (typeof w2.value === "string") mplBaseFamilies(w2.value).forEach(f2 => fams.add(f2)); });
-                            }); } catch (e) {}
-                            return fams;
-                        })();
+                        // 12/07 十修：按配对节点自己的模型链家族判断，不再用画布并集
+                        const canvasFams = pr.node ? _mplCanvasNodeFams(((app && app.graph && app.graph._nodes) || []), pr.node) : new Set();
                         const famMismatch = segFams.size > 0 && canvasFams.size > 0 && !([...segFams].some(f2 => canvasFams.has(f2)));
                         pr.familyMismatch = famMismatch;
                         const segChk = document.createElement("input");
@@ -9389,6 +9862,7 @@ app.registerExtension({
                             if (r.same) parts.push(r.same + " 项画布本来就是该值（未改动）");
                             if (r.linked) parts.push(r.linked + " 项被连线接管且追不到可写的值节点");
                             if (r.missed) parts.push(r.missed + " 项在画布节点上没有对应控件");
+                            if (r.failed) parts.push(r.failed + " 项写入未生效（该控件由内部状态接管，赋值被忽略）");
                             msg = parts.length
                                 ? ("完成：" + parts.join("；") + "（涉及 " + r.nodes + " 个采样节点）。")
                                 : ("画布参数与图片完全一致，没有需要改动的地方（涉及 " + r.nodes + " 个采样节点）。");
@@ -9688,6 +10162,11 @@ app.registerExtension({
                 };
                 document.addEventListener("keydown", onKey, true);
                 setTimeout(() => { try { ta.focus(); } catch (e) {} }, 100);
+                // 从节点 / 悬浮面板直接拖进来的文件：打开即解析，不用再拖一次
+                if (Array.isArray(opts.files) && opts.files.length) {
+                    const pre = Array.from(opts.files);
+                    setTimeout(() => { void applyFiles(pre); }, 0);
+                }
             };
 
             nodeType.prototype._mplCategoryMenu = function(e, name, isCat) {
@@ -11633,6 +12112,29 @@ app.registerExtension({
                 this._mplPlaceToken("l:" + this._uidFor(movedLora), "l:" + this._uidFor(targetLora), after);
             };
             // 顶层重排后销毁所有对象的 _uid 缓存？不需要：_uid 稳定即可
+            // —— 画布上的节点本体也要能接文件 ——
+            // 节点的 DOM 面板在缩略图/工具栏区域接不到 drop（那部分由 LiteGraph 的 canvas 处理），
+            // 而 rgthree 的 import_individual_nodes 给所有节点原型挂了 onDragDrop，
+            // 结果把工作流拖到 MA 节点上会弹它那条「Could not find a matching node…」确认框。
+            // 这里在节点原型上直接接管：带文件的拖入归 MA（开 LORA 串导入并解析）并返回 true，
+            // 其它类型的拖拽（画布里拖节点、拖工作流到别的节点）原样交还给上一层实现。
+            const _mplPrevOnDragOver = nodeType.prototype.onDragOver;
+            nodeType.prototype.onDragOver = function (e) {
+                // 悬停阶段只能看 types（浏览器保护模式下 files 为空）
+                if (mplIsFileDrag(e)) return true;
+                return _mplPrevOnDragOver ? _mplPrevOnDragOver.apply(this, arguments) : false;
+            };
+            const _mplPrevOnDragDrop = nodeType.prototype.onDragDrop;
+            nodeType.prototype.onDragDrop = function (e) {
+                const files = mplDroppedFiles(e);
+                if (files) {
+                    try { e.preventDefault && e.preventDefault(); } catch (err) {}
+                    try { e.stopPropagation && e.stopPropagation(); } catch (err) {}
+                    mplOpenStringImportWithFiles(files, this);
+                    return true;   // 已处理：LiteGraph 不再走默认拖入，rgthree 也不会再问
+                }
+                return _mplPrevOnDragDrop ? _mplPrevOnDragDrop.apply(this, arguments) : false;
+            };
             nodeType.prototype.renderEmbeddedList = function() {
                 if(!this.listContainer) return;
                 mplNormalizeLoraData(this.loraData);
@@ -11750,6 +12252,8 @@ app.registerExtension({
                         fDiv.ondragover = (e) => {
                             e.preventDefault();
                             fDiv.classList.remove("drag-over", "mpl-top-drop-before", "mpl-top-drop-after");
+                            // 外部文件拖入由「拖入即导入」接管，不给它挂拖拽高亮（否则 drop 被外层接走后高亮不会清）
+                            if (mplIsFileDrag(e)) return;
                             // 拖动文件夹标题时，按卡片上下半区提示将插在前/后
                             if (this._currentTopDrag) {
                                 const r = fDiv.getBoundingClientRect();

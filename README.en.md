@@ -8,6 +8,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.21 (in testing, not released)
+
+- Seed / parameter sync is now exact: 20-digit seeds keep the original text from the image instead of being rounded into a different number
+- When a seed is driven by a link, the write follows the link up to 3 hops upstream and refreshes the node's input box afterwards
+- Base-model family isolation now traces each node's own model chain: a mixed canvas (MOSS + Krea2) keeps each segment on its own sampler instead of leaking MOSS values into a Krea2 node
+- Honest write receipts: if a widget is owned by internal state and the assignment is ignored, the panel reports "not applied" instead of claiming success
+- After a programmatic write the input box and the real value stay in sync, so the panel and the canvas no longer show different numbers
+
 ### 1.0.20
 
 - Fixed empty **presets and favorites sidebar** after creating a loader from the top bar ("LoRA models" / "LoRA string import") on a canvas that had none
@@ -21,14 +29,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Locally missing LoRAs are highlighted red with a **⚠ missing** tag in front of the name; folder headers and the top bar also report how many are missing
 - Civitai metadata fetching is faster: on-disk cache, connection reuse and parallel preview downloads
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.18)</summary>
+
 ### 1.0.18
 
 - Model picker now has three separate view buttons — **Thumbnail / Icon / Text** — with a uniform 2px green selection border; gallery thumbnails share one cache with the LoRA dialog and are pre-decoded while idle, so covers are ready the moment the menu opens
 - Fixed bugs in the Missing models panel and Find missing LoRA links, plus a few other small issues
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.17)</summary>
 
 ### 1.0.17
 
