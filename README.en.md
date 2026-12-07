@@ -8,7 +8,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.21 (in testing, not released)
+### 1.0.21
 
 - Seed / parameter sync is now exact: 20-digit seeds keep the original text from the image instead of being rounded into a different number
 - When a seed is driven by a link, the write follows the link up to 3 hops upstream and refreshes the node's input box afterwards
