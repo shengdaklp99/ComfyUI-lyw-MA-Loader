@@ -8,6 +8,18 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.22
+
+- Slider-style LoRAs now show their recommended weight as a **range** (`-4~4`, `0.4~1.2`, …), and the badge sizes itself to the text so it no longer crushes the trigger-word button next to it
+- When the recommended value falls outside the slider's current min/max, the badge turns amber with a hint about where to change the limits
+- The slider's zero point now sits at the real zero: changing min/max no longer makes the fill and the zero tick drift to the midpoint
+- Fixed the list collapsing after a click on a LoRA group title or collapse arrow — rows after a certain point disappeared
+- The recommended weight (ranges included) is now handled the same way by the LoRA info manager, manual fetch and one-click complete — it is remembered, shown, and no longer available in one place but missing in another
+- The recommended weight field in the info editor is now editable (`0.7` or `0.5~1.5`); the change is saved immediately and survives removing and re-adding the LoRA
+- The recommended weight is a **per-file** value: edit it once and every row that references that LoRA (inside folders, other MA nodes, presets) updates together, and opening another workflow re-aligns to the same value instead of keeping its own stale range
+- Complete selected info now checks weight ranges too: a LoRA that only has a single value while the author description is a range is treated as needing a fresh info update
+- The missing-models panel has a new remembered **"Scan all"** switch: by default only loaders that actually run are counted; turn it on to also include unloaded, unlinked, ignored and muted models (including disabled entries inside stack loaders such as WeiLin)
+
 ### 1.0.21
 
 - Seed / parameter sync is now exact: 20-digit seeds keep the original text from the image instead of being rounded into a different number
@@ -21,6 +33,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Fixed empty **presets and favorites sidebar** after creating a loader from the top bar ("LoRA models" / "LoRA string import") on a canvas that had none
 - The ready state of "Find missing LoRA links" now reads **LoRA missing-link search ready**
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.19)</summary>
+
 ### 1.0.19
 
 - LoRA string import gains **📝 Grab prompt** / **⚙ Grab sampling params**: metadata is prefetched right after an image or workflow is imported, and each button shows its own state (fetching / ready / no data) before you open the text
@@ -28,10 +44,6 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - The M menu can stay on screen as a floating panel (Settings → Show floating panel): draggable, collapses into an icon strip, and remembers its position and state
 - Locally missing LoRAs are highlighted red with a **⚠ missing** tag in front of the name; folder headers and the top bar also report how many are missing
 - Civitai metadata fetching is faster: on-disk cache, connection reuse and parallel preview downloads
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.18)</summary>
 
 ### 1.0.18
 

@@ -1407,6 +1407,14 @@ function mplPlaceEphemeralNode(node) {
 // 扫画布上所有真正参与运行的加载器（静音/旁路、没接下游、MA 里被忽略或未勾选的不算），
 // 把本地缺的模型按类型分类列出，每个只给 1 条 RED/C站候选 + 各站手动搜索。
 const MPL_MISSING_WIN_KEY = "MA_MISSING_WIN";
+// 12/08：「模型缺失补全」的全部扫描开关（勾选后连未加载/未连线/已忽略/已静音的模型一起算）
+const MPL_MISSING_SCAN_ALL_KEY = "MA_MISSING_SCAN_ALL";
+function mplMissingScanAll() {
+    try { return localStorage.getItem(MPL_MISSING_SCAN_ALL_KEY) === "1"; } catch (e) { return false; }
+}
+function mplSetMissingScanAll(on) {
+    try { localStorage.setItem(MPL_MISSING_SCAN_ALL_KEY, on ? "1" : "0"); } catch (e) {}
+}
 const MPL_MODEL_FOLDER_MAP = {
     lora_name: "loras",
     ckpt_name: "checkpoints",
@@ -1856,7 +1864,13 @@ function mplCaptureDraft() {
     } catch (e) { /* 版本没有这个 API 就算了 */ }
 }
 
-function mplCollectCanvasModelRefs(includeMuted) {
+function mplCollectCanvasModelRefs(includeMuted, includeAll) {
+    // includeMuted：含静音/旁路（旧开关）；includeAll：全部扫描——连未加载（未勾选）、
+    // 未连线、已忽略（群组忽略 / 行停用）、没实例化的子图定义、以及各加载器里
+    // 被标为停用（hidden / on:false / switch=Off / active:false）的条目也一起收。
+    // ⚠ 改动前先看 docs/LORA_LOADERS.md：里面记着每种加载器的清单控件与停用表达，
+    //   以及要同步改的几处入口（实时控件 / walkNodes 序列化补扫 / mplLoraEntryFromObject）。
+    if (includeAll) includeMuted = true;
     const refs = [];
     const dropped = [];
     const add = (name, kind, node, folder, extra) => {
@@ -1881,17 +1895,19 @@ function mplCollectCanvasModelRefs(includeMuted) {
         const owner = owners.get(graph) || null;   // 在子图里：外层子图节点静音/旁路也算不用
         if (!includeMuted && owner && (owner.mode === 2 || owner.mode === 4)) return;
         (graph?._nodes || []).forEach(node => {
-            if (!mplNodeLinked(node, includeMuted)) return;
+            // 全部扫描：不要求接线；默认口径要求节点至少有一根线
+            if (!includeAll && !mplNodeLinked(node, includeMuted)) return;
             if (node.type === NODE_NAME || node.constructor?.type === NODE_NAME) {
-                (node.loraData?.loras || []).forEach(it => { if (mplLoraEnabled(it)) add(it.name, "LoRA", node, "loras", { maItem: it, owner, graph }); });
+                (node.loraData?.loras || []).forEach(it => { if (includeAll || mplLoraEnabled(it)) add(it.name, "LoRA", node, "loras", { maItem: it, owner, graph }); });
                 (node.loraData?.folders || []).forEach(f => {
-                    if (f && f.ignored) return;                        // 被忽略的群组不参与加载
-                    (f?.loras || []).forEach(it => { if (mplLoraEnabled(it)) add(it.name, "LoRA", node, "loras", { maItem: it, owner, graph }); });
+                    if (f && f.ignored && !includeAll) return;          // 被忽略的群组不参与加载
+                    (f?.loras || []).forEach(it => { if (includeAll || mplLoraEnabled(it)) add(it.name, "LoRA", node, "loras", { maItem: it, owner, graph }); });
                 });
             }
-            // WeiLin 这类 LoRA 堆：只认生效清单（去掉了 hidden=true 的停用项）
+            // WeiLin 这类 LoRA 堆：默认只认生效清单（去掉了 hidden=true 的停用项）；
+            // 「全部扫描」时把 temp_lora_str 里 hidden 的停用项也一起收（否则勾了也看不到）
             if (/weilin/i.test(String(node.type || ""))) {
-                const ents = mplWeilinActiveEntries(node);
+                const ents = mplWeilinActiveEntries(node, includeAll);
                 if (ents.length) {
                     ents.forEach(it => {
                         // 有些堆只把「不带扩展名的显示名」留在内存里；LoRA 文件在 ComfyUI 里都是 .safetensors，
@@ -1911,10 +1927,20 @@ function mplCollectCanvasModelRefs(includeMuted) {
                 const wn = String(w?.name || "");
                 if (/^__mpl_/i.test(wn)) return;
                 // WeiLin 的完整堆（temp_lora_str）含没启用的副本，永远不作为生效模型来源
-                if (wn === "temp_lora_str") return;
+                if (wn === "temp_lora_str" && !includeAll) return;
                 const value = mplReadWidget(w);
                 const found = mplDeepModelStrings(value, []);
                 if (!found.length) return;
+                // 单槽未启用：rgthree Power Lora Loader 的 {on:false}、各类堆的 hidden=true、
+                // Comfyroll 的 switch_N=Off —— 默认口径跳过，全部扫描时保留
+                const slotOff = mplWidgetSlotOff(node, wn, value);
+                if (slotOff && !includeAll) return;
+                // 整块列表（Lora Manager 的 LORAS 控件、WeiLin 之外的 JSON 堆）逐条判断启用状态，
+                // 默认口径只收启用项；全部扫描时全都收（标记 off 便于面板区分）
+                const offKeys = new Set();
+                try {
+                    mplLoraStackEntries(value, (e) => { if (e.off) offKeys.add(mplModelKey(e.name)); }, true);
+                } catch (e) {}
                 const whole = typeof value === "string" ? value.trim() : "";
                 // 只用控件名 + 节点类型判断模型类别，不掺节点标题（标题经常被复制节点后忘了改）
                 const label = [wn, node.type].filter(Boolean).join(" ");
@@ -1924,10 +1950,14 @@ function mplCollectCanvasModelRefs(includeMuted) {
                     // 本机补丁（12/03）：以前这里只要「下拉选项里存在这个名字」就判为合法直接跳过，
                     // 结果修复/重载之后选项表可能比磁盘新或比磁盘旧，真缺的文件反而永远扫不出来。
                     // 现在一律交给磁盘清单（mplModelMissing）判定，不再信任控件的 options。
+                    const entryOff = slotOff || offKeys.has(mplModelKey(rawName));
+                    if (entryOff && !includeAll) return;
                     const kind = folder ? (MPL_FOLDER_KIND[folder] || folder) : mplGuessKind(label, rawName);
                     add(rawName, kind, node, folder || null, {
-                        owner, graph, widgetName: wn, widgetObj: w, muted: node.mode === 2 || node.mode === 4 || (owner && (owner.mode === 2 || owner.mode === 4)),
+                        owner, graph, widgetName: wn, widgetObj: w, off: slotOff,
+                        muted: node.mode === 2 || node.mode === 4 || (owner && (owner.mode === 2 || owner.mode === 4)),
                         writable: typeof value === "string" && whole === String(rawName).trim(),
+                        off: entryOff,
                     });
                 });
             });
@@ -1951,12 +1981,14 @@ function mplCollectCanvasModelRefs(includeMuted) {
     };
     const walkNodes = (nodeList, ownerHint) => {
         (nodeList || []).forEach(jn => {
-            if (!jn || jn.mode === 2 || jn.mode === 4) return;
+            if (!jn) return;
+            if (!includeAll && (jn.mode === 2 || jn.mode === 4)) return;
             const live = findLive(jn.id);
             if (live && (live.widgets || []).length) return;   // 已实例化的上面已经扫过
-            // WeiLin 堆：不能按原始 JSON 深扫（temp_lora_str 里全是停用副本），只收生效项
+            // WeiLin 堆：不能按原始 JSON 深扫（temp_lora_str 里全是停用副本），只收生效项；
+            // 「全部扫描」时用 includeOff 把停用项也收进来
             if (/weilin/i.test(String(jn.type || ""))) {
-                mplWeilinActiveEntries({ widgets_values: jn.widgets_values }).forEach(e => {
+                mplWeilinActiveEntries({ widgets_values: jn.widgets_values }, includeAll).forEach(e => {
                     const key = mplModelKey(e.name);
                     if (seenNames.has(key)) return;
                     seenNames.add(key);
@@ -1984,13 +2016,14 @@ function mplCollectCanvasModelRefs(includeMuted) {
             walkNodes(data.nodes);
             // 子图定义只在「这个子图确实挂在画布上、且外层没被旁路/静音」时才补扫，
             // 否则会把画布里根本没参与的子图里的模型也算进来（误报）
+            // ——「全部扫描」时不设这条限制，没实例化的子图定义也收进来
             const subs = data?.definitions?.subgraphs || data?.subgraphs || [];
             (Array.isArray(subs) ? subs : []).forEach(sg => {
                 if (!sg) return;
                 const live = allGs.find(g => g && (g.id === sg.id || g.subgraphId === sg.id));
-                if (!live) return;
+                if (!live && !includeAll) return;
                 const owner = owners.get(live) || null;
-                if (owner && (owner.mode === 2 || owner.mode === 4)) return;
+                if (owner && (owner.mode === 2 || owner.mode === 4) && !includeAll) return;
                 walkNodes(sg.nodes, owner);
             });
         }
@@ -2149,9 +2182,27 @@ function mplOpenMissingModelsPanel() {
     fixAllBtn.type = "button";
     fixAllBtn.textContent = "一键修复引用";
     fixAllBtn.title = "把所有本地有 100% 同名文件的引用一次性换成那个文件";
-    fixAllBtn.style.cssText = "margin-right:auto;padding:5px 12px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;font-weight:700;cursor:pointer;";
+    fixAllBtn.style.cssText = "padding:5px 12px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;font-weight:700;cursor:pointer;";
     fixAllBtn.onclick = () => fixAllLocal();
-    foot.append(fixAllBtn, refresh, close);
+    // 12/08：全部扫描（勾选后连未加载/未连线/已忽略/已静音的模型一起算），勾选状态记忆
+    const scanAllLabel = document.createElement("label");
+    scanAllLabel.title = "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的";
+    scanAllLabel.style.cssText = "display:flex;align-items:center;gap:6px;margin-right:auto;color:#c8cad6;font-size:12px;cursor:pointer;user-select:none;";
+    const scanAllBox = document.createElement("input");
+    scanAllBox.type = "checkbox";
+    scanAllBox.checked = mplMissingScanAll();
+    scanAllBox.style.cssText = "accent-color:#6c8cff;cursor:pointer;margin:0;";
+    const scanAllText = document.createElement("span");
+    scanAllText.textContent = "全部扫描";
+    scanAllLabel.append(scanAllBox, scanAllText);
+    scanAllBox.onchange = () => {
+        mplSetMissingScanAll(scanAllBox.checked);
+        scanAllLabel.title = scanAllBox.checked
+            ? "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型"
+            : "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的";
+        scan();
+    };
+    foot.append(scanAllLabel, fixAllBtn, refresh, close);
     box.append(head, tabs, list, foot);
     ov.appendChild(box);
     document.body.appendChild(ov);
@@ -2608,32 +2659,32 @@ const applyLocalFix = async (it) => {
             list.appendChild(g);
             it._candBox = candBox;
         });
-        // 复用已算好的结果，没算的去搜（并发 6 个：单个请求基本是网络等待，放宽能明显缩短整屏耗时）
-        const queue = shown.filter(it => it.cands !== undefined && it._candBox);
-        queue.forEach(it => {
-            it._candBox.textContent = "";
-            const top = (it.cands || []).slice(0, 1);   // 只给最像的那一条网络候选
-            if (top.length) {
-                top.forEach(c => renderCandidateRow(it._candBox, it.name, c, undefined, undefined, it.kind, !!it.local, it));
-                appendLocalNear(it._candBox, it.name, localListFor(it), it.kind, !!it.local, it);
-            } else renderCandidateRow(it._candBox, it.name, null, undefined, localListFor(it), it.kind, false, it);
+        // 复用已算好的结果，没算的去搜（并发 12 个：单个请求基本是网络等待，放宽能明显缩短整屏耗时）
+        // 12/08：原来用 renderList._running 布尔锁，勾「全部扫描」重扫时上一批还没跑完 →
+        // 新的 need 一个都不发，等锁释放也不再补发，整屏一直卡在「搜索中…」，关窗重开才恢复。
+        // 改成：每次渲染生成自己的 fills 表（条目 → 画到本次渲染的候选框），并用序号让旧批退出，
+        // 在飞的那条搜完直接回填最新一次渲染的框。
+        const fills = new Map();
+        shown.forEach(it => {
+            const box = it._candBox;
+            if (!box) return;
+            fills.set(it, () => {
+                if (!box.isConnected) return;   // 已经被下一次渲染换掉了，别再往旧框里画
+                box.textContent = "";
+                const top = (it.cands || []).slice(0, 1);   // 只给最像的那一条网络候选
+                if (top.length) {
+                    top.forEach(c => renderCandidateRow(box, it.name, c, undefined, undefined, it.kind, !!it.local, it));
+                    appendLocalNear(box, it.name, localListFor(it), it.kind, !!it.local, it);
+                } else renderCandidateRow(box, it.name, null, it._quotaHint, localListFor(it), it.kind, false, it);
+            });
         });
+        renderList._fills = fills;   // 最新一次渲染的填充表（在飞的搜索完成时用它回填）
+        fills.forEach((fill, it) => { if (it.cands !== undefined) fill(); });
         const need = shown.filter(it => it.cands === undefined);
-        if (need.length && !renderList._running) {
-            renderList._running = true;
+        if (need.length) {
+            const seq = (renderList._seq = (renderList._seq || 0) + 1);
             (async () => {
                 // 逐条渲染：某一条搜完就立刻填它自己的候选框，不再等同一批里最慢的那条
-                // （原来按 6 个一批 Promise.all 完再整体刷新，整批要等最慢的一个）
-                const fill = (it) => {
-                    const box = it._candBox;
-                    if (!box) return;
-                    box.textContent = "";
-                    const top = (it.cands || []).slice(0, 1);   // 只给最像的那一条网络候选
-                    if (top.length) {
-                        top.forEach(c => renderCandidateRow(box, it.name, c, undefined, undefined, it.kind, !!it.local, it));
-                        appendLocalNear(box, it.name, localListFor(it), it.kind, !!it.local, it);
-                    } else renderCandidateRow(box, it.name, null, it._quotaHint, localListFor(it), it.kind, false, it);
-                };
                 const searchOne = async (it, preArch) => {
                     try {
                         // 非 LoRA 的类型只认同类模型（C站模型页类型），避免拿 LoRA 结果冒充
@@ -2650,7 +2701,11 @@ const applyLocalFix = async (it) => {
                             .sort((a, b) => mplCandidateSim(b, it.name) - mplCandidateSim(a, it.name));
                         it.cands = mplDropApproxWhenBetterCands(filtered.slice(0, 1), it.local);
                     } catch (e) { it.cands = []; }
-                    finally { fill(it); }
+                    finally {
+                        it._searching = null;
+                        const f = renderList._fills && renderList._fills.get(it);
+                        if (f) { try { f(); } catch (e) {} }
+                    }
                 };
                 // 档案站这一批一次取回：浏览器对同一主机（127.0.0.1:8188）只有 6 个并发连接，
                 // 逐条发会被卡成 15/6≈3 批，每批 ~3s 就是 9s 的来源；批量接口里本机线程池并发查，
@@ -2676,7 +2731,10 @@ const applyLocalFix = async (it) => {
                 let cursor = 0;
                 const worker = async () => {
                     while (cursor < need.length) {
+                        if (renderList._seq !== seq) return;   // 面板已重扫/关窗，旧批退出
                         const it = need[cursor++];
+                        if (!it || it.cands !== undefined) continue;
+                        if (it._searching) continue;          // 已经在飞：完成后会自己回填最新的框
                         const pre = Array.isArray(batch[it.name]) ? batch[it.name] : undefined;
                         // 档案站配额打满时不能把「没查成」说成「没这个模型」：
                         // 队列照走 RED 兜底，空结果处标注真实原因
@@ -2684,11 +2742,11 @@ const applyLocalFix = async (it) => {
                             const mins = Math.max(1, Math.round((batchQuota.waitSec || 0) / 60));
                             it._quotaHint = `档案站接口配额已满（约 ${mins} 分钟后恢复），本条只查了 RED`;
                         }
-                        await searchOne(it, pre);
+                        it._searching = searchOne(it, pre);
+                        await it._searching;
                     }
                 };
                 await Promise.all(Array.from({ length: Math.min(12, need.length) }, worker));
-                renderList._running = false;
             })();
         }
     };
@@ -2711,7 +2769,8 @@ const applyLocalFix = async (it) => {
         // 每次打开面板先把旧的修复映射重放一遍：刷新后没落盘的临时工作流也能恢复到修好的状态
         // （force：面板是用户主动打开的，这里重放是可见的；页面加载时的自动重放受开关控制）
         // 打开面板时不再重放任何历史修复：修复只由用户当次操作触发
-        const refs = mplCollectCanvasModelRefs(false);
+        const scanAll = mplMissingScanAll();
+        const refs = mplCollectCanvasModelRefs(scanAll, scanAll);
         // 画布底模家族：从 checkpoint / UNet 加载器推断，用来筛掉跨家族的本地/下载候选
         const baseFams = canvasBaseFams = new Set();
         refs.forEach(r => {
@@ -2816,7 +2875,9 @@ const applyLocalFix = async (it) => {
             window.__mplScanDebug.officialMissing = cands.length;
             window.__mplScanDebug.officialAdded = added;
         } catch (e) { console.warn("[MA Loader] 官方缺失清单核对失败:", e); }
-        const scopeNote = "只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）";
+        const scopeNote = scanAll
+            ? "全部扫描：未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型也算进来了；候选仍按底模家族筛选（XL/光辉同系）"
+            : "只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）";
         subEl.textContent = allItems.length
             ? "画布上缺 " + allItems.length + " 个模型（" + scopeNote + "）。每个只给 1 条候选。" + officialNote + mplScanStatText(refs.length)
             : "画布上没有缺失的模型 🎉（本次扫到 " + refs.length + " 个模型引用；若你确认还缺，点「重新扫描」或按 Ctrl+F5 再试）" + mplScanStatText(refs.length);
@@ -2905,7 +2966,7 @@ function mplOpenTopbarMenu(anchor) {
     item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", "#8fe3d2", () => mplOpenTopbarLoraModal());
     item("paste", "LORA串导入", "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", "#c6a9ff", () => mplOpenTopbarLoraString());
     item("download", "模型缺失补全", "扫画布上真正在用的加载器，逐个给下载候选", "#ffd479", () => mplOpenMissingModelsPanel());
-    item("settings", "设置", "画廊、筛选与视图开关", "#9aa3b2", () => mplShowManagerSettings());
+    item("settings", "其他设置", "画廊、筛选与视图开关", "#9aa3b2", () => mplShowManagerSettings());
 
     document.body.appendChild(menu);
     _mplTopbarMenu = menu;
@@ -2951,7 +3012,7 @@ const MPL_FLOAT_ITEMS = [
     { icon: "grid", title: "LoRA 模型", desc: "浏览、添加或替换 LoRA", color: "#8fe3d2", run: () => mplFloatToggle("lora", () => mplOpenTopbarLoraModal()) },
     { icon: "paste", title: "LORA串导入", desc: "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", color: "#c6a9ff", run: () => mplFloatToggle("string", () => mplOpenTopbarLoraString()) },
     { icon: "download", title: "模型缺失补全", desc: "扫画布上真正在用的加载器，逐个给下载候选", color: "#ffd479", run: () => mplFloatToggle("missing", () => mplOpenMissingModelsPanel()) },
-    { icon: "settings", title: "设置", desc: "画廊、筛选与视图开关", color: "#9aa3b2", run: () => mplFloatToggle("settings", () => mplShowManagerSettings()) },
+    { icon: "settings", title: "其他设置", desc: "画廊、筛选与视图开关", color: "#9aa3b2", run: () => mplFloatToggle("settings", () => mplShowManagerSettings()) },
 ];
 function mplFloatPanelEnabled() {
     try {
@@ -3167,7 +3228,7 @@ function mplShowManagerSettings() {
     iconBox.innerHTML = mplIcon("settings", 16);
     iconBox.style.cssText = "display:inline-flex;color:#8fa6ff;";
     const title = document.createElement("div");
-    title.textContent = "设置";
+    title.textContent = "其他设置";
     title.style.cssText = "flex:1;font-size:14px;font-weight:600;";
     const closeX = document.createElement("button");
     closeX.type = "button";
@@ -3232,7 +3293,7 @@ function mplShowManagerSettings() {
     row2Title.textContent = "显示悬浮面板";
     row2Title.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
     const row2Desc = document.createElement("div");
-    row2Desc.textContent = "画布上常驻一个悬浮工具栏（基础模型 / LoRA 模型 / LORA串导入 / 模型缺失补全 / 设置）。拖头部可移动位置，点左上角箭头可折叠成图标条。关掉后只保留顶栏 M 菜单入口。";
+    row2Desc.textContent = "画布上常驻一个悬浮工具栏（基础模型 / LoRA 模型 / LORA串导入 / 模型缺失补全 / 其他设置）。拖头部可移动位置，点左上角箭头可折叠成图标条。关掉后只保留顶栏 M 菜单入口。";
     row2Desc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
     left2.appendChild(row2Title);
     left2.appendChild(row2Desc);
@@ -4361,6 +4422,25 @@ function mplLoraWeight(l) {
     const w = parseFloat(l && l.weight);
     return Number.isFinite(w) ? w : 1;
 }
+// 滑条几何：0 点恒定为「权重 0 在 [min,max] 中的真实位置」，不随上下限均值漂移
+// 返回百分比（相对轨道内区，0~100）；positive=填充是否在 0 点右侧（蓝色），否则左侧（红色）
+function mplSliderFillGeo(weight, minV, maxV) {
+    let lo = Number(minV), hi = Number(maxV);
+    if (!Number.isFinite(lo)) lo = -2;
+    if (!Number.isFinite(hi)) hi = 2;
+    if (hi <= lo) hi = lo + 1;                      // 防御：非法区间
+    const w = Number.isFinite(Number(weight)) ? Number(weight) : 0;
+    const toPct = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+    const zeroPct = toPct(0);
+    const pct = toPct(w);
+    return {
+        zeroPct: zeroPct,
+        pct: pct,
+        leftPct: Math.min(zeroPct, pct),
+        widthPct: Math.abs(pct - zeroPct),
+        positive: pct >= zeroPct,
+    };
+}
 function mplClipFollowsWeight(l) {
     if (!l) return true;
     if (typeof l.clipFollow === "boolean") return l.clipFollow;
@@ -4746,7 +4826,12 @@ function mplIsRealLoraName(value) {
     return !!s && MPL_LORA_PLACEHOLDERS.indexOf(s.toLowerCase()) < 0;
 }
 
-function mplLoraSlotOn(obj) {
+function mplLoraSlotOn(obj, includeOff) {
+    // 非对象（字符串/数字）没有「开关」概念，一律当作启用
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return true;
+    // includeOff=true 用于「全部扫描」：连 hidden=true（WeiLin 停用）、on:false（rgthree 关掉）、
+    // switch=Off（Comfyroll 关掉）这些没生效的项也一起收进来
+    if (includeOff) return true;
     for (const key of ["on", "enabled", "active", "switch"]) {
         if (!(key in obj)) continue;
         const v = obj[key];
@@ -4760,7 +4845,24 @@ function mplLoraSlotOn(obj) {
     return true;
 }
 
-function mplLoraEntryFromObject(obj) {
+// 单个控件/槽位是否处于「未启用」：rgthree 堆的 {on:false}、各类堆的 hidden=true、Comfyroll 的 switch_N=Off
+function mplWidgetSlotOff(node, widgetName, value) {
+    try {
+        if (!mplLoraSlotOn(value, false)) return true;
+        // Comfyroll / 部分堆：lora_name_N 旁边有 switch_N 控件（值 "Off"/"On"）
+        const m = /^(?:lora_name|lora)_(\d+)$/i.exec(String(widgetName || ""));
+        if (m) {
+            const sw = (node?.widgets || []).find(x => new RegExp("^switch_" + m[1] + "$", "i").test(String(x?.name || "")));
+            if (sw) {
+                const v = String(mplReadWidget(sw) == null ? "" : mplReadWidget(sw)).trim();
+                if (/^(off|false|0|no|关闭|关)$/i.test(v)) return true;
+            }
+        }
+    } catch (e) { /* ignore */ }
+    return false;
+}
+
+function mplLoraEntryFromObject(obj, includeOff) {
     if (!obj || typeof obj !== "object") return null;
     // WeiLin 堆的 lora 是带扩展名的完整路径，name 只是去扩展名的显示名，优先用 lora
     // 本机补丁（12/03）：节点实例化后，控件内存里可能只剩 {name:"…"（不带扩展名）} 这一份，
@@ -4776,7 +4878,8 @@ function mplLoraEntryFromObject(obj) {
             || obj.name;
     }
     if (!mplIsRealLoraName(rawName)) return null;
-    if (!mplLoraSlotOn(obj)) return null;
+    const on = mplLoraSlotOn(obj, false);
+    if (!on && !includeOff) return null;
     const weight = mplNumOrNull(obj.strength_model != null ? obj.strength_model
         : obj.strengthModel != null ? obj.strengthModel
         : obj.strength != null ? obj.strength
@@ -4792,7 +4895,7 @@ function mplLoraEntryFromObject(obj) {
         const v = obj[key];
         if (typeof v === "string" && v.trim() && v.trim() !== String(rawName).trim()) alt.push(v.trim());
     });
-    return { name: String(rawName).trim(), weight, clipWeight: clip, alt };
+    return { name: String(rawName).trim(), weight, clipWeight: clip, alt, off: !on };
 }
 
 function mplLoraTagsInText(text) {
@@ -4865,7 +4968,7 @@ function mplParseLoose(s) {
     return null;
 }
 
-function mplLoraStackEntries(value, sink) {
+function mplLoraStackEntries(value, sink, includeOff) {
     if (typeof value === "string") {
         const s = value.trim();
         if (!s.startsWith("[") && !s.startsWith("{")) return;
@@ -4873,17 +4976,19 @@ function mplLoraStackEntries(value, sink) {
         if (!value) return;
     }
     if (Array.isArray(value)) {
-        value.forEach((item) => { const e = mplLoraEntryFromObject(item); if (e) sink(e); });
+        value.forEach((item) => { const e = mplLoraEntryFromObject(item, includeOff); if (e) sink(e); });
         return;
     }
     if (!value || typeof value !== "object") return;
-    if (Array.isArray(value.__value__)) mplLoraStackEntries(value.__value__, sink);
+    if (Array.isArray(value.__value__)) mplLoraStackEntries(value.__value__, sink, includeOff);
     if (Array.isArray(value.folders)) {
         value.folders.forEach((folder) => {
-            if (folder && Array.isArray(folder.loras)) mplLoraStackEntries(folder.loras, sink);
+            if (folder && Array.isArray(folder.loras)) mplLoraStackEntries(folder.loras, sink, includeOff);
         });
     }
-    if (Array.isArray(value.loras)) mplLoraStackEntries(value.loras, sink);
+    // Lora Manager（ComfyUI-Lora-Manager）的 LORAS 控件：{loras:{__value__:[...]}} / {loras:[...]}
+    if (value.loras && !Array.isArray(value.loras)) mplLoraStackEntries(value.loras, sink, includeOff);
+    else if (Array.isArray(value.loras)) mplLoraStackEntries(value.loras, sink, includeOff);
 }
 
 // 占位名 → 真实名 的别名表：WeiLin 堆里偶尔把 lora 字段写成「-- preview.safetensors」这种
@@ -4917,7 +5022,8 @@ function mplLooksLikePlaceholderLora(name) {
 
 // WeiLin 堆：lora_str 是真正生效的清单，temp_lora_str 是编辑器里的完整堆（hidden=true = 没启用）。
 // 两个字段谁在前会随前端版本/序列化顺序变化，所以不按位置挑，统一解析后只留启用项并去重。
-function mplWeilinActiveEntries(node) {
+// includeOff=true（「全部扫描」）：temp_lora_str 里 hidden=true 的停用项也要收进来。
+function mplWeilinActiveEntries(node, includeOff) {
     const out = [];
     const seen = new Set();
     const parsed = [];
@@ -4925,7 +5031,7 @@ function mplWeilinActiveEntries(node) {
     (node?.widgets || []).forEach(w => {
         if (!w || (w.name !== "lora_str" && w.name !== "temp_lora_str")) return;
         foundNamed = true;
-        mplLoraStackEntries(mplReadWidget(w), (e) => parsed.push(e));
+        mplLoraStackEntries(mplReadWidget(w), (e) => parsed.push(e), includeOff);
     });
     // 本机补丁（12/03）：控件的实时对象可能只剩「改过之后的子集」（修复引用后实测会丢条），
     // 序列化里的 widgets_values 往往还保留着完整清单 —— 两份都收，按名字去重，宁可多扫不要漏。
@@ -4934,8 +5040,8 @@ function mplWeilinActiveEntries(node) {
         const wv = node?.widgets_values;
         const arr = Array.isArray(wv) ? wv : [wv];
         arr.forEach(v => {
-            if (typeof v === "string" && v.trim()) mplLoraStackEntries(v, (e) => parsed.push(e));
-            else if (v && typeof v === "object") mplLoraStackEntries(v, (e) => parsed.push(e));
+            if (typeof v === "string" && v.trim()) mplLoraStackEntries(v, (e) => parsed.push(e), includeOff);
+            else if (v && typeof v === "object") mplLoraStackEntries(v, (e) => parsed.push(e), includeOff);
         });
     }
     parsed.forEach(e => {
@@ -6519,16 +6625,37 @@ function _mplCanvasNodeFams(allNodes, node) {
         });
         ((n.inputs) || []).forEach(inp => {
             if (!inp || inp.link == null) return;
-            if (!/model|unet/i.test(String(inp.name || ""))) return;
             const link = getLink(inp.link);
             if (!link) return;
             const up = allNodes.find(x => String(x.id) === String(link.origin_id));
             if (!up || seen.has(String(up.id))) return;
+            // 12/07 十五修：按「上游输出类型是 MODEL」走链——垫片/改名节点的输入名五花八门，
+            // 旧的按输入名 /model|unet/ 过滤会在兼容节点处断链
+            const outs = (up.outputs || []);
+            if (!outs.some(o => o && /MODEL/i.test(String(o.type || "")))) return;
             seen.add(String(up.id));
             visit(up, depth + 1);
         });
     };
     visit(node, 0);
+    return fams;
+}
+// 全部图（主图+子图）底模加载器家族并集（12/07 十五修兜底）：K2 加载器可能整个在子图里
+//（实测：KSampler 的 model 输入未连线、UNETLoader 在子图内，节点级追源为空 → 家族隔离失效）。
+// 仍只认 ckpt_name/unet_name/model_name，不认 lora（moss 名 LoRA 不污染）。
+function _mplCanvasBaseUnion() {
+    const fams = new Set();
+    let graphs = [];
+    try { graphs = (typeof mplAllGraphs === "function") ? mplAllGraphs() : [app && app.graph]; } catch (e) { graphs = [app && app.graph]; }
+    (graphs || []).forEach(g => {
+        ((g && g._nodes) || []).forEach(n => {
+            (n.widgets || []).forEach(w => {
+                if (typeof w.value === "string" && /^(ckpt_name|unet_name|model_name)$/i.test(String(w.name || ""))) {
+                    mplBaseFamilies(w.value).forEach(f => fams.add(f));
+                }
+            });
+        });
+    });
     return fams;
 }
 // 种子控件界面显示刷新（12/07 十四修）：种子控件是 DOM widget，内部 .value 改了界面未必跟着变；
@@ -6557,9 +6684,14 @@ function mplPairSegmentsToCanvas(segs, segFams) {
     const famOK = (idx, node) => {
         const f = (segFams || [])[idx];
         if (!f || !f.size) return true;
-        // 12/07 十修：按「配对目标节点自己的底模家族」隔离，不再用画布并集
+        // 12/07 十修：按「配对目标节点自己的底模家族」隔离
         const nf = _mplCanvasNodeFams(allNodes, node);
-        if (!nf.size) return true;   // 画布侧认不出家族 → 不拦
+        if (!nf.size) {
+            // 12/07 十五修：节点链追不动（加载器在子图里/model 未连线）→ 兜底全图（含子图）底模并集
+            const union = _mplCanvasBaseUnion();
+            if (!union.size) return true;   // 连兜底都认不出 → 不拦
+            return [...f].some(x => union.has(x));
+        }
         return [...f].some(x => nf.has(x));
     };
     const used = new Set();
@@ -6974,6 +7106,9 @@ async function mplLoadExtraInfo(force) {
             MPL_LM.paths = (pRes && pRes.paths) || {};
             MPL_LM.loaded = true;
             mplDecorateAllNames();
+            // 12/08：信息就绪后把画布上所有节点里的推荐权重（含范围）按 sidecar 对齐一次，
+            // 打开工作流/刷新页面都不会沿用工作流快照里的旧范围
+            try { mplSyncRecommendedWeightAllNodes(); } catch (e) { console.warn("[MA Loader] 同步推荐权重失败:", e); }
         } catch (e) { console.warn("[MA Loader] 读取 LoRA 标题/备注失败:", e); }
         finally { MPL_LM.loading = null; }
         return MPL_LM;
@@ -7053,6 +7188,13 @@ function mplDecorateNewLora(l) {
     } else if (String(l.tags || "").trim()) l.triggerWords = l.tags;
     else if (String(l.triggerWords || "").trim()) l.tags = l.triggerWords;
     const rec = Number(info?.recommended_weight);
+    const recText = (typeof info?.recommended_weight_text === "string" && info.recommended_weight_text.trim())
+        ? info.recommended_weight_text.trim() : "";
+    if (recText) l.recommendedWeightText = recText;   // 12/08：滑块范围文本（如 -4~4 / 0.4~1.2）
+    else if (info && info.recommended_weight_checked === true && l.recommendedWeightText) {
+        // 服务端已确认「没有范围」时清掉节点里的旧范围，否则重新添加会一直显示老值
+        delete l.recommendedWeightText;
+    }
     if ((l.recommendedWeight === undefined || l.recommendedWeight === null) &&
         Number.isFinite(rec) && rec > 0 && rec <= 1) {
         l.recommendedWeight = rec;
@@ -7423,6 +7565,7 @@ const MPL_I18N_EN = {
     "信息下载": "Info Download",
     "颜色": "Colors",
     "设置": "Settings",
+    "其他设置": "Other settings",
     "预设分类": "Preset categories",
     "LORA收藏夹": "LoRA Favorites",
     "收起侧边栏": "Collapse sidebar",
@@ -7586,7 +7729,9 @@ function mplApplyMetadataData(node, name, data) {
     const recWeight = (typeof data?.recommendedWeight === "number" && data.recommendedWeight > 0 && data.recommendedWeight <= 1)
         ? data.recommendedWeight : null;
     const recSource = typeof data?.recommendedWeightSource === "string" ? data.recommendedWeightSource : "";
-    if (!incoming && recWeight === null) return false;
+    const recText = (typeof data?.recommendedWeightText === "string" && data.recommendedWeightText.trim())
+        ? data.recommendedWeightText.trim() : "";
+    if (!incoming && recWeight === null && !recText) return false;
     const items = [
         ...(node?.loraData?.loras || []),
         ...(node?.loraData?.folders || []).flatMap(folder => folder?.loras || []),
@@ -7602,9 +7747,155 @@ function mplApplyMetadataData(node, name, data) {
             if (item.recommendedWeight !== recWeight) { item.recommendedWeight = recWeight; itemChanged = true; }
             if (item.recommendedWeightSource !== recSource) { item.recommendedWeightSource = recSource; itemChanged = true; }
         }
+        if (recText && item.recommendedWeightText !== recText) { item.recommendedWeightText = recText; itemChanged = true; }
         if (itemChanged) changed = true;
     }
     return changed;
+}
+
+// 12/08：手输的推荐权重（单值 / 范围）解析，规则与后端 _parse_weight_input 保持一致
+function mplParseWeightText(raw) {
+    const value = String(raw || "").replace(/[–—]/g, "-").trim();
+    if (!value) return { ok: true, weight: null, text: "" };
+    const fmt = (x) => String(Math.round(x * 100) / 100);
+    let m = value.match(/^([+-]?\d+(?:\.\d+)?)\s*(?:~|～|至|到|to|-)\s*([+-]?\d+(?:\.\d+)?)$/i);
+    if (m) {
+        const lo = Number(m[1]), hi = Number(m[2]);
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(lo < hi) || lo < -9 || hi > 9) return { ok: false };
+        return { ok: true, weight: (lo >= 0.01 && lo <= 1) ? Math.round(lo * 100) / 100 : null, text: `${fmt(lo)}~${fmt(hi)}` };
+    }
+    m = value.match(/^([+-]?\d+(?:\.\d+)?)$/);
+    if (m) {
+        const num = Number(m[1]);
+        if (num >= 0.01 && num <= 1) return { ok: true, weight: Math.round(num * 100) / 100, text: "" };
+        return { ok: false };
+    }
+    return { ok: false };
+}
+
+// 12/08：推荐权重是「按文件」的全局值（存在 LoRA 同目录 sidecar）。
+// 编辑一次要让所有引用了它的地方一起变：各 MA 节点的行/文件夹、预设与收藏夹里的副本，
+// 以及内存里的 MPL_LM.info（侧栏与编辑窗口都从这里读）——不再只有被点开的那一条。
+function mplApplyRecommendedWeightEverywhere(loraName, rec = {}) {
+    const key = mplMetadataNameKey(loraName);
+    const weight = (typeof rec.weight === "number" && rec.weight > 0 && rec.weight <= 1) ? rec.weight : null;
+    const text = typeof rec.text === "string" ? rec.text.trim() : "";
+    const source = typeof rec.source === "string" ? rec.source.trim() : "";
+    const apply = (item) => {
+        if (!item || typeof item !== "object" || !item.name) return;
+        if (mplMetadataNameKey(item.name) !== key) return;
+        if (weight !== null) item.recommendedWeight = weight;
+        else if (item.recommendedWeight !== undefined) delete item.recommendedWeight;
+        if (text) item.recommendedWeightText = text;
+        else if (item.recommendedWeightText) delete item.recommendedWeightText;
+        if (source) item.recommendedWeightSource = source;
+        else if (item.recommendedWeightSource) delete item.recommendedWeightSource;
+    };
+    const nodes = new Set();
+    (app?.graph?._nodes || []).forEach(n => { if (n) nodes.add(n); });
+    try { (MPL_EPHEMERAL_NODES || new Set()).forEach(n => { if (n) nodes.add(n); }); } catch (e) {}
+    nodes.forEach(node => {
+        (node?.loraData?.loras || []).forEach(apply);
+        (node?.loraData?.folders || []).forEach(folder => (folder?.loras || []).forEach(apply));
+    });
+    // 预设/收藏夹存的是快照，不会自己跟着 sidecar 走
+    const visitPreset = (value, depth = 0) => {
+        if (!value || depth > 6) return;
+        if (Array.isArray(value)) { value.forEach(v => visitPreset(v, depth + 1)); return; }
+        if (typeof value !== "object") return;
+        if (Array.isArray(value.loras)) value.loras.forEach(apply);
+        if (Array.isArray(value.folders)) visitPreset(value.folders, depth + 1);
+    };
+    try {
+        const presets = MPL_SIDEBAR?.presets;
+        if (Array.isArray(presets)) visitPreset(presets);
+        else if (presets && typeof presets === "object") Object.values(presets).forEach(v => visitPreset(v));
+    } catch (e) {}
+    MPL_LM.info = MPL_LM.info || {};
+    for (const variant of new Set([
+        String(loraName),
+        String(loraName).replace(/\\/g, "/"),
+        String(loraName).replace(/\//g, "\\"),
+    ])) {
+        const entry = Object.assign({}, MPL_LM.info[variant] || {});
+        if (weight !== null) entry.recommended_weight = weight; else delete entry.recommended_weight;
+        entry.recommended_weight_text = text;
+        entry.recommended_weight_source = source;
+        entry.recommended_weight_checked = true;
+        MPL_LM.info[variant] = entry;
+    }
+    nodes.forEach(node => {
+        try { node.renderEmbeddedList?.(); } catch (e) {}
+        try { node.updateWidget?.(); } catch (e) {}
+    });
+    try { mplRefreshAllSidebars(); } catch (e) {}
+}
+
+// 12/08：工作流里 loraData 只是快照，推荐权重以「按文件」的 sidecar 为准。
+// 打开别的工作流时（onConfigure 恢复 loraData 之后）按 LM 信息重新对齐，
+// 这样在 A 工作流改的范围，B 工作流打开时也是新值，不会各自留一份旧范围。
+function mplSyncRecommendedWeightFromInfo(node) {
+    const items = [
+        ...(node?.loraData?.loras || []),
+        ...(node?.loraData?.folders || []).flatMap(folder => folder?.loras || []),
+    ];
+    let changed = false;
+    for (const item of items) {
+        if (!item || !item.name) continue;
+        const info = mplLmEntry(item.name);
+        if (!info || !Object.keys(info).length) continue;
+        const text = (typeof info.recommended_weight_text === "string" && info.recommended_weight_text.trim())
+            ? info.recommended_weight_text.trim() : "";
+        const weight = Number(info.recommended_weight);
+        const hasWeight = Number.isFinite(weight) && weight > 0 && weight <= 1;
+        const checked = info.recommended_weight_checked === true;
+        const verOk = Number(info.recommended_weight_ver) >= 2;   // 能解析范围的那一版逻辑
+        if (text) {
+            if (item.recommendedWeightText !== text) { item.recommendedWeightText = text; changed = true; }
+            if (hasWeight && item.recommendedWeight !== weight) { item.recommendedWeight = weight; changed = true; }
+            if (info.recommended_weight_source && item.recommendedWeightSource !== info.recommended_weight_source) {
+                item.recommendedWeightSource = info.recommended_weight_source;
+                changed = true;
+            }
+            continue;
+        }
+        if (hasWeight) {
+            if (item.recommendedWeight !== weight) { item.recommendedWeight = weight; changed = true; }
+            if (info.recommended_weight_source && item.recommendedWeightSource !== info.recommended_weight_source) {
+                item.recommendedWeightSource = info.recommended_weight_source;
+                changed = true;
+            }
+            // sidecar 同版本逻辑已确认「只有单值、没有范围」时才清掉快照里的旧范围
+            if (checked && verOk && item.recommendedWeightText) { delete item.recommendedWeightText; changed = true; }
+            continue;
+        }
+        // 明确确认过「没有推荐权重」（或被手动清空）→ 快照里的旧值也清掉
+        if (checked && verOk) {
+            if (item.recommendedWeight !== undefined) { delete item.recommendedWeight; changed = true; }
+            if (item.recommendedWeightText) { delete item.recommendedWeightText; changed = true; }
+            if (item.recommendedWeightSource) { delete item.recommendedWeightSource; changed = true; }
+        }
+    }
+    return changed;
+}
+
+function mplSyncRecommendedWeightAllNodes() {
+    const seen = new Set();
+    const nodes = [];
+    (app?.graph?._nodes || []).forEach(n => { if (n && !seen.has(n)) { seen.add(n); nodes.push(n); } });
+    try { (MPL_EPHEMERAL_NODES || new Set()).forEach(n => { if (n && !seen.has(n)) { seen.add(n); nodes.push(n); } }); } catch (e) {}
+    let touched = 0;
+    nodes.forEach(node => {
+        try {
+            if (!node?.loraData) return;
+            if (mplSyncRecommendedWeightFromInfo(node)) {
+                touched++;
+                node.renderEmbeddedList?.();
+                node.updateWidget?.();
+            }
+        } catch (e) {}
+    });
+    return touched;
 }
 
 function mplMetadataTypes(settings) {
@@ -7683,22 +7974,30 @@ function mplMetadataHasLm(name, metadata) {
 }
 
 function mplMetadataHasRec(name, metadata) {
-    const value = metadata?.[mplMetadataNameKey(name)]?.recommended_weight;
-    return typeof value === "number" && value > 0;
+    const entry = metadata?.[mplMetadataNameKey(name)];
+    if (!entry) return false;
+    if (typeof entry.recommended_weight === "number" && entry.recommended_weight > 0) return true;
+    // 12/08：只有范围文本（滑块 LoRA，单值恒为空）也算已有，否则会一直被刷成待下载
+    return typeof entry.recommended_weight_text === "string" && entry.recommended_weight_text.trim() !== "";
 }
 
 function mplMetadataRecNeeded(name, settings, metadata) {
     const entry = metadata?.[mplMetadataNameKey(name)];
-    if (settings.download_rec === false || !entry || mplMetadataHasRec(name, metadata)) return false;
+    if (settings.download_rec === false || !entry) return false;
+    // 12/08：已有结论但和作者描述对不上（旧版只存了单值，其实是范围）→ 必须重下
+    if (entry.recommended_weight_stale === true) return true;
+    if (mplMetadataHasRec(name, metadata)) return false;
     return entry.recommended_weight_available === true;
 }
 
 function mplMetadataNeeds(name, settings, metadata, fieldStates = {}) {
     // 以 Lora Manager 是否已有完整记录为准；「更新已有信息」模式下全部可选
     if (settings.update_existing) return true;
-    // 已确认拿不到信息的单独归类，补全时不再纳入
-    if (settings.force_refresh !== true && mplMetadataAllSettled(name, settings, metadata, fieldStates)) return false;
-    return !mplMetadataHasLm(name, metadata) || mplMetadataRecNeeded(name, settings, metadata);
+    // 已确认拿不到信息的单独归类，补全时不再纳入；
+    // 但推荐权重有「该重下」的判定（含范围不一致）时不走这条快捷键
+    const recNeeded = mplMetadataRecNeeded(name, settings, metadata);
+    if (!recNeeded && settings.force_refresh !== true && mplMetadataAllSettled(name, settings, metadata, fieldStates)) return false;
+    return recNeeded || !mplMetadataHasLm(name, metadata);
 }
 
 function mplMetadataFailureDetails(result, typeLabels) {
@@ -7720,6 +8019,18 @@ function mplMergeMetadataFieldStates(name, result, metadata, fieldStates, reques
     const key = mplMetadataNameKey(name);
     metadata[key] ||= {};
     fieldStates[key] ||= {};
+    // 12/08：把推荐权重（单值/范围）也回写进 inventory 元数据，
+    // 否则本轮跑完清单里还标着「待获取」，下次又选一遍，永远补不到范围
+    const data = result?.data || {};
+    const recW = (typeof data.recommendedWeight === "number" && data.recommendedWeight > 0) ? data.recommendedWeight : null;
+    const recText = (typeof data.recommendedWeightText === "string" && data.recommendedWeightText.trim())
+        ? data.recommendedWeightText.trim() : "";
+    if (recW !== null) metadata[key].recommended_weight = recW;
+    if (recText) metadata[key].recommended_weight_text = recText;
+    if (recW !== null || recText || data.recommendedWeightSkipped === true) {
+        metadata[key].recommended_weight_available = false;
+        metadata[key].recommended_weight_stale = false;
+    }
     const requested = new Set(requestedTypes);
     for (const type of result.saved || []) {
         metadata[key][type] = true;
@@ -7766,7 +8077,9 @@ function mplMetadataPreflight(names, selected, settings, metadata, fieldStates =
     const selectedNames = names.filter(name => selected.has(mplMetadataNameKey(name)));
     const actionableNames = selectedNames.filter(name => mplMetadataNeeds(name, settings, metadata, fieldStates));
     const issues = selectedNames.filter(name => mplMetadataLocalIssues(name, settings, metadata, fieldStates)).length;
-    const notFound = selectedNames.filter(name => mplMetadataAllSettled(name, settings, metadata, fieldStates)).length;
+    // 12/08：推荐权重有「该重下」判定的，不算「未找到来源」，归到待处理
+    const notFound = selectedNames.filter(name => mplMetadataAllSettled(name, settings, metadata, fieldStates)
+        && !mplMetadataRecNeeded(name, settings, metadata)).length;
     const complete = selectedNames.filter(name => !mplMetadataNeeds(name, settings, metadata, fieldStates) && !mplMetadataLocalIssues(name, settings, metadata, fieldStates) && !mplMetadataAllSettled(name, settings, metadata, fieldStates)).length;
     return { scoped: names.length, selected: selectedNames.length, need: actionableNames.length, complete, issues, notFound, names: selectedNames, actionableNames };
 }
@@ -9727,8 +10040,12 @@ app.registerExtension({
                         // 底模家族隔离：段模型认得出家族、画布也认得出、且完全不交集 → 提示不建议套用
                         const segModelRow = seg.rows.find(r2 => r2.k === "_model");
                         const segFams = segModelRow ? mplBaseFamilies(segModelRow.v) : new Set();
-                        // 12/07 十修：按配对节点自己的模型链家族判断，不再用画布并集
-                        const canvasFams = pr.node ? _mplCanvasNodeFams(((app && app.graph && app.graph._nodes) || []), pr.node) : new Set();
+                        // 12/07 十五修：按配对节点自己的模型链家族判断；追不动时兜底全图（含子图）底模并集
+                        const canvasFams = (() => {
+                            if (!pr.node) return new Set();
+                            const nf = _mplCanvasNodeFams(((app && app.graph && app.graph._nodes) || []), pr.node);
+                            return nf.size ? nf : _mplCanvasBaseUnion();
+                        })();
                         const famMismatch = segFams.size > 0 && canvasFams.size > 0 && !([...segFams].some(f2 => canvasFams.has(f2)));
                         pr.familyMismatch = famMismatch;
                         const segChk = document.createElement("input");
@@ -10801,14 +11118,33 @@ app.registerExtension({
                         max-width: 60px !important; box-sizing: border-box !important;
                         text-align: center !important;
                     }
+                    /* 推荐权重列：固定宽度「列」，保证各行竖直对齐；药丸在内层按内容自适应，绝不溢出压到邻列 */
                     .mpl-lora-row .mpl-lora-rec-weight,
                     .mpl-lora-row .mpl-lora-rec-weight-empty {
-                        flex: 0 0 48px !important; width: 48px !important;
-                        min-width: 48px !important; max-width: 48px !important;
+                        flex: 0 0 82px !important; width: 82px !important;
+                        min-width: 82px !important; max-width: 82px !important;
                         height: 22px !important; box-sizing: border-box !important;
                         display: flex !important; align-items: center !important; justify-content: center !important;
                         line-height: 1 !important; white-space: nowrap !important;
+                        background: none !important; border: 0 !important; padding: 0 !important;
+                        overflow: hidden !important;
                     }
+                    /* 药丸本体：按内容宽度（短值不会被拉成一条空盒），超长才省略 */
+                    .mpl-lora-row .mpl-lora-rec-weight .mpl-rec-pill {
+                        max-width: 100% !important;
+                        box-sizing: border-box !important;
+                        padding: 1px 6px !important;
+                        border-radius: 7px !important;
+                        font: 600 10px/14px Consolas, "JetBrains Mono", monospace !important;
+                        letter-spacing: 0 !important;
+                        box-shadow: inset 0 1px 0 rgba(255,255,255,0.07), 0 1px 2px rgba(0,0,0,0.25) !important;
+                        white-space: nowrap !important;
+                        overflow: hidden !important;
+                        text-overflow: ellipsis !important;
+                        display: block !important;
+                        transition: filter .12s ease, box-shadow .12s ease;
+                    }
+                    .mpl-lora-row .mpl-lora-rec-weight .mpl-rec-pill:hover { filter: brightness(1.18); }
                     .mpl-lora-row .mpl-lora-rec-weight-empty {
                         visibility: hidden !important; pointer-events: none !important;
                     }
@@ -11641,6 +11977,20 @@ app.registerExtension({
                         };
                     } catch(e) {}
                 }
+                // 12/08：工作流里的推荐权重只是「当时快照」，作者推荐值以 LoRA 同目录 sidecar 为准。
+                // 这里按 LM 信息重新对齐一次，跨工作流也是同一个值（在 A 里改的，B 打开就是新的）。
+                try {
+                    const _applyWeightSync = () => {
+                        try {
+                            if (mplSyncRecommendedWeightFromInfo(this)) {
+                                this.renderEmbeddedList?.();
+                                this.updateWidget?.();
+                            }
+                        } catch (e) {}
+                    };
+                    if (MPL_LM.loaded) setTimeout(_applyWeightSync, 0);
+                    else mplLoadExtraInfo().then(_applyWeightSync).catch(() => {});
+                } catch (e) {}
                 // 兼容旧工作流：旧的 int8_mode widget（widgets_values[3]）保留占位，但其值已被忽略
                 // （ComfyUI 官方 model_patcher.py 现在直接处理 INT8/FP8 等量化权重，无需自定义模式）
                 if (this.widgets_values && this.widgets_values.length > 3 && this.widgets_values[3] !== undefined && this.widgets_values[3] !== "") {
@@ -12515,7 +12865,16 @@ app.registerExtension({
 
                         if (!folder.collapsed) {
                             folder.loras.forEach((lora, lIdx) => {
-                                const row = this.createLoraRow(lora, 'folder', fIdx, lIdx);
+                                let row;
+                                try { row = this.createLoraRow(lora, 'folder', fIdx, lIdx); }
+                                catch (err) {
+                                    // 12/08 护栏：单行渲染异常不能截断整个列表（_outOfBounds 拼写错误曾导致后续行全消失）
+                                    console.warn("[MA Loader] LoRA 行渲染失败，已降级显示:", lora && lora.name, err);
+                                    row = document.createElement("div");
+                                    row.className = "mpl-lora-row mpl-row-render-fallback";
+                                    row.textContent = String(lora && lora.name || "（未命名 LoRA）") + " · 渲染异常";
+                                    row.title = "此行渲染出错，请反馈控制台日志；其它行不受影响";
+                                }
                                 row.querySelector(".del").onclick = () => {
                                     if (this._previewTimeout) { clearTimeout(this._previewTimeout); this._previewTimeout = null; }
                                     if (this._previewDiv) { this._previewDiv.remove(); this._previewDiv = null; }
@@ -12533,7 +12892,15 @@ app.registerExtension({
                         const lIdx = _rootLoras.findIndex(l => this._uidFor(l) === uid);
                         if (lIdx < 0) return;
                         const lora = _rootLoras[lIdx];
-                        const row = this.createLoraRow(lora, 'root', -1, lIdx);
+                        let row;
+                        try { row = this.createLoraRow(lora, 'root', -1, lIdx); }
+                        catch (err) {
+                            console.warn("[MA Loader] LoRA 行渲染失败，已降级显示:", lora && lora.name, err);
+                            row = document.createElement("div");
+                            row.className = "mpl-lora-row mpl-row-render-fallback";
+                            row.textContent = String(lora && lora.name || "（未命名 LoRA）") + " · 渲染异常";
+                            row.title = "此行渲染出错，请反馈控制台日志；其它行不受影响";
+                        }
                         row.classList.add("root-item");
                         // 顶层排序：箭头占位已去掉，改由缩略图承担（同时保留拖到左栏收藏）
                         const topHandle = row.querySelector(".mpl-lora-thumb");
@@ -12787,6 +13154,23 @@ app.registerExtension({
                     }
                 } catch (e) {
                     console.error("读取本地文件时出错:", e);
+                }
+
+                // 12/08：MPL_LM.info 是启动时读一次的缓存，爬取/编辑后不会自动更新，
+                // 编辑窗口以前就因此显示旧的单值（荐 0.50）。这里实时取一次该 LoRA 的信息。
+                try {
+                    const infoResp = await api.fetchApi(`/malora/lora/info?name=${encodeURIComponent(loraName)}`)
+                        .then(r => r.json()).catch(() => null);
+                    if (infoResp && infoResp.status === "success" && infoResp.info && Object.keys(infoResp.info).length) {
+                        MPL_LM.info = MPL_LM.info || {};
+                        for (const variant of new Set([
+                            String(loraName),
+                            String(loraName).replace(/\\/g, "/"),
+                            String(loraName).replace(/\//g, "\\"),
+                        ])) MPL_LM.info[variant] = infoResp.info;
+                    }
+                } catch (e) {
+                    console.warn("[MA Loader] 读取该 LoRA 最新信息失败:", e);
                 }
                 
                 // 创建遮罩层
@@ -13184,6 +13568,9 @@ app.registerExtension({
                         newLora.recommendedWeight = _addRec;
                         newLora.recommendedWeightSource = lmInfo.recommended_weight_source || "作者推荐";
                     }
+                    const _addRecText = (typeof lmInfo.recommended_weight_text === "string" && lmInfo.recommended_weight_text.trim())
+                        ? lmInfo.recommended_weight_text.trim() : "";
+                    if (_addRecText) newLora.recommendedWeightText = _addRecText;
                     this.loraData.loras.push(newLora);
                     this.renderEmbeddedList();
                     this.updateWidget();
@@ -13215,11 +13602,30 @@ app.registerExtension({
                 formPane.appendChild(infoRow("基础模型", String(lmInfo.base_model || "").trim() || "—"));
 
                 const _infoRecW = Number(lmInfo.recommended_weight);
+                const _infoText = (typeof lmInfo.recommended_weight_text === "string" && lmInfo.recommended_weight_text.trim())
+                    ? lmInfo.recommended_weight_text.trim() : "";
                 const _hasInfoRec = Number.isFinite(_infoRecW) && _infoRecW > 0 && _infoRecW <= 1;
-                formPane.appendChild(infoRow("推荐权重", _hasInfoRec ? "荐 " + _infoRecW.toFixed(2) : "—", {
-                    copy: false,
-                    title: _hasInfoRec ? `作者推荐权重 ${_infoRecW.toFixed(2)}（${lmInfo.recommended_weight_source || "作者推荐"}）` : "未找到作者推荐权重",
-                }));
+                // 12/08：推荐权重改成可编辑（原来是只读行，范围既看不到也改不了）
+                const recInput = document.createElement("input");
+                recInput.type = "text";
+                recInput.value = _infoText || (_hasInfoRec ? _infoRecW.toFixed(2) : "");
+                recInput.placeholder = "留空=自动解析；单值 0.70；范围 0.5~1.5 或 -4~4";
+                recInput.title = _infoText
+                    ? `作者推荐权重范围 ${_infoText}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
+                    : (_hasInfoRec
+                        ? `作者推荐权重 ${_infoRecW.toFixed(2)}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
+                        : "未找到作者推荐权重，可手动填写");
+                recInput.style.cssText = "width:100%;padding:6px 10px;background:#15161c;border:1px solid #2f3340;border-radius:7px;color:#e6e8f0;font-size:12.5px;outline:none;box-sizing:border-box;line-height:18px;";
+                recInput.onfocus = () => recInput.style.borderColor = "#2196F3";
+                recInput.onblur = () => recInput.style.borderColor = "#2f3340";
+                recInput.addEventListener("keydown", (e) => e.stopPropagation());
+                recInput.addEventListener("pointerdown", (e) => e.stopPropagation());
+                let _prevRecRaw = recInput.value;
+                formPane.appendChild(fieldRow("推荐权重", recInput, false));
+                const recHint = document.createElement("div");
+                recHint.textContent = "支持单值或范围；范围在节点上显示为「荐 0.5~1.5」，留空则下次爬取重新解析";
+                recHint.style.cssText = "margin:-4px 0 8px 74px;color:#6f778c;font-size:11.5px;line-height:16px;";
+                formPane.appendChild(recHint);
 
                 // 触发词（可编辑）
                 const triggerInput = document.createElement("input");
@@ -13291,6 +13697,42 @@ app.registerExtension({
                             void mplAlert("保存失败：" + results.map(r => (r && r.message) || "未知错误").join("\n"));
                             return;
                         }
+                        // 12/08：推荐权重是「按文件」的全局值——界面先全局同步（所有行/侧栏一起变），
+                        // 再落盘；落盘失败（例如后端改过还没重启）只提示，不回滚，避免「弹窗是新的、行还是旧的」。
+                        const recRaw = recInput.value.trim();
+                        let _recApplied = null;
+                        if (recRaw !== String(_prevRecRaw || "").trim()) {
+                            const parsed = mplParseWeightText(recRaw);
+                            if (!parsed.ok) {
+                                void mplAlert("推荐权重格式不对：单值写 0.70；范围写 0.5~1.5 或 -4~4");
+                                return;
+                            }
+                            _prevRecRaw = parsed.text || (parsed.weight !== null ? parsed.weight.toFixed(2) : "");
+                            _recApplied = { weight: parsed.weight, text: parsed.text, source: "手动" };
+                            mplApplyRecommendedWeightEverywhere(loraName, _recApplied);
+                            const recHttp = await api.fetchApi('/malora/lora/set_recommended_weight', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ lora_name: loraName, text: recRaw })
+                            }).catch(() => null);
+                            let recResp = null;
+                            if (recHttp && recHttp.ok) {
+                                try { recResp = await recHttp.json(); } catch (e) { recResp = null; }
+                            }
+                            if (!recResp || recResp.status !== "success") {
+                                const why = (recResp && recResp.message) || (recHttp ? `HTTP ${recHttp.status}` : "请求失败");
+                                console.warn("[MA Loader] 推荐权重未写入 sidecar:", why);
+                                void mplAlert("推荐权重已在界面生效，但没写进 sidecar：" + why +
+                                    "\n（改过后端的话需要重启 ComfyUI，再保存一次即可持久化）");
+                            } else {
+                                _recApplied = {
+                                    weight: typeof recResp.recommended_weight === "number" ? recResp.recommended_weight : null,
+                                    text: recResp.recommended_weight_text || "",
+                                    source: recResp.recommended_weight_source || "手动",
+                                };
+                                mplApplyRecommendedWeightEverywhere(loraName, _recApplied);
+                            }
+                        }
                         lora.triggerWords = text;
                         lora.tags = text;
                         const nextNote = noteInput.value;
@@ -13307,6 +13749,15 @@ app.registerExtension({
                                 if (!lora.tags) lora.tags = '';
                                 this.loraData.loras.push(lora);
                             }
+                        }
+                        // 新加入节点的那条不在 helper 的遍历范围里，单独补一次
+                        if (_recApplied) {
+                            if (_recApplied.weight !== null) {
+                                lora.recommendedWeight = _recApplied.weight;
+                                lora.recommendedWeightSource = _recApplied.source || "手动";
+                            }
+                            if (_recApplied.text) lora.recommendedWeightText = _recApplied.text;
+                            else delete lora.recommendedWeightText;
                         }
                         this.renderEmbeddedList();
                         this.updateWidget();
@@ -14114,10 +14565,14 @@ app.registerExtension({
                     const message = el("div", "", "mpl-metadata-result-message", row);
                     message.textContent = result.message || "";
                     const recW = result.data?.recommendedWeight;
-                    if (typeof recW === "number" && recW > 0) {
+                    const recText = (typeof result.data?.recommendedWeightText === "string" && result.data.recommendedWeightText.trim())
+                        ? result.data.recommendedWeightText.trim() : "";
+                    if ((typeof recW === "number" && recW > 0) || recText) {
                         const recLine = el("div", "", "mpl-metadata-result-message", row);
                         recLine.style.color = "#81c784";
-                        recLine.textContent = `作者推荐权重 ${recW.toFixed(2)}${result.data?.recommendedWeightSource ? "（" + result.data.recommendedWeightSource + "）" : ""}，已保存到信息管理`;
+                        // 12/08：范围优先显示（0.5~1.5 / -4~4），与其他入口一致
+                        const shown = recText || recW.toFixed(2);
+                        recLine.textContent = `作者推荐权重 ${shown}${result.data?.recommendedWeightSource ? "（" + result.data.recommendedWeightSource + "）" : ""}，已保存到信息管理`;
                     } else if (result.data?.recommendedWeightSkipped === true) {
                         const recLine = el("div", "", "mpl-metadata-result-message", row);
                         recLine.style.color = "#9aa0b5";
@@ -14239,13 +14694,16 @@ app.registerExtension({
                             progressCount.textContent = `${completed} / ${total}`;
                             if (result) {
                                 mplMergeMetadataFieldStates(result.name, result, metadata, fieldStates, result.requested_types);
+                                const hasRecText = typeof result.data?.recommendedWeightText === "string" && result.data.recommendedWeightText.trim() !== "";
                                 // 空跑的「已跳过 / 无需重复处理」不写进结果列表，避免和补全结果混在一起
                                 const noopSkipped = result.status === "skipped" && !result.saved?.length
                                     && !(result.data && result.data.triggerWords)
-                                    && !(result.data && typeof result.data.recommendedWeight === "number");
+                                    && !(result.data && typeof result.data.recommendedWeight === "number")
+                                    && !hasRecText;
                                 if (!noopSkipped) updateResults(result);
                                 const hasRecW = result.data && typeof result.data.recommendedWeight === "number" && result.data.recommendedWeight > 0;
-                                if (result.saved?.length || (result.data && result.data.triggerWords) || hasRecW) {
+                                // 12/08：只拿到范围（滑块 LoRA 无 0.5 主值）也算改动，否则节点行不会刷新、看着像没生效
+                                if (result.saved?.length || (result.data && result.data.triggerWords) || hasRecW || hasRecText) {
                                     changedNames.add(result.name);
                                     for (const target of referencesByName.get(mplMetadataNameKey(result.name)) || []) {
                                         mplApplyMetadataData(target, result.name, result.data);
@@ -14265,6 +14723,11 @@ app.registerExtension({
                             }
                         }
                         await loadInventory(false, true);
+                        // 12/08：本轮写进 sidecar 的推荐权重/范围同步进前端缓存，后面「添加」「编辑」才不会读到旧值
+                        if (changedNames.size) {
+                            try { await mplLoadExtraInfo(true); } catch (e) {}
+                            affectedNodes.forEach(target => { try { target.renderEmbeddedList(); } catch (e) {} });
+                        }
                         if (state.pauseResult) {
                             const retryAfter = state.pauseResult.retry_after;
                             const retryHint = retryAfter == null ? "" : ` ${mplT(/^\d+(\.\d+)?$/.test(String(retryAfter)) ? "重试等待秒数：" : "建议重试时间：")}${retryAfter}`;
@@ -14578,7 +15041,16 @@ app.registerExtension({
                             }
 
                             const rw = Number(result.data?.recommendedWeight);
-                            if (Number.isFinite(rw) && rw > 0) mplApplyMetadataData(this, lora.name, result.data);
+                            const rtxt = (typeof result.data?.recommendedWeightText === "string" && result.data.recommendedWeightText.trim())
+                                ? result.data.recommendedWeightText.trim() : "";
+                            // 12/08：范围（无单值）也要同步，而且是全局同步（同一文件的其它行一起变）
+                            if ((Number.isFinite(rw) && rw > 0) || rtxt) {
+                                mplApplyRecommendedWeightEverywhere(lora.name, {
+                                    weight: (Number.isFinite(rw) && rw > 0) ? rw : null,
+                                    text: rtxt,
+                                    source: result.data?.recommendedWeightSource || "",
+                                });
+                            }
 
                             // 刷新全局图片列表缓存（类似参考代码的loadImageList）
                             await loadLoraImageList();
@@ -15441,36 +15913,39 @@ app.registerExtension({
                         }
                     };
 
-                    const valueToPercent = (v) => {
-                        const range = sliderMax - sliderMin;
-                        if (range === 0) return 50;
-                        return ((v - sliderMin) / range) * 100;
-                    };
                     const percentToValue = (pct) => {
                         const range = sliderMax - sliderMin;
                         return sliderMin + (pct / 100) * range;
                     };
 
+                    // 轨道左右各留 7px 给滑块圆点，所有百分比按「内区」换算：0 点 = 权重 0 的真实位置
+                    const TRACK_PAD = 7;
+                    const posCss = (p) => "calc(" + TRACK_PAD + "px + (100% - " + (TRACK_PAD * 2) + "px) * " + (p / 100) + ")";
+                    const lenCss = (p) => "calc((100% - " + (TRACK_PAD * 2) + "px) * " + (p / 100) + ")";
+
                     const updateSliderUI = () => {
-                        const pct = Math.max(0, Math.min(100, valueToPercent(lora.weight)));
-                        thumb.style.left = pct + "%";
-                        if (lora.weight >= 0) {
-                            fill.style.left = "50%";
-                            fill.style.width = (pct - 50) + "%";
-                            fill.style.background = "linear-gradient(90deg,#6c8cff,#8fa6ff)";
-                        } else {
-                            fill.style.left = pct + "%";
-                            fill.style.width = (50 - pct) + "%";
-                            fill.style.background = "linear-gradient(90deg,#ff9aa8,#ef6b7d)";
-                        }
+                        const geo = mplSliderFillGeo(lora.weight, sliderMin, sliderMax);
+                        thumb.style.left = posCss(geo.pct);
+                        zeroLine.style.left = posCss(geo.zeroPct);
+                        zeroLine.style.display = (geo.zeroPct > 0.01 && geo.zeroPct < 99.99) ? "" : "none";
+                        fill.style.left = posCss(geo.leftPct);
+                        fill.style.width = lenCss(geo.widthPct);
+                        fill.style.background = geo.positive
+                            ? "linear-gradient(90deg,#6c8cff,#8fa6ff)"
+                            : "linear-gradient(90deg,#ff9aa8,#ef6b7d)";
                         valueDisplay.textContent = lora.weight.toFixed(2);
                     };
 
                     let isDragging = false;
+                    // 指针位置 → 百分比：同样扣掉左右 7px 内边距，拖动落点与显示位置一致
+                    const pctFromEvent = (e) => {
+                        const rect = track.getBoundingClientRect();
+                        const inner = Math.max(1, rect.width - TRACK_PAD * 2);
+                        return Math.max(0, Math.min(100, ((e.clientX - rect.left - TRACK_PAD) / inner) * 100));
+                    };
                     const onPointerMove = (e) => {
                         if (!isDragging) return;
-                        const rect = track.getBoundingClientRect();
-                        const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+                        const pct = pctFromEvent(e);
                         let newVal = percentToValue(pct);
                         if (snapToZero && Math.abs(newVal) < 0.02) newVal = 0;
                         newVal = Math.round(newVal / sliderStep) * sliderStep;
@@ -15485,8 +15960,7 @@ app.registerExtension({
                     track.addEventListener("pointerdown", (e) => {
                         e.stopPropagation();
                         isDragging = true;
-                        const rect = track.getBoundingClientRect();
-                        const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+                        const pct = pctFromEvent(e);
                         let newVal = percentToValue(pct);
                         if (snapToZero && Math.abs(newVal) < 0.02) newVal = 0;
                         newVal = Math.round(newVal / sliderStep) * sliderStep;
@@ -15615,25 +16089,56 @@ app.registerExtension({
                 // 推荐权重列：没有推荐值时也保留等宽格子，保证各行竖直对齐
                 if (!(this.layoutSettings && this.layoutSettings.hideRecWeight)) {
                     recBadge = document.createElement("div");
+                    const _recText = (typeof lora.recommendedWeightText === "string" && lora.recommendedWeightText.trim())
+                        ? lora.recommendedWeightText.trim() : "";
                     const _recW = Number(lora.recommendedWeight);
                     const _hasRec = Number.isFinite(_recW) && _recW > 0 && _recW <= 1;
-                    if (_hasRec) {
+                    const _hasRecAny = _hasRec || !!_recText;
+                    if (_hasRecAny) {
                         recBadge.className = "mpl-lora-rec-weight";
-                        const _same = Math.abs(mplLoraWeight(lora) - _recW) < 0.005;
-                        recBadge.textContent = "荐 " + _recW.toFixed(2);
+                        // 外层是「列」（固定宽、透明），内层药丸按内容自适应——文字再长也不会压到相邻格子
+                        const recPill = document.createElement("div");
+                        recPill.className = "mpl-rec-pill";
+                        recBadge.appendChild(recPill);
+                        const _same = _hasRec && Math.abs(mplLoraWeight(lora) - _recW) < 0.005;
+                        recPill.textContent = "荐 " + (_recText || _recW.toFixed(2));
                         const _src = lora.recommendedWeightSource || "作者推荐";
-                        recBadge.title = "作者推荐权重 " + _recW.toFixed(2) + "（" + _src + "）\n单击套用到模型权重" + (_same ? "\n（当前已是推荐值）" : "");
-                        recBadge.style.cssText = "padding:1px 3px;border:1px solid " + (_same ? "#2e6b3e" : "#3f6b4f") + ";border-radius:4px;background:" + (_same ? "#1e3a26" : "#203028") + ";color:" + (_same ? "#8fe0a5" : "#8fd6a5") + ";font:10px Consolas,monospace;cursor:pointer;";
-                        recBadge.onclick = (e) => {
-                            e.stopPropagation();
-                            lora.weight = _recW;
-                            mplSyncClipWeight(lora);
-                            this.renderEmbeddedList();
-                            this.updateWidget();
-                        };
-                        recBadge.addEventListener("pointerdown", e => e.stopPropagation());
-                        recBadge.addEventListener("mousedown", e => e.stopPropagation());
-                        recBadge.addEventListener("dragstart", preventDrag);
+                        // 12/08：推荐值/范围超出滑条上下限 → 琥珀色提醒去设置调高/调低
+                        const _ls = this.layoutSettings || {};
+                        const _sMin = Number(_ls.sliderMin), _sMax = Number(_ls.sliderMax);
+                        const _rangeNums = _recText
+                            ? _recText.split("~").map(x => Number(x)).filter(x => Number.isFinite(x))
+                            : [_recW];
+                        const _outOfBounds = _rangeNums.length
+                            && _rangeNums.some(x => (Number.isFinite(_sMax) && x > _sMax + 1e-9) || (Number.isFinite(_sMin) && x < _sMin - 1e-9));
+                        const _applyable = _hasRec || (() => {
+                            const lo = Number(_recText.split("~")[0]);
+                            return Number.isFinite(lo) && lo > 0 && lo <= 1;   // 0 基范围可套下限
+                        })();
+                        recPill.title = (_recText
+                            ? "作者推荐权重范围 " + _recText + "（" + _src + "）"
+                            : "作者推荐权重 " + _recW.toFixed(2) + "（" + _src + "）")
+                            + (_outOfBounds ? "\n⚠ 推荐值超出当前滑条上下限 [" + (Number.isFinite(_sMin) ? _sMin : "?") + ", " + (Number.isFinite(_sMax) ? _sMax : "?") + "]——请到 设置 → 布局样式 → 滑条参数 调高/调低 最大值、最小值" : "")
+                            + (_applyable ? "\n单击套用到模型权重" + (_same ? "\n（当前已是推荐值）" : "") : "\n（范围滑块：按描述在区间内手动调整）");
+                        recPill.style.cssText = (_outOfBounds
+                            ? "border:1px solid #8a6d1f;background:linear-gradient(180deg,#413716,#332c11);color:#f2d071;"
+                            : (_same
+                                ? "border:1px solid #2e6b3e;background:linear-gradient(180deg,#25472e,#1a3020);color:#a6ecb9;"
+                                : "border:1px solid #3f6b4f;background:linear-gradient(180deg,#26382b,#1d2a22);color:#8fd6a5;"))
+                            + (_applyable ? "cursor:pointer;" : "cursor:help;");
+                        const _applyW = _applyable ? (_hasRec ? _recW : Number(_recText.split("~")[0])) : null;
+                        if (_applyW !== null) {
+                            recPill.onclick = (e) => {
+                                e.stopPropagation();
+                                lora.weight = _applyW;
+                                mplSyncClipWeight(lora);
+                                this.renderEmbeddedList();
+                                this.updateWidget();
+                            };
+                            recPill.addEventListener("pointerdown", e => e.stopPropagation());
+                            recPill.addEventListener("mousedown", e => e.stopPropagation());
+                            recPill.addEventListener("dragstart", preventDrag);
+                        }
                     } else {
                         recBadge.className = "mpl-lora-rec-weight mpl-lora-rec-weight-empty";
                         recBadge.style.cssText = "visibility:hidden;pointer-events:none;";

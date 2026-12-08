@@ -112,12 +112,15 @@ def info(lora_path):
         "model_id": cv.get("modelId"),
         "recommended_weight": rec_w,
         "recommended_weight_source": rec_src,
+        "recommended_weight_text": str((meta or {}).get("recommended_weight_text") or "").strip(),
     }
 
 
 def write(lora_path, *, title=None, trigger_words=None, preview=None,
           notes=None, civitai=None, sha256=None, recommended_weight=None,
-          recommended_weight_source=None, recommended_weight_checked=None):
+          recommended_weight_source=None, recommended_weight_checked=None,
+          recommended_weight_text=None, recommended_weight_ver=None,
+          recommended_weight_clear=False):
     """合并式写入，保留 LM 侧已有的未知字段；原子替换避免写坏。"""
     path = sidecar_path(lora_path)
     data = read(lora_path) or {}
@@ -137,9 +140,18 @@ def write(lora_path, *, title=None, trigger_words=None, preview=None,
         data["notes"] = notes
     if preview:
         data["preview_url"] = preview.replace("\\", "/")
+    if recommended_weight_clear:
+        # 12/08：手动改成「只有范围」或清空时，旧的单值必须能删掉（write(None) 是「不修改」语义）
+        data.pop("recommended_weight", None)
     if recommended_weight is not None:
         data["recommended_weight"] = recommended_weight
+    # 12/08：范围文本与来源独立持久化（滑块范围无 0-1 主值时也要能存）
+    if recommended_weight_source is not None:
         data["recommended_weight_source"] = recommended_weight_source or ""
+    if recommended_weight_text is not None:
+        data["recommended_weight_text"] = recommended_weight_text
+    if recommended_weight_ver is not None:
+        data["recommended_weight_ver"] = recommended_weight_ver
     if recommended_weight_checked is not None:
         data["recommended_weight_checked"] = bool(recommended_weight_checked)
 

@@ -5,6 +5,83 @@
 
 ---
 
+## 1.0.22：推荐权重范围、滑条 0 点、组内行消失
+
+> 来自协作者 YOU 1.13（基座 1.12）。后端 `nodes/ma_power_lora.py` 与 `core/lm_sidecar.py` 有改动（范围文本独立持久化），**需重启 ComfyUI**。
+
+### 推荐权重列版式：范围药丸不再压到相邻格子
+
+- 现象：`荐 0.5~1.5` 这类范围文本从左到右涌出 48px 固定格，直接盖住右侧触发词按钮，一行里三四个控件挤成一团
+- 根因：推荐权重列早期按单值 `荐 0.70` 设计，写死 `flex/max-width: 48px` 且无溢出约束；10px 等宽字体下 10~12 字符需要 66~74px，多出来的部分纯靠视觉溢出
+- 修复：列拆两层——外层 82px 固定透明列保证各行药丸竖直对齐、列间不再互相挤压；内层 `.mpl-rec-pill` 按内容自适应（`max-width:100%` + `text-overflow:ellipsis` 兜底）
+- 顺带美化：7px 圆角 + 内高光 + 渐变底三态配色（绿=普通推荐、深绿=已等于推荐值可点击套用、琥珀=超出滑条上下限）
+- 回归：徽标 DOM 断言升级为版式断言，5 组场景（`-4~4` / `0.70` / `0.5~1.5` / `-1.5~2.5` / 无推荐值）断言列宽 82、药丸不溢出、文本零截断、与触发词间距 6px
+
+### 推荐权重支持范围（滑块 LoRA）
+
+- 旧缺陷：滑块系列 LoRA（如 detail_slider_krea2_loraholic）的推荐权重是范围（`-4.0 to 4.0`、`-6 to +8`、`0.4 to 1.2`），旧解析只认 0~1 单值，要么取到错误单值（`over` 误匹配 "over 1000 failed LoRAs"），要么整个丢弃
+- 修复：新增范围提取（严格提示词 + 带符号数字，支持负数与超 1，上限 ±9 防 CFG/steps 误抓）；面板徽标与信息页显示 `荐 -4~4` / `荐 0.4~1.2`；0 基范围（0.4~1.2）保留下限作主值（单击徽标套用下限），双极滑块（-4~4）作展示信息
+- 超限提醒：推荐值超出当前滑条上下限（设置 → 布局样式 → 滑条参数，默认 [-2,2]）时徽标琥珀色，悬停提示调高低位置
+- 历史垃圾自动清理：提取逻辑版本化（`recommended_weight_ver=2`），旧条目在下次「信息下载 / 一键补全」时自动重查替换
+
+### 滑条 0 点恒定
+
+- 现象：上下限从 `[-2,2]` 改成 `[-2,10]` 后，权重 `1.60` 的填充从轨道 50% 处开始画，而非 0 真正所在的 16.7%
+- 根因：填充起点写死 `fill.style.left = "50%"`、宽度 `pct - 50`，把轨道几何中线当成数值 0；另有一处按整条轨道（含左右各 7px 圆点内边距）换算百分比，滑块拖到最左端时圆心与轨道起点对不上
+- 修复：新增纯函数 `mplSliderFillGeo(weight, min, max)` → `{zeroPct, pct, leftPct, widthPct, positive}`，0 点取权重 0 在 `[min,max]` 中的真实位置并做 0~100 钳制与非法区间防御；填充、0 刻线、滑块统一用 `calc(7px + (100% - 14px) * k)` 定位、`calc((100% - 14px) * k)` 定宽；拖动与点击落点同样扣掉 7px
+- 回归：`_mal_slider_geo_test.js/.sh`（真实 Chrome）数学断言 7 组 + 像素断言 6 组，最大偏差 0.5px 全 PASS
+
+### 紧急修复：点击 LoRA 组后列表行消失
+
+- 现象：点击组标题或折叠箭头触发重绘后，从某一行开始后面的行全部不渲染，看起来像整个组没了（数据未丢）
+- 根因：徽标渲染代码定义 `_oob` 却使用 `_outOfBounds`，带推荐权重的行渲染时抛 `ReferenceError`，`renderEmbeddedList` 中途中断
+- 修复 + 护栏：变量名统一；文件夹子项与根列表的 `createLoRaRow` 调用都加 try/catch，单行异常降级显示而不截断整个列表
+- 回归：新增真实 Chrome 徽标渲染断言（普通权重 / 范围文本 / 超限提醒三态）
+
+### 统一：推荐权重的三个入口 + 记住 + 可编辑（12/08）
+
+- 现象 1：「LoRA 信息管理」批量下载不下来范围，而「爬取信息」「一键补全」能拿到 → 同一条 LoRA 在两个入口结果不一致
+- 现象 2：范围没被记住，信息编辑弹窗还显示旧的 `荐 0.50`，保存后不落盘，「重新添加」还是老值
+- 根因 1：批量面板默认模式是「更新已有信息」，该分支直接转交 Lora-Manager —— 而 LM 只搬触发词/预览，从不解析作者推荐权重，函数提前 `return` 后本插件再也走不到自己的解析
+- 根因 2：判断「要不要去爬推荐权重」只看单值（`saved_rec_w is None`）。于是「只存了范围」的条目被判成待下载（永远在重跑）、「只存单值、范围没抽到」的条目被判成已完成（永远补不到范围）；清单里的 `recommended_weight_available` 也是同一套单值口径
+- 修复（后端）：统一口径 `_recommended_weight_needs_fetch()` —— 必须「已检查 + ver 对 + 至少拿到单值或范围文本」才算齐；LM 转交分支在提前返回前补一次 Civitai 解析（与 `fetch_metadata` / 一键补全同一套 `_apply_recommended_weight`）；`_lm_info` 与 `/malora/lora/list` 一并回传范围文本与 checked 状态
+- 修复（后端，新增接口）：`GET /malora/lora/info?name=` 单条实时信息；`POST /malora/lora/set_recommended_weight` 手写权重（`0.70` / `0.5~1.5` / `-4~4` / 留空=交回自动解析），写入 ver=2 + checked，`lm_sidecar.write()` 增加 `recommended_weight_clear` 以支持「单值 → 只有范围」时真正删掉旧单值
+- 修复（前端）：信息编辑弹窗的「推荐权重」从只读行改为可编辑输入（预填范围或单值，带格式提示），保存时与触发词一起写盘；打开弹窗时实时拉一次该 LoRA 的 sidecar，避免启动时那份 `MPL_LM.info` 缓存过期；批量面板结果行优先显示范围文本；只拿到范围也算「有改动」→ 立即刷新节点行并同步前端缓存；`mplMetadataHasRec` / `mplMergeMetadataFieldStates` 补上范围字段，清单不再反复把范围 LoRA 列为待获取
+- 「补全所选信息」也纳入范围判定：新增 `_recommended_weight_differs_from_source()` —— 本地描述里能解析出的权重/范围与已持久化结论不一致（典型是旧版只存单值 `0.5`、作者写的其实是 `0.5~1.5`）时，该 LoRA 算「该重下」而不是「已完成」，勾选后会被重新抓一次；`recommended_weight_stale` 标记随清单下发，「待处理」不再被「已确认/未找到来源」的快捷判定挡掉；`_apply_recommended_weight` 增加 `force`，这类不一致会忽略旧结论强制按来源重解析（只改错的、不会抹掉原本正确的值）
+- 统一为「全局值」：推荐权重存在 LoRA 同目录 sidecar，本来就是按文件的。新增 `mplApplyRecommendedWeightEverywhere()`，编辑保存 / 爬取信息拿到范围后，一次同步到所有引用该 LoRA 的副本——各 MA 节点的列表行与文件夹内行、预设里的快照副本、内存 `MPL_LM.info`，然后重绘所有节点列表与侧栏；以前只改被点开的那一条，才会出现「弹窗 0.5~1.5、行还是 0.5~1.4」
+- 保存流程改为「先全局同步界面、再落盘」：手输值先本地解析（`mplParseWeightText`，规则与后端 `_parse_weight_input` 一致）并立即上屏，随后 POST 写 sidecar；后端未重启（接口 404）时只弹一次说明，不回滚界面，避免新的 UI 与旧的存储互相打架
+- 跨工作流统一：工作流里的 `lora_data_state` 只是「保存那一刻」的快照，会带着旧范围进下一个工作流。新增 `mplSyncRecommendedWeightFromInfo()` / `mplSyncRecommendedWeightAllNodes()`，在 ①LM 信息加载完成后、②每个节点 `onConfigure` 恢复 loraData 之后（`setTimeout 0` 避开加载期）按 sidecar 重新对齐单值/范围/来源；清理快照里的旧范围只在「同版本逻辑且已确认」时才做，避免把正确的手动值误删。这样在 A 工作流改的范围，B 工作流打开时同样是新值
+- 清单口径再修（这轮的关键）：`rec_settled` 以前要求「已检查 + ver 对 + 必须拿到值」，结果 ①检查过但确认没有推荐权重的条目每次刷新又变待处理（重复爬），②真正「没检查过」的条目却因为已有单值被当成已完成 → 面板看着像「没几条要处理」。现在 settled 只看「已检查 + ver 对」，值有无交给 stale/空值另行判断；`recommended_weight_available` = 未 settled 或与描述不一致 → 真正把「从没检查过」的都列出来（实测全库 836 个 LoRA：781 条待处理，其中 762 条从未检查过；`krea2` 目录 175 个：120 条待处理）
+- 「更新已有信息 / 重新检查来源」这两个强制刷新模式下，推荐权重也一并重解析（`need_rec_fetch` 之前只认版本判定，导致这两个模式刷不出新范围）
+- 文案：悬浮工具面板与顶栏 M 菜单里的「设置」改名为「其他设置」（弹窗标题、说明文字、英文 `Other settings` 同步），与 MA 加载器节点自己的「设置」区分开
+- 顺带：编辑弹窗打开时单独实时取一次该 LoRA 的 sidecar（`GET /malora/lora/info?name=`），不再吃启动时那份可能过期的 `MPL_LM.info`
+- 自检：`node --check` / `py_compile` 通过；权重解析与 sidecar 清除行为用临时文件实测（单值、`0.5~1.5`、`-6~+8`、`0.5-1.5`、非法输入）；范围判定用四组 meta 实测（旧单值+描述范围→需重下、范围一致→不重下、单值一致→不重下、纯范围→不重下）
+- 注意：后端有改动，需重启 ComfyUI；纯前端改动 Ctrl+F5 即可
+
+### 模型缺失补全：新增「全部扫描」开关（12/08）
+
+- 默认口径不变：仍然只算真正参与运行的加载器（静音/旁路/没接线/被忽略的不算），不勾选时结果与以前完全一致
+- 新增面板底部「全部扫描」复选框（默认不勾）：勾选后把 未加载（行未勾选）、未连线、已忽略（群组忽略 / 行停用）、已静音（含外层子图静音）以及没实例化的子图定义里的模型一起纳入扫描
+- 勾选状态写入 `localStorage`（`MA_MISSING_SCAN_ALL`），下次打开面板沿用；切换复选框立即重扫一次
+- 实现：`mplCollectCanvasModelRefs(includeMuted, includeAll)` 增加第二参数；`includeAll` 时跳过 `mplNodeLinked` 接线检查、`folder.ignored` 跳过、`mplLoraEnabled` 停用过滤、节点/子图 `mode 2/4` 静音过滤，以及「子图必须已实例化」的限制；面板说明文案随开关切换（勾选时明确写出算进了哪几类）
+- 自检：`node --check` 通过（纯前端改动，Ctrl+F5 生效）
+
+### 全部扫描：补齐 WeiLin 等堆叠加载器的停用项（12/08 二修）
+
+- 现象：勾了「全部扫描」，WeiLin LoRA堆里被标成「隐藏」的 LoRA 还是不进列表（用户实测截图）
+- 根因：WeiLin 堆的停用项只存在 `temp_lora_str` 里（`hidden: true`），而 `mplLoraEntryFromObject` 里 `mplLoraSlotOn` 无条件把 hidden 过滤掉；`mplWeilinActiveEntries` 也只有单参版本，collect 的两处调用（实时控件 / 序列化补扫）根本没有把 `includeAll` 传下去
+- 修复：`mplLoraSlotOn(obj, includeOff)`、`mplLoraEntryFromObject(obj, includeOff)`、`mplLoraStackEntries(value, sink, includeOff)`、`mplWeilinActiveEntries(node, includeOff)` 全链路加开关；collect 的 WeiLin 分支与 `walkNodes` 都传 `includeAll`；条目回传 `off` 标记
+- 顺带统一其他加载器的「未启用」判定：新增 `mplWidgetSlotOff(node, widgetName, value)`——
+  - rgthree `Power Lora Loader`：动态控件 `lora_N` 的值是 `{on, lora, strength, strengthTwo}`，`on:false` 即停用
+  - Comfyroll `CR LoRA Stack` 等：`lora_name_N` 旁边的 `switch_N` 为 `"Off"` 即停用
+  - 整块列表（Lora Manager 的 `LORAS` 控件 `{loras:{__value__:[…]}}`、各类 JSON 堆）逐条判断 `active/on/hidden`
+  - 默认口径把这些停用项继续排除（结果与以前一致），全部扫描时收进来并带 `off` 标记
+- 机制备忘：新增 `docs/LORA_LOADERS.md`，逐条记录 原生 `LoraLoader`、WeiLin、rgthree、Comfyroll、Lora Manager、Easy-Use/ZML 系列、MA 自己的清单存放位置与停用表达，以及改动自检清单
+- 自检：`node --check` 通过；把相关函数抽出来跑单测（WeiLin 默认/全部扫描、rgthree `on:false`、Comfyroll `switch=Off`、LoraManager `active:false`、序列化形态），结果符合预期
+- 候选搜索：每次渲染生成 `fills` 表（条目 → 本次渲染的候选框）+ `renderList._seq` 序号，旧批按序号退出、在飞的那条搜完回填最新一次渲染的框；重扫（含切「全部扫描」）后新条目立即开搜。并发 12
+
+---
+
 ## 1.0.21：种子精度、家族隔离、写入回执与显示刷新
 
 > 来自协作者 YOU 1.12（基座为 1.0.20）。改动集中在 `web/ma_power_lora.js`，后端未变，Ctrl+F5 即可。

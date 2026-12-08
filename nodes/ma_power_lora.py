@@ -95,6 +95,7 @@ def _lm_info(lora_path):
     if not meta:
         return {}
     rec_w, rec_src = lm_sidecar.recommended_weight(meta)
+    rec_text = str(meta.get("recommended_weight_text") or "").strip()
     return {
         "title": lm_sidecar.title(meta),
         "notes": lm_sidecar.notes(meta),
@@ -102,6 +103,10 @@ def _lm_info(lora_path):
         "base_model": str(meta.get("base_model") or "").strip(),
         "recommended_weight": rec_w,
         "recommended_weight_source": rec_src,
+        # 12/08：范围文本与「是否已解析」也给前端，编辑窗口/重新添加才不会退回旧单值
+        "recommended_weight_text": rec_text,
+        "recommended_weight_checked": bool(meta.get("recommended_weight_checked")) if meta.get("recommended_weight_checked") is not None else None,
+        "recommended_weight_ver": meta.get("recommended_weight_ver"),
     }
 
 
@@ -1606,12 +1611,32 @@ def _get_lora_metadata_inventory():
             try:
                 meta = _lm_meta(lora_path) if lora_path else None
                 rec_w, _ = lm_sidecar.recommended_weight(meta)
+                rec_text = str((meta or {}).get("recommended_weight_text") or "").strip() if isinstance(meta, dict) else ""
                 rec_checked = bool(meta.get("recommended_weight_checked")) if isinstance(meta, dict) else False
-                rec_available = rec_w is not None or (
-                    not rec_checked and _civitai_recommended_weight_available(lora_path, meta))
+                # 12/08：提取逻辑升级（滑块范围 + 清理 over 误匹配），ver != 2 的旧条目视为待重查
+                rec_ver = meta.get("recommended_weight_ver") if isinstance(meta, dict) else None
+                # 12/08：统一口径 —— 只有「已检查 + ver 对 + 至少拿到单值或范围文本」才算齐；
+                # 以前只看单值，导致「只存了范围」的条目被当成待下载、「只有单值没范围」的
+                # 条目被当成已完成，批量面板因此永远补不到范围。
+                rec_ver_ok = rec_ver == _RECOMMENDED_WEIGHT_VER
+                # settled 只代表「用当前这版逻辑检查过」，值有无由 stale / 空值另行区分。
+                # 12/08 修：以前要求必须拿到值才算 settled，于是「检查过、确认没有推荐权重」的
+                # 条目每次刷新都又变成待处理（重复爬）；反过来「没检查过」却因为有单值被当成已完成。
+                rec_settled = bool(rec_checked) and rec_ver_ok
+                probe_meta = meta
+                if rec_checked and not rec_ver_ok and isinstance(meta, dict):
+                    probe_meta = dict(meta)
+                    probe_meta["recommended_weight_checked"] = False
+                # 没检查过 / 检查版本过旧 → 一定待处理（这次补全就是去把范围补回来的）
+                rec_available = bool(lora_path) and not rec_settled
+                if not rec_available and bool(lora_path) and (rec_w is not None or rec_text != ""):
+                    # 已检查但和本地描述对不上（旧版单值 vs 作者范围）→ 也要重下
+                    rec_available = _recommended_weight_differs_from_source(meta)
+                metadata[name]["recommended_weight_stale"] = bool(rec_available and rec_checked and rec_ver_ok)
             except Exception:
-                rec_w, rec_available = None, False
+                rec_w, rec_available, rec_text = None, False, ""
             metadata[name]["recommended_weight"] = rec_w
+            metadata[name]["recommended_weight_text"] = rec_text
             metadata[name]["recommended_weight_available"] = rec_available
             if not lora_path:
                 errors.append({"path": name, "error": "LoRA文件未找到"})
@@ -3215,6 +3240,60 @@ async def get_lm_info(request):
         return web.json_response({"info": {}, "error": str(e)})
 
 
+@PromptServer.instance.routes.get("/malora/lora/info")
+async def get_lora_info_one(request):
+    """单个 LoRA 的 sidecar 信息（编辑窗口实时取，避免前端缓存过期）。"""
+    try:
+        name = str(request.query.get("name") or request.query.get("lora_name") or "").strip()
+        if not name:
+            return web.json_response({"status": "error", "message": "缺少 name 参数"}, status=400)
+        lora_path = folder_paths.get_full_path("loras", name)
+        if not lora_path or not os.path.isfile(lora_path):
+            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {name}"}, status=404)
+        return web.json_response({"status": "success", "name": name, "info": _lm_info(lora_path)})
+    except Exception as e:
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
+@PromptServer.instance.routes.post("/malora/lora/set_recommended_weight")
+async def set_recommended_weight(request):
+    """手动设置/清除作者推荐权重，支持单值（0.70）与范围（0.5~1.5、-4~4）。"""
+    try:
+        data = await request.json()
+        name = str(data.get("lora_name") or data.get("lora_filename") or "").strip()
+        raw = str(data.get("text") if data.get("text") is not None else data.get("value") or "").strip()
+        if not name:
+            return web.json_response({"status": "error", "message": "缺少 lora_name 参数"}, status=400)
+        lora_path = folder_paths.get_full_path("loras", name)
+        if not lora_path or not os.path.isfile(lora_path):
+            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {name}"}, status=404)
+        if not raw:
+            # 清空 = 交回自动解析（下次补全会重新爬一次）
+            lm_sidecar.write(lora_path, recommended_weight_clear=True,
+                             recommended_weight_source="", recommended_weight_text="",
+                             recommended_weight_checked=False, recommended_weight_ver=None)
+            _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
+            _META_INVENTORY_CACHE.clear()
+            return web.json_response({"status": "success", "recommended_weight": None,
+                                      "recommended_weight_text": "", "recommended_weight_source": ""})
+        weight, text = _parse_weight_input(raw)
+        if weight is None and not text:
+            return web.json_response(
+                {"status": "error", "message": "格式不对：单值写 0.70；范围写 0.5~1.5 或 -4~4"}, status=400)
+        lm_sidecar.write(lora_path, recommended_weight=weight,
+                         recommended_weight_clear=weight is None,
+                         recommended_weight_source="手动", recommended_weight_text=text,
+                         recommended_weight_checked=True, recommended_weight_ver=_RECOMMENDED_WEIGHT_VER)
+        _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
+        _META_INVENTORY_CACHE.clear()
+        return web.json_response({"status": "success", "recommended_weight": weight,
+                                  "recommended_weight_text": text,
+                                  "recommended_weight_source": "手动"})
+    except Exception as e:
+        print(f"⚠️ [MA Loader] 保存作者推荐权重失败: {e}")
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+
 @PromptServer.instance.routes.get("/malora/lora/paths")
 async def get_lora_paths(request):
     """LoRA 绝对路径映射，供编辑窗口显示位置。"""
@@ -4310,6 +4389,7 @@ def _fetch_civitai_by_version(version_id, include_model=True):
 
 
 # --- 原作者推荐权重解析（从 Civitai 描述文本提取） ---
+_RECOMMENDED_WEIGHT_VER = 2   # 提取逻辑升级时 +1：旧持久化条目自动重查一次
 # 只匹配明确的"推荐/建议/权重"语义 + 0.x 数值，避免把 CFG/steps 等误当成权重。
 _RE_WEIGHT_HINT = (
     r"(?:suggested\s+ranges?|suggested\s+strength|suggested\s+weight|"
@@ -4317,8 +4397,21 @@ _RE_WEIGHT_HINT = (
     r"recommended\s+for\s+general\s+use|recommend\s+to\s+keep\s+it\s+at|"
     r"recommended|suggested|recommend|suggest|"
     r"推荐权重|推荐值|建议权重|建议值|权重|强度|"
-    r"strength|weights?|over)"
+    r"strength|weights?)"
 )
+# 12/08 适配：滑块 LoRA 的推荐权重是范围（如 -4.0 to 4.0 / -6 to +8 / 0.4 to 1.2），
+# 严格 hint + 带符号数字，数字可负、可超 1（上限 9 防 CFG/steps 误抓）
+_RE_RANGE_STRICT = re.compile(
+    r"(?:recommended\s+range|suggested\s+range|recommended\s+(?:lora\s+)?(?:strength|weight|range)|"
+    r"suggested\s+(?:strength|weight)|lora\s+weight|"
+    r"推荐(?:\s*lora)?\s*(?:强度|权重|值)|建议(?:\s*lora)?\s*(?:强度|权重|值)|权重范围|强度范围)"
+    r"\s*[:：]?\s*[^\d+-]{0,40}?"
+    r"([+-]?\d+(?:\.\d+)?)\s*(?:[-–—~～]\s*|\s*(?:to|and|到|至)\s*)\s*([+-]?\d+(?:\.\d+)?)",
+    re.I)
+
+
+def _fmt_num(x):
+    return ("%.2f" % x).rstrip("0").rstrip(".")
 _RE_WEIGHT_NUM = r"(0\.\d+|[01](?:\.0)?)"
 _RE_WEIGHT_PHRASE = re.compile(
     _RE_WEIGHT_HINT + r"\s*[:：]?\s*(?:around|about|start\s+at|approximately|约|大约|至)?\s*"
@@ -4335,16 +4428,8 @@ def _html_to_text(value):
     return re.sub(r"\s+", " ", txt).strip()
 
 
-def _extract_recommended_weight(civitai_data=None, lora_path=None):
-    """从本地已存信息或 Civitai 作者描述里解析推荐权重。
-
-    返回 (weight:float|None, source:str)。范围取下限作为起步推荐值。
-    优先级：sidecar 已持久化 > 版本描述 > 模型描述 > sidecar notes。
-    """
-    if lora_path:
-        saved_w, saved_src = lm_sidecar.recommended_weight(_lm_meta(lora_path))
-        if saved_w is not None:
-            return saved_w, saved_src
+def _weight_candidates(civitai_data=None, meta=None):
+    """可解析推荐权重的文本来源：版本描述 > 模型描述 > sidecar 备注。"""
     candidates = []
     if isinstance(civitai_data, dict):
         version_desc = civitai_data.get("description")
@@ -4353,24 +4438,44 @@ def _extract_recommended_weight(civitai_data=None, lora_path=None):
         model = civitai_data.get("model")
         if isinstance(model, dict) and model.get("description"):
             candidates.append(("模型描述", model.get("description")))
-    if lora_path:
-        meta = _lm_meta(lora_path)
-        if isinstance(meta, dict):
-            note = str(meta.get("notes") or "").strip()
-            if note:
-                candidates.append(("备注", note))
-            cv = meta.get("civitai")
-            if isinstance(cv, dict):
-                m = cv.get("model")
-                if isinstance(m, dict) and m.get("description"):
-                    candidates.append(("模型描述", m.get("description")))
-            md = str(meta.get("modelDescription") or "").strip()
-            if md:
-                candidates.append(("模型描述", md))
+    if isinstance(meta, dict):
+        desc = meta.get("description")
+        if isinstance(desc, str) and desc.strip():
+            candidates.append(("版本描述", desc))
+        note = str(meta.get("notes") or "").strip()
+        if note:
+            candidates.append(("备注", note))
+        cv = meta.get("civitai")
+        if isinstance(cv, dict):
+            m = cv.get("model")
+            if isinstance(m, dict) and m.get("description"):
+                candidates.append(("模型描述", m.get("description")))
+            cv_desc = cv.get("description")
+            if isinstance(cv_desc, str) and cv_desc.strip():
+                candidates.append(("版本描述", cv_desc))
+        md = str(meta.get("modelDescription") or "").strip()
+        if md:
+            candidates.append(("模型描述", md))
+    return candidates
+
+
+def _scan_weight_candidates(candidates):
+    """在若干描述文本里找推荐权重：范围优先（滑块 LoRA），其次 0~1 单值。"""
     for label, raw in candidates:
         text = _html_to_text(raw)
         if not text:
             continue
+        # 范围优先（滑块 LoRA）
+        m = _RE_RANGE_STRICT.search(text)
+        if m:
+            try:
+                lo, hi = float(m.group(1)), float(m.group(2))
+            except (TypeError, ValueError):
+                lo = hi = None
+            if lo is not None and hi is not None and lo < hi and -9 <= lo and hi <= 9:
+                t = "%s~%s" % (_fmt_num(lo), _fmt_num(hi))
+                w = round(lo, 2) if 0.01 <= lo <= 1.0 else None
+                return w, "%s：%s" % (label, m.group(0)[:60]), t
         for match in _RE_WEIGHT_PHRASE.finditer(text):
             nums = [g for g in match.groups() if g]
             try:
@@ -4379,8 +4484,53 @@ def _extract_recommended_weight(civitai_data=None, lora_path=None):
                 val = None
             if val is None or not (0.01 <= val <= 1.0):
                 continue
-            return round(val, 2), "%s：%s" % (label, match.group(0)[:60])
-    return None, ""
+            return round(val, 2), "%s：%s" % (label, match.group(0)[:60]), None
+    return None, "", None
+
+
+def _recommended_weight_differs_from_source(meta):
+    """本地描述里能解析出的权重/范围，与已持久化的结论不一致 → 该重新下载信息。
+
+    12/08：典型场景是旧版本只存了单值 `0.5`、而作者描述其实是范围 `0.5~1.5`，
+    这时「已检查」并不代表信息是对的，必须再抓一次把范围补上。
+    """
+    if not isinstance(meta, dict):
+        return False
+    saved_w, _saved_src = lm_sidecar.recommended_weight(meta)
+    saved_text = str(meta.get("recommended_weight_text") or "").strip()
+    if saved_w is None and not saved_text:
+        return False
+    weight, _src, text = _scan_weight_candidates(_weight_candidates(None, meta))
+    if text:
+        return saved_text != text
+    if weight is not None:
+        return saved_w != weight or saved_text != ""
+    return False
+
+
+def _extract_recommended_weight(civitai_data=None, lora_path=None, force=False):
+    """从本地已存信息或 Civitai 作者描述里解析推荐权重。
+
+    返回 (weight:float|None, source:str, weight_text:str|None)。
+    滑块 LoRA 的范围值（12/08 适配）返回 text，如 "-4~4"、"0.4~1.2"；
+    0-1 区间的范围另取下限作主值，双极滑块（-4~4）无主值。
+    优先级：sidecar 已持久化 > 版本描述 > 模型描述 > sidecar notes。
+    force=True 时忽略已持久化结论，强制从来源重新解析（用于「已有结论和描述不一致」）。
+    """
+    if lora_path and not force:
+        meta = _lm_meta(lora_path)
+        saved_text = str((meta or {}).get("recommended_weight_text") or "").strip() if isinstance(meta, dict) else ""
+        # 12/08：ver 不符的旧持久化条目（可能是 over 误匹配的垃圾值）——忽略，直接重提取
+        ver_ok = isinstance(meta, dict) and meta.get("recommended_weight_ver") == _RECOMMENDED_WEIGHT_VER
+        if ver_ok:
+            if saved_text and meta.get("recommended_weight_checked") is True:
+                saved_w, saved_src = lm_sidecar.recommended_weight(meta)
+                return saved_w, saved_src, saved_text
+            saved_w, saved_src = lm_sidecar.recommended_weight(meta)
+            if saved_w is not None:
+                return saved_w, saved_src, (saved_text or None)
+    candidates = _weight_candidates(civitai_data, _lm_meta(lora_path) if lora_path else None)
+    return _scan_weight_candidates(candidates)
 
 
 _RE_WEIGHT_STRICT = re.compile(
@@ -4411,30 +4561,108 @@ def _civitai_recommended_weight_available(lora_path, meta=None):
     return False
 
 
-def _apply_recommended_weight(result, lora_path, civitai_data=None, quiet=False):
+_RE_WEIGHT_EDIT_RANGE = re.compile(
+    r"^\s*([+-]?\d+(?:\.\d+)?)\s*(?:~|～|—|–|至|到|to|-)\s*([+-]?\d+(?:\.\d+)?)\s*$", re.I)
+_RE_WEIGHT_EDIT_SINGLE = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*$")
+
+
+def _recommended_weight_state(lora_path):
+    """读取已持久化的推荐权重：返回 (weight, text, checked, ver_ok)。"""
+    meta = _lm_meta(lora_path) or {}
+    if not isinstance(meta, dict):
+        return None, "", False, False
+    weight, _src = lm_sidecar.recommended_weight(meta)
+    text = str(meta.get("recommended_weight_text") or "").strip()
+    checked = meta.get("recommended_weight_checked") is True
+    ver_ok = meta.get("recommended_weight_ver") == _RECOMMENDED_WEIGHT_VER
+    return weight, text, checked, ver_ok
+
+
+def _recommended_weight_needs_fetch(lora_path):
+    """是否还需要去来源解析推荐权重。
+
+    12/08 修：以前只看单值（saved_rec_w is None），于是
+    - 滑块范围的只存了 text、单值恒为空 → 每次批量都重爬一遍；
+    - 只存了单值、范围没抽到 → 判定「已有」，批量面板永远补不到范围。
+    现在按「提取逻辑版本」判定：没检查过、或版本过旧才重爬；
+    同一版本下已检查（无论拿到单值/范围、还是确认没有）都算定论，不再重复请求来源。
+    12/08 追加：本地描述里其实写着范围、而持久化只存了单值（或范围不一致）时，也算需要重下。
+    """
+    _weight, _text, checked, ver_ok = _recommended_weight_state(lora_path)
+    if (not checked) or (not ver_ok):
+        return True
+    return _recommended_weight_differs_from_source(_lm_meta(lora_path))
+
+
+def _parse_weight_input(raw):
+    """把用户手输的推荐权重解析成 (weight|None, text|"")。"""
+    value = str(raw or "").strip()
+    value = value.replace("–", "-").replace("—", "-")
+    if not value:
+        return None, ""
+    m = _RE_WEIGHT_EDIT_RANGE.match(value)
+    if m:
+        try:
+            lo, hi = float(m.group(1)), float(m.group(2))
+        except (TypeError, ValueError):
+            return None, ""
+        if not (lo < hi) or lo < -9 or hi > 9:
+            return None, ""
+        weight = round(lo, 2) if 0.01 <= lo <= 1.0 else None
+        return weight, "%s~%s" % (_fmt_num(lo), _fmt_num(hi))
+    m = _RE_WEIGHT_EDIT_SINGLE.match(value)
+    if m:
+        try:
+            num = float(m.group(1))
+        except (TypeError, ValueError):
+            return None, ""
+        if 0.01 <= num <= 1.0:
+            return round(num, 2), ""
+        return None, ""
+    return None, ""
+
+
+def _apply_recommended_weight(result, lora_path, civitai_data=None, quiet=False, force=False):
     """解析作者推荐权重 → 写入返回数据并持久化到 LM sidecar。"""
     try:
-        rec_w, rec_src = _extract_recommended_weight(civitai_data, lora_path)
+        rec_w, rec_src, rec_text = _extract_recommended_weight(civitai_data, lora_path, force=force)
     except Exception as e:
         print(f"⚠️ [MA Loader] 解析推荐权重失败: {e}")
-        rec_w, rec_src = None, ""
+        rec_w, rec_src, rec_text = None, "", None
     data = result.setdefault("data", {})
+    if rec_text:
+        data["recommendedWeightText"] = rec_text
     if rec_w is not None:
         data["recommendedWeight"] = rec_w
         data["recommendedWeightSource"] = rec_src
         data["recommendedWeightSkipped"] = False
         try:
             lm_sidecar.write(lora_path, recommended_weight=rec_w,
-                             recommended_weight_source=rec_src, recommended_weight_checked=True)
+                             recommended_weight_source=rec_src, recommended_weight_checked=True,
+                             recommended_weight_text=rec_text, recommended_weight_ver=_RECOMMENDED_WEIGHT_VER)
             _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
         except Exception as e:
             print(f"⚠️ [MA Loader] 保存推荐权重到信息管理失败: {e}")
         if not quiet:
-            result["recommended_weight_note"] = f"作者推荐权重 {rec_w:.2f}（{rec_src or '已保存'}）"
+            result["recommended_weight_note"] = f"作者推荐权重 {rec_w:.2f}" + (f"（范围 {rec_text}）" if rec_text else f"（{rec_src or '已保存'}）")
         return rec_w
+    if rec_text:
+        # 滑块范围（无 0-1 主值，如 -4~4 / -6~+8）：只持久化范围文本
+        data["recommendedWeightSkipped"] = False
+        try:
+            lm_sidecar.write(lora_path, recommended_weight_text=rec_text,
+                             recommended_weight_source=rec_src, recommended_weight_checked=True,
+                             recommended_weight_ver=_RECOMMENDED_WEIGHT_VER)
+            _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
+        except Exception as e:
+            print(f"⚠️ [MA Loader] 保存推荐权重范围到信息管理失败: {e}")
+        if not quiet:
+            result["recommended_weight_note"] = f"作者推荐权重范围 {rec_text}（{rec_src or '已保存'}）"
+        return None
     data["recommendedWeightSkipped"] = True
     try:
-        lm_sidecar.write(lora_path, recommended_weight_checked=True)
+        lm_sidecar.write(lora_path, recommended_weight_checked=True,
+                         recommended_weight_ver=_RECOMMENDED_WEIGHT_VER)
         _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
     except Exception as e:
         print(f"⚠️ [MA Loader] 标记推荐权重已检查失败: {e}")
@@ -4586,9 +4814,11 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
               "saved": [], "unchanged": [], "unavailable": [], "failed": []}
     labels = {"txt": "触发词", "image": "预览图像"}
     selected = [kind for kind in labels if options.get(f"download_{kind}", True)]
-    saved_rec_w, _ = lm_sidecar.recommended_weight(_lm_meta(lora_path))
-    need_rec_fetch = options.get("download_rec", True) is not False and saved_rec_w is None
     force_refresh = force_refresh or overwrite or update_existing
+    # 12/08：强制刷新（更新已有信息 / 重新检查来源）时连推荐权重一起重解析，
+    # 否则「已有结论」的条目在这两个模式下会被 need_rec_fetch 直接挡掉，永远刷不出新范围
+    need_rec_fetch = (options.get("download_rec", True) is not False
+                      and (_recommended_weight_needs_fetch(lora_path) or force_refresh))
 
     # 与 Lora-Manager 保持一致的数据源（Civitai by-hash + models），但下载链走自己：
     # 结果照样写 LM 可读的 sidecar、同目录预览，LM 界面刷新后完全一样。
@@ -4614,6 +4844,23 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
             result["field_states"] = {kind: field_state(
                 "present", reason="Lora-Manager 已有信息", provenance="lora_manager") for kind in labels}
             _apply_recommended_weight(result, lora_path, quiet=True)
+            # 12/08：Lora-Manager 只搬触发词/预览，从不解析作者推荐权重（尤其是范围），
+            # 而「LoRA 信息管理」默认就是走这条分支 → 批量面板永远拿不到范围。
+            # 这里由本插件自己补一次（与其他入口 fetch_metadata / 一键补全 完全同一套逻辑）。
+            data = result.get("data") or {}
+            _rec_meta_lm = _lm_meta(lora_path)
+            _rec_stale = _recommended_weight_differs_from_source(_rec_meta_lm)
+            if need_rec_fetch and (_rec_stale or not data.get("recommendedWeightText")):
+                try:
+                    sha = _cached_sha256(lora_path) or calculate_sha256(lora_path)
+                    cv = fetch_civitai_version_by_hash(sha, strict=True)
+                    if cv is None:
+                        row = _lm_db_row(lora_path) or {}
+                        cv = _fetch_civitai_by_version(row.get("civitai_id"), include_model=True)
+                    if isinstance(cv, dict) and cv:
+                        _apply_recommended_weight(result, lora_path, cv, quiet=True, force=_rec_stale)
+                except Exception as e:
+                    print(f"⚠️ [MA Loader] 补充作者推荐权重失败: {e}")
             return result
         if lm_error:
             result["lm_delegate_note"] = lm_error
@@ -4719,7 +4966,10 @@ def _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, u
         lm_words = lm_sidecar.trigger_words(_lm_meta(lora_path))
         if lm_words:
             result.setdefault("data", {})["triggerWords"] = lm_words
-        _apply_recommended_weight(result, lora_path, civitai_data)
+        # 已有结论与描述不一致（旧版只存单值、其实是范围）时强制按来源重解析一次
+        _rec_meta = _lm_meta(lora_path)
+        _rec_force = force_refresh or _recommended_weight_differs_from_source(_rec_meta)
+        _apply_recommended_weight(result, lora_path, civitai_data, force=_rec_force)
         # 本地已有预览但 LM 库里没登记时，主动登记，保证 LM 也能显示
         try:
             _lm_ensure_preview(lora_path)
@@ -5596,7 +5846,7 @@ def _ca_proxy() -> str:
             server, _ = winreg.QueryValueEx(key, "ProxyServer")
             if enable and server:
                 v = server if "://" in server else "http://" + server
-                # 注册表里有 http=127.0.0.1:7897;https=... 这种写法，取 https 段
+                # 注册表里有 http=127.0.0.1:7890;https=... 这种写法，取 https 段
                 if "=" in v:
                     parts = dict(x.split("=", 1) for x in v.split(";") if "=" in x)
                     v = parts.get("https") or parts.get("http") or ""
@@ -5635,7 +5885,7 @@ def _ca_read(req, timeout: float, retries: int = 2):
 
 
 # --- 速度优化（12/02）：档案站请求统一走一个 requests.Session（连接复用 + 线程安全的连接池） ---
-# 原来每个请求都 build_opener 新建 TLS 连接，走 7897 代理时每次握手要 0.3~1s，
+# 原来每个请求都 build_opener 新建 TLS 连接，走 7890 代理时每次握手要 0.3~1s，
 # 一个候选要发 2~4 个请求，光握手就占掉一半时间。
 _CA_SESSION = None
 _CA_SESSION_LOCK = None
@@ -5810,7 +6060,7 @@ def _ca_build_disk_save():
 
 def _ca_warm(n: int = 12):
     """预热 n 条到 civitaiarchive 的 TLS 隧道（走首页，不消耗 API 配额）。
-    不预热时面板一次 15 条要现开 15 条隧道，实测被 7897 代理拖到每条 5~6s；
+    不预热时面板一次 15 条要现开 15 条隧道，实测被 7890 代理拖到每条 5~6s；
     预热后每条查询只剩两跳的纯往返。"""
     import threading
     s = _ca_session()
