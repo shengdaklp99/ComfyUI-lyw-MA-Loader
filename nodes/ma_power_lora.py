@@ -107,6 +107,9 @@ def _lm_info(lora_path):
         "recommended_weight_text": rec_text,
         "recommended_weight_checked": bool(meta.get("recommended_weight_checked")) if meta.get("recommended_weight_checked") is not None else None,
         "recommended_weight_ver": meta.get("recommended_weight_ver"),
+        # 12/08：是否「显式写过」触发词/备注（含清空），前端据此判断空值要不要传播
+        "trigger_words_set": bool(meta.get("trigger_words_set")),
+        "notes_set": bool(meta.get("notes_set")),
     }
 
 
@@ -3217,6 +3220,15 @@ async def save_lora_notes(request):
         else:
             notes.pop(name, None)
         _save_notes(notes)
+        # 12/08：备注同样落一份到 sidecar（notes_set 标记），否则换个工作流/重启后
+        # 只剩 lora_notes.json，分不清「本来没有备注」和「手动清空」。
+        try:
+            lora_path = folder_paths.get_full_path("loras", name)
+            if lora_path and os.path.exists(lora_path):
+                lm_sidecar.write(lora_path, notes=note, notes_set=True)
+                _LM_META_CACHE.pop(lm_sidecar.sidecar_path(lora_path), None)
+        except Exception as e:
+            print(f"⚠️ [MA Loader] 同步 Lora-Manager 备注失败: {e}")
         return web.json_response({"status": "success", "notes": notes})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)})

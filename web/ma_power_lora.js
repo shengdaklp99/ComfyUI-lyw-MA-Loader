@@ -7750,6 +7750,14 @@ function mplApplyMetadataData(node, name, data) {
         if (recText && item.recommendedWeightText !== recText) { item.recommendedWeightText = recText; itemChanged = true; }
         if (itemChanged) changed = true;
     }
+    // 触发词按文件全局：爬取到的值也要写进其它节点/预设里的同名行（不在这里刷新，调用方统一刷）
+    if (incoming) {
+        mplEachLoraItem((it) => {
+            if (!it || !it.name || mplMetadataNameKey(it.name) !== key) return;
+            if (String(it.tags || "") !== incoming || String(it.triggerWords || "") !== incoming) mplSetTriggerWords(it, incoming);
+        });
+        MPL_FILE_FIELD_EDITS.words[key] = incoming;
+    }
     return changed;
 }
 
@@ -7831,6 +7839,94 @@ function mplApplyRecommendedWeightEverywhere(loraName, rec = {}) {
     try { mplRefreshAllSidebars(); } catch (e) {}
 }
 
+// 触发词与备注和推荐权重一样，是「按文件」的全局值：
+// 触发词落在 LoRA 同目录的 .txt（后端 save_lora_file 同时写 sidecar.trigger_words），
+// 备注落在 sidecar.notes / lora_notes.json。任何一处改了都要让所有行一起变，跨工作流也一致。
+// MPL_FILE_FIELD_EDITS 记本会话手动改过的值（包括清空），同步时优先用它，
+// 不然「把触发词删掉」会被旧快照顶回来。
+const MPL_FILE_FIELD_EDITS = { words: {}, note: {} };
+
+function mplEachLoraItem(cb) {
+    const nodes = new Set();
+    (app?.graph?._nodes || []).forEach(n => { if (n) nodes.add(n); });
+    try { (MPL_EPHEMERAL_NODES || new Set()).forEach(n => { if (n) nodes.add(n); }); } catch (e) {}
+    nodes.forEach(node => {
+        (node?.loraData?.loras || []).forEach(it => { try { cb(it, node); } catch (e) {} });
+        (node?.loraData?.folders || []).forEach(folder => (folder?.loras || []).forEach(it => { try { cb(it, node); } catch (e) {} }));
+    });
+    const visitPreset = (value, depth = 0) => {
+        if (!value || depth > 6) return;
+        if (Array.isArray(value)) { value.forEach(v => visitPreset(v, depth + 1)); return; }
+        if (typeof value !== "object") return;
+        if (Array.isArray(value.loras)) value.loras.forEach(it => { try { cb(it, null); } catch (e) {} });
+        if (Array.isArray(value.folders)) visitPreset(value.folders, depth + 1);
+    };
+    try {
+        const presets = MPL_SIDEBAR?.presets;
+        if (Array.isArray(presets)) visitPreset(presets);
+        else if (presets && typeof presets === "object") Object.values(presets).forEach(v => visitPreset(v));
+    } catch (e) {}
+    return nodes;
+}
+
+function mplApplyTriggerWordsEverywhere(loraName, words) {
+    const key = mplMetadataNameKey(loraName);
+    if (!key) return;
+    const value = String(words == null ? "" : words).trim();
+    MPL_FILE_FIELD_EDITS.words[key] = value;
+    const nodes = mplEachLoraItem((item) => {
+        if (!item || !item.name || mplMetadataNameKey(item.name) !== key) return;
+        if (String(item.tags || "") !== value || String(item.triggerWords || "") !== value) mplSetTriggerWords(item, value);
+    });
+    MPL_LM.info = MPL_LM.info || {};
+    for (const variant of new Set([
+        String(loraName), String(loraName).replace(/\\/g, "/"), String(loraName).replace(/\//g, "\\"),
+    ])) {
+        const entry = Object.assign({}, MPL_LM.info[variant] || {});
+        entry.trigger_words = value;
+        entry.trigger_words_set = true;
+        entry.trigger_words_checked = true;
+        MPL_LM.info[variant] = entry;
+    }
+    nodes.forEach(node => {
+        try { node.renderEmbeddedList?.(); } catch (e) {}
+        try { node.updateWidget?.(); } catch (e) {}
+    });
+    try { mplRefreshAllSidebars(); } catch (e) {}
+}
+
+function mplApplyNoteEverywhere(loraName, note) {
+    const key = mplMetadataNameKey(loraName);
+    if (!key) return;
+    const value = String(note == null ? "" : note);
+    MPL_FILE_FIELD_EDITS.note[key] = value;
+    const nodes = mplEachLoraItem((item) => {
+        if (!item || !item.name || mplMetadataNameKey(item.name) !== key) return;
+        if (String(item.note || "") !== value) item.note = value;
+    });
+    MPL_LM.notes = MPL_LM.notes || {};
+    for (const variant of new Set([
+        String(loraName), String(loraName).replace(/\\/g, "/"), String(loraName).replace(/\//g, "\\"),
+    ])) {
+        if (value.trim()) MPL_LM.notes[variant] = value;
+        else delete MPL_LM.notes[variant];
+    }
+    MPL_LM.info = MPL_LM.info || {};
+    for (const variant of new Set([
+        String(loraName), String(loraName).replace(/\\/g, "/"), String(loraName).replace(/\//g, "\\"),
+    ])) {
+        const entry = Object.assign({}, MPL_LM.info[variant] || {});
+        entry.notes = value;
+        entry.notes_set = true;
+        MPL_LM.info[variant] = entry;
+    }
+    nodes.forEach(node => {
+        try { node.renderEmbeddedList?.(); } catch (e) {}
+        try { node.updateWidget?.(); } catch (e) {}
+    });
+    try { mplRefreshAllSidebars(); } catch (e) {}
+}
+
 // 12/08：工作流里 loraData 只是快照，推荐权重以「按文件」的 sidecar 为准。
 // 打开别的工作流时（onConfigure 恢复 loraData 之后）按 LM 信息重新对齐，
 // 这样在 A 工作流改的范围，B 工作流打开时也是新值，不会各自留一份旧范围。
@@ -7875,6 +7971,35 @@ function mplSyncRecommendedWeightFromInfo(node) {
             if (item.recommendedWeightText) { delete item.recommendedWeightText; changed = true; }
             if (item.recommendedWeightSource) { delete item.recommendedWeightSource; changed = true; }
         }
+    }
+    // 12/08：触发词 / 备注同样以「按文件」为准（细节见 mplApplyTriggerWordsEverywhere）
+    for (const item of items) {
+        if (!item || !item.name) continue;
+        const fkey = mplMetadataNameKey(item.name);
+        const info = mplLmEntry(item.name);
+        // 触发词：手动改过的值优先（含清空）；否则用 sidecar 里非空的那份
+        let wantWords = null;
+        if (Object.prototype.hasOwnProperty.call(MPL_FILE_FIELD_EDITS.words, fkey)) wantWords = MPL_FILE_FIELD_EDITS.words[fkey];
+        else if (info && info.trigger_words_set === true) {
+            // 显式写过（包括清空）→ 文件说了算，空值也要传播
+            wantWords = String(info.trigger_words == null ? "" : info.trigger_words).trim();
+        } else {
+            const w = String(info?.trigger_words || info?.triggerWords || "").trim();
+            if (w) wantWords = w;
+        }
+        if (wantWords !== null && (String(item.tags || "") !== wantWords || String(item.triggerWords || "") !== wantWords)) {
+            mplSetTriggerWords(item, wantWords);
+            changed = true;
+        }
+        // 备注：同样手动优先，其次「按文件名记忆的备注」/ sidecar notes
+        let wantNote = null;
+        if (Object.prototype.hasOwnProperty.call(MPL_FILE_FIELD_EDITS.note, fkey)) wantNote = MPL_FILE_FIELD_EDITS.note[fkey];
+        else {
+            const n = String(mplNoteFor(item.name) || "").trim();
+            if (n) wantNote = n;
+            else if (info && info.notes_set === true) wantNote = "";   // 显式清空也要传播
+        }
+        if (wantNote !== null && String(item.note || "") !== wantNote) { item.note = wantNote; changed = true; }
     }
     return changed;
 }
@@ -13056,6 +13181,87 @@ app.registerExtension({
                 };
             };
 
+            // 通用「可拖动、但绝不拖出屏幕」的弹窗拖拽（编辑窗 / 信息窗共用）
+            // 与上面 makeDialogDraggable 的区别：不记忆位置，定位一律 fixed + left/top，
+            // 起点取当前 rect，所以从「居中 transform」状态开始拖也不会跳；
+            // 拖动中按实时 offsetWidth/Height 夹在视口内（留 8px 边距，窗口比视口大时贴边露出）。
+            function mplClampDialogPos(dialog, x, y) {
+                const w = dialog.offsetWidth || 0, h = dialog.offsetHeight || 0;
+                const pad = 8;
+                const maxX = Math.max(pad, window.innerWidth - w - pad);
+                const maxY = Math.max(pad, window.innerHeight - h - pad);
+                dialog.style.left = Math.min(Math.max(pad, x), maxX) + "px";
+                dialog.style.top = Math.min(Math.max(pad, y), maxY) + "px";
+            }
+            // handles：可传单个元素或数组（数组时多个区域都能拖，比如标题栏 + 整个窗口空白处）；
+            // 输入框/按钮/链接/带 data-mpl-nodrag 的元素上按下不会触发拖动
+            function mplAttachDialogDrag(dialog, handles, opts) {
+                if (!dialog || !handles) return () => {};
+                const list = (Array.isArray(handles) ? handles : [handles]).filter(Boolean);
+                if (!list.length || dialog.__mplDragBound) return () => {};
+                dialog.__mplDragBound = true;
+                if (!opts || opts.cursor !== false) {
+                    list.forEach((h) => { h.style.cursor = "move"; h.style.touchAction = "none"; });
+                }
+                let dragging = false, offX = 0, offY = 0, sx = 0, sy = 0;
+                const pt = (e) => (e.touches && e.touches[0]) || e;
+                const start = (e) => {
+                    if (e.button != null && e.button !== 0) return;
+                    const t = e.target;
+                    if (t && t.closest && t.closest("input,textarea,select,button,a,[contenteditable='true'],[data-mpl-nodrag]")) return;
+                    const r = dialog.getBoundingClientRect();
+                    const p = pt(e);
+                    offX = p.clientX - r.left;
+                    offY = p.clientY - r.top;
+                    sx = p.clientX;
+                    sy = p.clientY;
+                    dragging = true;
+                    dialog.__mplDragMoved = false;
+                    dialog.style.position = "fixed";
+                    dialog.style.margin = "0";
+                    dialog.style.transform = "none";
+                    dialog.style.right = "auto";
+                    dialog.style.bottom = "auto";
+                    dialog.style.left = r.left + "px";
+                    dialog.style.top = r.top + "px";
+                    e.preventDefault();
+                };
+                const move = (e) => {
+                    if (!dragging || !dialog.isConnected) return;
+                    const p = pt(e);
+                    if (Math.abs(p.clientX - sx) > 3 || Math.abs(p.clientY - sy) > 3) dialog.__mplDragMoved = true;
+                    mplClampDialogPos(dialog, p.clientX - offX, p.clientY - offY);
+                    e.preventDefault();
+                };
+                const end = () => {
+                    if (!dragging) return;
+                    dragging = false;
+                    // 让紧跟着的 click 先看到 __mplDragMoved，再清掉
+                    setTimeout(() => { dialog.__mplDragMoved = false; }, 0);
+                };
+                list.forEach((h) => {
+                    h.addEventListener("mousedown", start);
+                    h.addEventListener("touchstart", start, { passive: false });
+                });
+                // 捕获阶段：弹窗内部会对 mousedown/mouseup 做 stopPropagation，绑冒泡会收不到松手
+                window.addEventListener("mousemove", move, true);
+                window.addEventListener("touchmove", move, true);
+                window.addEventListener("mouseup", end, true);
+                window.addEventListener("touchend", end, true);
+                return () => {
+                    dialog.__mplDragBound = false;
+                    list.forEach((h) => {
+                        h.removeEventListener("mousedown", start);
+                        h.removeEventListener("touchstart", start);
+                    });
+                    window.removeEventListener("mousemove", move, true);
+                    window.removeEventListener("touchmove", move, true);
+                    window.removeEventListener("mouseup", end, true);
+                    window.removeEventListener("touchend", end, true);
+                };
+            };
+
+
             // --- Klein 模式提示 Banner ---
             nodeType.prototype._updateKleinBanner = function() {
                 const container = this.embeddedDiv;
@@ -13397,6 +13603,7 @@ app.registerExtension({
                 title.title = (lmTitle || loraStem) + "\n单击复制";
                 title.onclick = async (e) => {
                     e.stopPropagation();
+                    if (dialog.__mplDragMoved) return;   // 刚才是在拖窗口，不是单击
                     const ok = await copyText(lmTitle || loraStem);
                     const prev = title.textContent;
                     title.textContent = ok ? "✓ 已复制" : "复制失败";
@@ -13733,12 +13940,15 @@ app.registerExtension({
                                 mplApplyRecommendedWeightEverywhere(loraName, _recApplied);
                             }
                         }
+                        // 触发词 / 备注按文件全局：所有引用这一行的地方一起变，跨工作流也一致
                         lora.triggerWords = text;
                         lora.tags = text;
+                        mplApplyTriggerWordsEverywhere(loraName, text);
                         const nextNote = noteInput.value;
                         if (nextNote !== prevNote) {
                             lora.note = nextNote;
                             void mplSetNote(loraName, nextNote, prevNote);
+                            mplApplyNoteEverywhere(loraName, nextNote);
                         }
                         if (filePath && fIdx === -1) {
                             const exists = (this.loraData.loras || []).some(l => l && l.name === loraName)
@@ -13776,6 +13986,10 @@ app.registerExtension({
                 buttonContainer.appendChild(cancelBtn);
                 buttonContainer.appendChild(fetchBtn);
                 buttonContainer.appendChild(saveBtn);
+
+                // 拖动热区放大：标题栏 + 整个窗口空白处都能拖（控件上按下不算），且不会被拖出屏幕
+                header.style.cursor = "move";
+                mplAttachDialogDrag(dialog, [header, dialog], { cursor: false });
 
                 // 阻止事件冒泡
                 const stopProp = (e) => { e.stopPropagation(); };
@@ -15661,19 +15875,16 @@ app.registerExtension({
                     color: #fff;
                     font-size: 12px;
                 `;
-                noteInput.onchange = () => {
+                const commitNote = () => {
                     const previous = lora.note || "";
+                    if (previous === noteInput.value) return;
                     lora.note = noteInput.value;
                     void mplSetNote(lora.name, lora.note, previous);
+                    mplApplyNoteEverywhere(lora.name, lora.note);
                     this.updateWidget();
                 };
-                noteInput.onblur = () => {
-                    if (lora.note === noteInput.value) return;
-                    const previous = lora.note || "";
-                    lora.note = noteInput.value;
-                    void mplSetNote(lora.name, lora.note, previous);
-                    this.updateWidget();
-                };
+                noteInput.onchange = commitNote;
+                noteInput.onblur = commitNote;
                 noteInput.addEventListener("keydown", (e)=>e.stopPropagation());
                 noteInput.addEventListener("pointerdown", (e)=>e.stopPropagation());
                 noteInput.addEventListener("mousedown", (e)=>e.stopPropagation());

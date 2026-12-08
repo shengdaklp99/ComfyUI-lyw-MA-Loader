@@ -6,9 +6,16 @@ English: [README.en.md](README.en.md)
 
 如果这个插件对你有帮助，欢迎点个 ⭐ **Star**，能让更多 ComfyUI 用户找到它。
 
-📺 **中文视频教学（B 站）**：[教学 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [教学 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/)
+📺 **中文视频教学（B 站）**：[教学 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [教学 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/) · [教学 3](https://www.bilibili.com/video/BV1S4kXzXE5R/)
 
 ## 更新介绍
+
+### 1.0.23
+
+- LoRA 编辑窗可以拖动，松手停在原位，拖动时自动限制在界面内，不会拖出屏幕外找不回来
+- 触发词、备注和推荐权重一样改成**按文件**的全局值：改一次，节点里所有引用这个 LoRA 的行（含文件夹内、其它 MA 节点、预设）一起变
+- 换到别的工作流打开也是同一份：之前各工作流各留一份旧触发词/备注的问题没有了
+- 手动清空也照样传播：清掉触发词或备注后，其它行、其它工作流不会再冒出来；升级后重启一次 ComfyUI 生效
 
 ### 1.0.22
 
@@ -30,13 +37,13 @@ English: [README.en.md](README.en.md)
 - 写入回执更如实：控件由内部状态接管、赋值被忽略时，会明确报「写入未生效」而不是假装成功
 - 程序写入后输入框显示与真实值保持一致，不再出现「面板是新值、画布还是旧数字」
 
+<details>
+<summary>更早的版本（1.0.3 – 1.0.20）</summary>
+
 ### 1.0.20
 
 - 修复空画面从顶栏「LoRA 模型 / LORA 串导入」新建加载器后，**左侧预设与收藏夹空白**的问题
 - 「查找缺失 LoRA 链接」就绪后的按钮文案改为 **LoRA缺失查找已就绪**
-
-<details>
-<summary>更早的版本（1.0.3 – 1.0.19）</summary>
 
 ### 1.0.19
 

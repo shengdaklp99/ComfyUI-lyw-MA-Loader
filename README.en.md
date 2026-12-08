@@ -6,7 +6,16 @@ A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups
 
 If this plugin helps you, please consider giving it a ⭐ **Star** — it helps other ComfyUI users find it.
 
+📺 **Video tutorials (Bilibili, Chinese)**: [Tutorial 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [Tutorial 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/) · [Tutorial 3](https://www.bilibili.com/video/BV1S4kXzXE5R/)
+
 ## Changelog
+
+### 1.0.23
+
+- The LoRA edit window can be dragged and stays where you drop it; it is clamped inside the UI, so it can no longer be dragged off-screen and lost
+- Trigger words and notes are now **per-file** values like the recommended weight: edit once and every row that references that LoRA (inside folders, other MA nodes, presets) updates together
+- Opening another workflow shows the same value instead of keeping its own stale trigger words / note
+- Clearing is propagated too: after you empty the trigger words or the note, other rows and other workflows no longer bring the old text back. Restart ComfyUI once after upgrading for this to take effect
 
 ### 1.0.22
 
@@ -28,14 +37,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Honest write receipts: if a widget is owned by internal state and the assignment is ignored, the panel reports "not applied" instead of claiming success
 - After a programmatic write the input box and the real value stay in sync, so the panel and the canvas no longer show different numbers
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.20)</summary>
+
 ### 1.0.20
 
 - Fixed empty **presets and favorites sidebar** after creating a loader from the top bar ("LoRA models" / "LoRA string import") on a canvas that had none
 - The ready state of "Find missing LoRA links" now reads **LoRA missing-link search ready**
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.19)</summary>
 
 ### 1.0.19
 

@@ -5,6 +5,33 @@
 
 ---
 
+## 1.0.23：编辑窗可拖动、触发词/备注按文件全局
+
+### 触发词 / 备注：和推荐权重一样「按文件」、跨工作流统一
+
+- 现象：同一个 LoRA 在两个节点里各写一份触发词/备注，改了一行另一行不动；换工作流打开还是旧快照（截图里 `BW Mistique - Krea2` 一行备注 `+++`、一行空）
+- 数据源统一：触发词以 LoRA 同目录 `.txt`（后端 `save_lora_file` 同时写 sidecar `trigger_words`）为准，备注以 sidecar `notes` / `lora_notes.json` 为准
+- 新增 `mplApplyTriggerWordsEverywhere(name, words)` / `mplApplyNoteEverywhere(name, note)`：一次改动写进所有 MA 节点的行与文件夹、`MPL_EPHEMERAL_NODES`、预设/收藏夹快照，以及内存 `MPL_LM.info` / `MPL_LM.notes`，然后统一刷新（行/侧栏一起变）
+- `mplSyncRecommendedWeightFromInfo` 扩展：打开工作流（`onConfigure`）和加载 LM 信息后，除推荐权重外也按文件对齐触发词与备注
+- 手动改过的值记在 `MPL_FILE_FIELD_EDITS`（name→{words, note}），所以「手动清空」不会被旧快照顶回来；没有任何文件级信息时不动行内自定义值
+- 接线：编辑窗保存（写 txt 后立即全局同步）、行内备注输入（`onchange`/`onblur` 合并成 `commitNote`）、爬取信息落行（`mplApplyMetadataData` 额外全局写触发词）
+- 后端新增 `trigger_words_set` / `notes_set` 标记（写在 sidecar）：手动清空也会留痕，跨重启、跨工作流都能区分「本来没有」和「已清空」，清空同样传播
+- `/malora/lora/notes` 写备注时同步落 sidecar（含清空），`/malora/lora/save_lora_file` 写 txt 时顺带置 `trigger_words_set`
+- 自检：`node --check` / `py_compile` 通过；前端抽函数单测五种情形（按文件对齐 / 会话内清空 / 无文件信息保留行内值 / 显式清空跨重启传播 / 从未写过不动）；`lm_sidecar` 临时文件实测写入→清空→标记保留
+- 注意：`core/lm_sidecar.py`、`nodes/ma_power_lora.py` 有改动，**需重启 ComfyUI** 才能读到标记
+
+### LoRA 编辑窗可拖动且不出屏
+
+- 编辑窗（LoRA 信息/备注/推荐权重那个窗口）可拖动，之前完全不能移动
+- 拖动热区放大：标题栏 + 整个窗口的空白处（标签、留白）都能拖，只有输入框/按钮/链接/缩略图上按下不算；缩略图仍可拖入图片替换
+- 拖动按实时 offsetWidth/offsetHeight 夹在视口内（四周留 8px）：放得下时整窗不出界，窗口本身比视口大时贴边露出，不会拖到看不见
+- 定位统一用 `fixed + left/top`，起点取当前 `getBoundingClientRect()`，从「居中 transform」状态开始拖也不会跳半屏
+- 拖完松手会清 `__mplDragMoved`，标题单击复制不会因为拖窗口被误触发
+- 新增两个通用函数 `mplClampDialogPos` / `mplAttachDialogDrag`，别的弹窗要拖动直接复用
+- 自检：`node --check` 通过（纯前端改动，Ctrl+F5 生效）
+
+---
+
 ## 1.0.22：推荐权重范围、滑条 0 点、组内行消失
 
 > 来自协作者 YOU 1.13（基座 1.12）。后端 `nodes/ma_power_lora.py` 与 `core/lm_sidecar.py` 有改动（范围文本独立持久化），**需重启 ComfyUI**。

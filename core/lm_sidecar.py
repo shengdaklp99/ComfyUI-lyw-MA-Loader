@@ -113,6 +113,10 @@ def info(lora_path):
         "recommended_weight": rec_w,
         "recommended_weight_source": rec_src,
         "recommended_weight_text": str((meta or {}).get("recommended_weight_text") or "").strip(),
+        # 12/08：显式写入标记——用来区分「文件里本来没有」和「手动清空过」，
+        # 有了它，清空也能跨工作流/跨重启传播（不再被旧快照顶回来）
+        "notes_set": bool((meta or {}).get("notes_set")),
+        "trigger_words_set": bool((meta or {}).get("trigger_words_set")),
     }
 
 
@@ -120,7 +124,7 @@ def write(lora_path, *, title=None, trigger_words=None, preview=None,
           notes=None, civitai=None, sha256=None, recommended_weight=None,
           recommended_weight_source=None, recommended_weight_checked=None,
           recommended_weight_text=None, recommended_weight_ver=None,
-          recommended_weight_clear=False):
+          recommended_weight_clear=False, notes_set=None, trigger_words_set=None):
     """合并式写入，保留 LM 侧已有的未知字段；原子替换避免写坏。"""
     path = sidecar_path(lora_path)
     data = read(lora_path) or {}
@@ -138,6 +142,10 @@ def write(lora_path, *, title=None, trigger_words=None, preview=None,
         data["model_name"] = title
     if notes is not None:
         data["notes"] = notes
+        # 写过备注（包括清空）就记标记，读取时才知道「空」是用户清空的
+        data["notes_set"] = True
+    if notes_set is not None:
+        data["notes_set"] = bool(notes_set)
     if preview:
         data["preview_url"] = preview.replace("\\", "/")
     if recommended_weight_clear:
@@ -187,6 +195,9 @@ def write(lora_path, *, title=None, trigger_words=None, preview=None,
             cv["model"] = model
         data["civitai"] = cv
         data["trainedWords"] = words
+        data["trigger_words_set"] = True
+    if trigger_words_set is not None:
+        data["trigger_words_set"] = bool(trigger_words_set)
 
     data.setdefault("notes", "")
     os.makedirs(os.path.dirname(path), exist_ok=True)
