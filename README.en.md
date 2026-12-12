@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.25
+
+- Fixed **"the image has generation parameters but no LoRA was found"** when dragging an image into LoRA string import: some images store `is_changed` as `NaN`, which is not valid JSON, so the browser parse failed and returned zero LoRAs. Such dirty metadata is now read correctly (10 dirty test images went from 0 rows to 7 rows each) — no need to re-generate anything
+- Also fixed **lost CLIP weights** when importing from a `Lora Loader (LoraManager)` node (it keeps the value in `clipStrength`), so they no longer fall back to "follow model weight"
+- Prompt / sampling-parameter grabbing and base-model family isolation are no longer tripped up by the same kind of dirty data
+
 ### 1.0.24
 
 - LoRAs that already have metadata and only lack the recommended weight now carry a purple **weight pending** badge in the info manager; automatic selection and "only pending" skip them, so a model is no longer crawled again just to fill in one weight
@@ -23,6 +29,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Opening another workflow shows the same value instead of keeping its own stale trigger words / note
 - Clearing is propagated too: after you empty the trigger words or the note, other rows and other workflows no longer bring the old text back. Restart ComfyUI once after upgrading for this to take effect
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.22)</summary>
+
 ### 1.0.22
 
 - Slider-style LoRAs now show their recommended weight as a **range** (`-4~4`, `0.4~1.2`, …), and the badge sizes itself to the text so it no longer crushes the trigger-word button next to it
@@ -34,10 +44,6 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - The recommended weight is a **per-file** value: edit it once and every row that references that LoRA (inside folders, other MA nodes, presets) updates together, and opening another workflow re-aligns to the same value instead of keeping its own stale range
 - Complete selected info now checks weight ranges too: a LoRA that only has a single value while the author description is a range is treated as needing a fresh info update
 - The missing-models panel has a new remembered **"Scan all"** switch: by default only loaders that actually run are counted; turn it on to also include unloaded, unlinked, ignored and muted models (including disabled entries inside stack loaders such as WeiLin)
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.21)</summary>
 
 ### 1.0.21
 

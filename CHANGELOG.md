@@ -1,4 +1,31 @@
-## 1.0.24（未发布）：权重待补角标 + 批量勾选四按钮 + 悬浮面板记住最后位置
+## 1.0.25（未发布）：脏元数据容错、LoraManager 的 CLIP 权重
+
+> 基座：官方 1.0.23（与 1.0.24 相同，本次没升基座）。只改 `web/ma_power_lora.js`，纯前端，Ctrl+F5 即可，不用重启。
+> 前端来自协作者「YOU改 1.15」，已与本地悬浮面板修复做三方合并（base = 1.14，0 冲突）。
+
+### 一、修：「拖图导入 LoRA」报「图里有生成参数，但没找到 LoRA」
+
+- 现象：把带 LoRA 的图拖进「LORA 串导入」，直接弹「图里有生成参数，但没找到 LoRA」，弹窗计数永远是「解析 0 / 本机 0 / 缺失 0」；同一张图在 ComfyUI 图片详情里却能列出 7 条
+- 根因：那张图的 PNG `tEXt` 里 `prompt` 含有裸 `NaN`（`"is_changed": [NaN]`），不是合法 JSON。来源是上游机制：节点 `IS_CHANGED` 返回 `float("nan")` → `execution.py` 写回 `prompt[node]["is_changed"]` → `SaveImage` 的 `json.dumps` 默认 `allow_nan=True` 原样写出。Python 读得回来，浏览器 `JSON.parse` 直接 SyntaxError，被 catch 吞掉后返回空数组
+- 处理（只改读，不动别人的写）：
+  - 新增 `mplFixJsonLiterals()`：字符级状态机，只在字符串字面量之外把裸 `NaN` / `Infinity` / `-Infinity` / `undefined` 换成 `null`；进出字符串切状态、`\` 转义跳位、前一字符是标识符字符时不动，提示词正文里的「NaN」不受影响
+  - `mplParseLoose()` 加第三档兜底：原样 parse → 修非法反斜杠 → 修裸字面量，三步都失败才放弃
+  - 读元数据入口统一走它：`mplLorasFromJsonText`（本次报错处）、`mplMossChains`（「抓取提示词」同样全空）、`mplMetaParseJson`（原来只修 `\bNaN\b` 不修 `Infinity`）、`fileFamilies`（解析失败会退回空集，导致底座家族隔离失效、近似项跨底座乱配）、workflow 递归 `walk` / `lora_stack` / `boxes`
+
+### 二、顺带修：`Lora Loader (LoraManager)` 的 CLIP 权重被丢掉
+
+- 现象：从带 Lora Manager 节点的图导入，名字和模型权重都对，CLIP 权重全是空，填进 textarea 后变成「跟随模型权重」
+- 根因：该节点把 CLIP 权重存在 `clipStrength`，而解析器只认 `clipWeight` / `clip_weight` / `strength_clip` / `text_encoder_weight`
+- 处理：`mplLoraEntryFromObject` 的取值链补 `clipStrength`、`clip_strength`（放在 `clipWeight` 之前）
+
+### 三、回归
+
+- 协作者实测：10 张脏图修前全部 0 条 + 报错，修后每张 7 条；`CX001_ROXY_00001_.png`、`DARK_MIKU_00001_.png` 保持 6 条不变；纯底模图（本机无 LoRA）仍为 0 条（正确）
+- 本机补充：三方合并后 `node --check` 通过；`mplFixJsonLiterals` / `clipStrength` 与本地 `clampToView` / `saveOnHide` 四组特征同时命中
+
+---
+
+## 1.0.24（已发布）：权重待补角标 + 批量勾选四按钮 + 悬浮面板记住最后位置
 
 > 基座：官方 1.0.23。本版前端来自协作者「YOU改 1.14」，已与本地未提交的悬浮面板修复做三方合并（`web/ma_power_lora.js`，无冲突）。
 

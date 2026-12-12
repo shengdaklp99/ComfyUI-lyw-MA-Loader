@@ -4933,6 +4933,10 @@ function mplLoraEntryFromObject(obj, includeOff) {
         : obj.strengthClip != null ? obj.strengthClip
         : obj.text_encoder_weight != null ? obj.text_encoder_weight
         : obj.textEncoderWeight != null ? obj.textEncoderWeight
+        // 12/12 修：ComfyUI-Lora-Manager 的 Lora Loader 用 clipStrength（不是 clipWeight），
+        // 漏了它会让整串导入后 CLIP 权重全变成「跟随模型权重」。
+        : obj.clipStrength != null ? obj.clipStrength
+        : obj.clip_strength != null ? obj.clip_strength
         : obj.clipWeight != null ? obj.clipWeight : obj.clip_weight);
     // 别名：lora 字段常被写成占位名（如 --preview），真正的模型名在 display_name 里
     const alt = [];
@@ -5006,10 +5010,38 @@ function mplFixJsonEscapes(s) {
     }
     return out;
 }
+// 裸字面量修复（12/12）：Python 的 json.dumps 默认 allow_nan=True，会把 NaN / Infinity 原样写成
+// 非法 JSON。典型来源是 ComfyUI 的 execution.py —— 它把节点 IS_CHANGED 的返回值写回
+// node["is_changed"]，只要某个「每次重随机」的节点返回了 float("nan")，PNG 里的 prompt
+// 就会变成 ..."is_changed":[NaN]...，JSON.parse 整段失败。
+// 症状：图里明明有 LoRA，「LORA 串导入」却报「图里有生成参数，但没找到 LoRA」。
+// 只替换字符串字面量外面的裸字面量，避免误伤提示词正文里的 NaN 字样。
+function mplFixJsonLiterals(s) {
+    if (typeof s !== "string" || !s) return s;
+    const isWordChar = (ch) => !!ch && /[0-9A-Za-z_$]/.test(ch);
+    let out = "";
+    let inStr = false;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) {
+            out += c;
+            if (c === "\\") { out += s[i + 1] || ""; i++; continue; }
+            if (c === '"') inStr = false;
+            continue;
+        }
+        if (c === '"') { inStr = true; out += c; continue; }
+        if (isWordChar(s[i - 1])) { out += c; continue; }
+        const m = /^(-?Infinity|NaN|undefined)\b/.exec(s.slice(i));
+        if (m) { out += "null"; i += m[1].length - 1; continue; }
+        out += c;
+    }
+    return out;
+}
 function mplParseLoose(s) {
     if (typeof s !== "string" || !s.trim()) return null;
     try { return JSON.parse(s); } catch (e) { /* 继续尝试修复 */ }
-    try { return JSON.parse(mplFixJsonEscapes(s)); } catch (e) { /* 兜底返回 null */ }
+    try { return JSON.parse(mplFixJsonEscapes(s)); } catch (e) { /* 还有裸 NaN/Infinity 就再修一次 */ }
+    try { return JSON.parse(mplFixJsonLiterals(mplFixJsonEscapes(s))); } catch (e) { /* 兜底返回 null */ }
     return null;
 }
 
@@ -5252,8 +5284,7 @@ function mplLorasFromWorkflow(wf) {
         if (typeof val === "string") {
             const s = val.trim();
             if (s.startsWith("[") || s.startsWith("{")) {
-                let parsed = null;
-                try { parsed = JSON.parse(s); } catch (e) { parsed = null; }
+                const parsed = mplParseLoose(s);
                 if (parsed) { walk(parsed); return; }
             }
             mplLoraTagsInText(val).forEach((e) => out.push(e));
@@ -5306,8 +5337,10 @@ function mplLorasFromWorkflow(wf) {
 }
 
 function mplLorasFromJsonText(text) {
-    let data = null;
-    try { data = JSON.parse(String(text || "")); } catch (e) { return []; }
+    // 12/12 修：改用宽松解析 —— 裸 NaN/Infinity（见 mplFixJsonLiterals）会让 JSON.parse 整段失败，
+    // 表现就是「图里有生成参数，但没找到 LoRA」。
+    const data = mplParseLoose(String(text || ""));
+    if (!data || typeof data !== "object") return [];
     const fromApi = mplLorasFromApiPrompt(data);
     const fromWf = mplLorasFromWorkflow(data);
     // 本机补丁：API prompt 分支带采样链可达性过滤（与看图插件口径一致，只含真正生效的 LoRA），
@@ -5940,7 +5973,10 @@ function mplMetaParseJson(text) {
     // 面板显示与画布对不上、同步比较也可能误判）。只处理 "键": 数字 形态，小数不受影响。
     const safe = t.replace(/(:\s*)(-?\d{16,})(\s*[},\]])/g, '$1"$2"$3');
     try { return JSON.parse(safe); }
-    catch (e) { try { return JSON.parse(t.replace(/\bNaN\b/g, "null")); } catch (e2) { return null; } }
+    catch (e) {
+        // 12/12 修：裸 NaN/Infinity（ED 插件 IS_CHANGED 的 nan 会被 json.dumps 原样写进元数据）
+        try { return JSON.parse(mplFixJsonLiterals(safe)); } catch (e2) { return null; }
+    }
 }
 function _mplIsSamplerClass(ct) {
     ct = String(ct || "");
@@ -6071,7 +6107,8 @@ function mplSampleParamsFromPrompt(promptText) {
 // ④ ConditioningZeroOut = 负向被置零，如实标注。
 function mplMossChains(raw) {
     if (!raw) return null;
-    var g; try { g = (typeof raw === "string") ? JSON.parse(raw) : raw; } catch (e) { return null; }
+    // 12/12 修：裸 NaN/Infinity 会让 JSON.parse 整段失败 → 抓取提示词同样空白
+    var g = (typeof raw === "string") ? mplParseLoose(raw) : raw;
     if (!g || typeof g !== "object") return null;
     function L(v) { return (v && typeof v === "object" && v.length === 2 && (typeof v[0] === "number" || typeof v[0] === "string")) ? String(v[0]) : null; }
     function node(lk, seen) {
@@ -6095,7 +6132,7 @@ function mplMossChains(raw) {
         if (ct.indexOf("MAPowerLoraLoader") >= 0) {
             if (slot !== 1) return { text: "", boxes: [], caption: "", hasBox: false };
             var st, parts = [];
-            try { st = JSON.parse(String(ins.lora_stack || "[]")); } catch (e) { st = []; }
+            st = mplParseLoose(String(ins.lora_stack || "[]")) || [];
             for (var i = 0; i < st.length; i++) {
                 var it = st[i] || {};
                 if (it.enabled === false || it.triggerEnabled === false || it.triggerDisabled) continue;
@@ -6110,7 +6147,7 @@ function mplMossChains(raw) {
             if (ud && ud.text && !cap) cap = ud.text;
             var rawB = String(ins.boxes || "");
             try {
-                var arr = JSON.parse(String(ins.boxes || "[]"));
+                var arr = mplParseLoose(String(ins.boxes || "[]")) || [];
                 if (arr && !Array.isArray(arr) && typeof arr === "object") arr = arr.elements || arr.items || arr.boxes || [];
                 for (var j = 0; j < arr.length; j++) {
                     var o = arr[j] || {}, bb = o.bbox;
@@ -10408,7 +10445,9 @@ app.registerExtension({
                 // 从导入内容里推断底座家族（checkpoint / UNet 名字）
                 const fileFamilies = (raw) => {
                     if (!raw) return new Set();
-                    try { return mplFamiliesFromWorkflow(typeof raw === "string" ? JSON.parse(raw) : raw); }
+                    // 12/12 修：裸 NaN 会让裸 JSON.parse 抛错 → 退回空集合 → 底座家族隔离失效，
+                    // 近似项会把另一个底座的同名 LoRA 当成候选。
+                    try { const o = typeof raw === "string" ? mplParseLoose(raw) : raw; return o ? mplFamiliesFromWorkflow(o) : new Set(); }
                     catch (e) { return new Set(); }
                 };
                 const entriesFromFile = async (file) => {
