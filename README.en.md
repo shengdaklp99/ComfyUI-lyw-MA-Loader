@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.24
+
+- LoRAs that already have metadata and only lack the recommended weight now carry a purple **weight pending** badge in the info manager; automatic selection and "only pending" skip them, so a model is no longer crawled again just to fill in one weight
+- Bulk selection is now four explicit buttons — **Select all / Invert / Only pending / Clear**. Select all includes the weight-pending rows and reports "N of these only lack the recommended weight" in the progress line; all four are disabled while a job is running
+- The MA tools floating panel remembers its last position across workflow reloads and restarts, and saves while you drag; shrinking the window or collapsing/expanding only clamps the panel back into view instead of jumping to an older spot
+
 ### 1.0.23
 
 - The LoRA edit window can be dragged and stays where you drop it; it is clamped inside the UI, so it can no longer be dragged off-screen and lost
@@ -29,6 +35,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Complete selected info now checks weight ranges too: a LoRA that only has a single value while the author description is a range is treated as needing a fresh info update
 - The missing-models panel has a new remembered **"Scan all"** switch: by default only loaders that actually run are counted; turn it on to also include unloaded, unlinked, ignored and muted models (including disabled entries inside stack loaders such as WeiLin)
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.21)</summary>
+
 ### 1.0.21
 
 - Seed / parameter sync is now exact: 20-digit seeds keep the original text from the image instead of being rounded into a different number
@@ -36,10 +46,6 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Base-model family isolation now traces each node's own model chain: a mixed canvas (MOSS + Krea2) keeps each segment on its own sampler instead of leaking MOSS values into a Krea2 node
 - Honest write receipts: if a widget is owned by internal state and the assignment is ignored, the panel reports "not applied" instead of claiming success
 - After a programmatic write the input box and the real value stay in sync, so the panel and the canvas no longer show different numbers
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.20)</summary>
 
 ### 1.0.20
 

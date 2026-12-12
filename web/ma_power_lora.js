@@ -3026,7 +3026,14 @@ function mplSetFloatPanelEnabled(on) {
 }
 function mplUnmountFloatingPanel() {
     const el = document.getElementById("mpl-float-panel");
-    if (el) el.remove();
+    if (!el) return;
+    const h = el.__mplFloatHandlers;
+    if (h) {
+        try { window.removeEventListener("pagehide", h.saveOnHide); } catch (e) {}
+        try { document.removeEventListener("visibilitychange", h.onVis); } catch (e) {}
+        try { window.removeEventListener("resize", h.onResize); } catch (e) {}
+    }
+    el.remove();
 }
 const MPL_FP_STYLE_ID = "mpl-float-panel-style";
 function mplEnsureFloatPanelStyle() {
@@ -3062,15 +3069,31 @@ function mplMountFloatingPanel() {
     const panel = document.createElement("div");
     panel.id = "mpl-float-panel";
     panel.className = "notranslate";
+    // 12/09：位置持久化重做——以前用写死的 250/220 估算面板尺寸做夹取，
+    // 面板实际尺寸不同（折叠 44×~40、展开约 150×210）就会被挪位，看起来像「没记住」。
+    // 现在先挂到 body 量出真实 offsetWidth/Height 再夹，保存位置也不会被裁掉。
     let pos = null;
     let state = null;
     try { state = JSON.parse(localStorage.getItem("MA_FLOAT_PANEL_STATE") || "null"); } catch (e) { state = null; }
     try { pos = JSON.parse(localStorage.getItem("MA_FLOAT_PANEL_POS") || "null"); } catch (e) { pos = null; }
-    if (state && typeof state === "object" && !pos) pos = state;
-    const left = Math.max(4, Math.min(pos && Number(pos.left) || 14, window.innerWidth - 250));
-    const top = Math.max(4, Math.min(pos && Number(pos.top) || 96, window.innerHeight - 220));
-    panel.style.left = left + "px";
-    panel.style.top = top + "px";
+    if (!pos && state && typeof state === "object") pos = state;
+    const savedLeft = Number(pos && pos.left);
+    const savedTop = Number(pos && pos.top);
+    // wantLeft/wantTop 不传时用「保存的位置」；传了就用当前位置（窗口缩放/折叠后夹取，不能回跳旧值）
+    const clampToView = (wantLeft, wantTop) => {
+        const w = panel.offsetWidth || 150;
+        const h = panel.offsetHeight || 210;
+        const l = Number.isFinite(wantLeft) ? wantLeft
+            : (Number.isFinite(savedLeft) ? savedLeft : 14);
+        const t = Number.isFinite(wantTop) ? wantTop
+            : (Number.isFinite(savedTop) ? savedTop : 96);
+        const maxLeft = Math.max(2, window.innerWidth - w - 2);
+        const maxTop = Math.max(2, window.innerHeight - h - 2);
+        panel.style.left = Math.min(Math.max(2, l), maxLeft) + "px";
+        panel.style.top = Math.min(Math.max(2, t), maxTop) + "px";
+    };
+    const clampCurrent = () => clampToView(
+        parseFloat(panel.style.left), parseFloat(panel.style.top));
     let collapsed = false;
     if (state && state.collapsed !== undefined) collapsed = !!state.collapsed;
     else {
@@ -3079,9 +3102,11 @@ function mplMountFloatingPanel() {
     if (collapsed) panel.classList.add("is-collapsed");
     // 位置 + 折叠状态一起落盘（两个 key 都写，老版本读到也不会丢）
     const saveFloatState = () => {
+        if (!panel.isConnected) return;
+        const rect = panel.getBoundingClientRect();
         const rec = {
-            left: parseInt(panel.style.left, 10) || 0,
-            top: parseInt(panel.style.top, 10) || 0,
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
             collapsed: !!collapsed,
         };
         try {
@@ -3113,6 +3138,7 @@ function mplMountFloatingPanel() {
         collapsed = !collapsed;
         panel.classList.toggle("is-collapsed", collapsed);
         try { localStorage.setItem("MA_FLOAT_PANEL_COLLAPSED", collapsed ? "1" : "0"); } catch (_) {}
+        clampCurrent();   // 折叠/展开会换宽度，宽度变了要重新保证整块还在屏内
         saveFloatState();
         paintToggle();
     };
@@ -3147,6 +3173,15 @@ function mplMountFloatingPanel() {
     panel.appendChild(head);
     panel.appendChild(body);
     document.body.appendChild(panel);
+    clampToView();
+    // 刷新/切工作流/关页面之前各存一次：拖动中途被别的事件打断也不会丢位置
+    const saveOnHide = () => saveFloatState();
+    const onVis = () => { if (document.visibilityState === "hidden") saveOnHide(); };
+    const onResize = () => { clampCurrent(); saveFloatState(); };
+    window.addEventListener("pagehide", saveOnHide);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("resize", onResize);
+    panel.__mplFloatHandlers = { saveOnHide, onVis, onResize };
 
     // 拖动：整块面板任意位置按住都能拖（含条目文字/图标），
     // 位移超过 4px 才算拖动，否则照常当点击（按钮功能不受影响）。
@@ -3171,17 +3206,27 @@ function mplMountFloatingPanel() {
                 drag.moved = true;
                 panel.classList.add("is-dragging");
             }
-            const w = panel.getBoundingClientRect().width;
-            const nx = Math.max(2, Math.min(e2.clientX - drag.ox, window.innerWidth - w - 2));
-            const ny = Math.max(2, Math.min(e2.clientY - drag.oy, window.innerHeight - 40));
+            const box = panel.getBoundingClientRect();
+            const w = box.width;
+            const h = box.height;
+            const nx = Math.max(2, Math.min(e2.clientX - drag.ox, Math.max(2, window.innerWidth - w - 2)));
+            const ny = Math.max(2, Math.min(e2.clientY - drag.oy, Math.max(2, window.innerHeight - h - 2)));
             panel.style.left = nx + "px";
             panel.style.top = ny + "px";
+            // 拖到一半就落盘（120ms 节流）：即使 pointerup 被别的层抢走也不会丢位置
+            if (!drag.saveTimer) {
+                drag.saveTimer = setTimeout(() => {
+                    if (drag) drag.saveTimer = 0;
+                    saveFloatState();
+                }, 120);
+            }
             if (e2.cancelable) e2.preventDefault();
         };
         const up = () => {
             document.removeEventListener("pointermove", move, true);
             document.removeEventListener("pointerup", up, true);
             document.removeEventListener("pointercancel", up, true);
+            if (drag && drag.saveTimer) { clearTimeout(drag.saveTimer); drag.saveTimer = 0; }
             const moved = !!(drag && drag.moved);
             drag = null;
             panel.classList.remove("is-dragging");
@@ -11001,6 +11046,12 @@ app.registerExtension({
                     .mpl-metadata-status { display: inline-block; padding: 2px 5px; border-radius: 4px; font-size: 10px; white-space: nowrap; }
                     .mpl-metadata-present { color: #93c8b5; background: #263c36; }
                     .mpl-metadata-missing { color: #dcb774; background: #413824; }
+                    /* 12-12：「已有信息」但推荐权重还没按 v2 口径核对过的标记。
+                       这类条目点「补全」会被后端重新爬一次（为取作者推荐强度），
+                       以前用户看不到原因，只看到自己在重下已有信息的模型。 */
+                    .mpl-metadata-recbadge { display: inline-block; margin-left: 4px; padding: 2px 5px; border-radius: 4px;
+                        font-size: 10px; white-space: nowrap; cursor: help;
+                        color: #b9b3e0; background: #322f45; border: 1px solid #47426a; }
                     .mpl-metadata-unavailable { color: #9da7b2; background: #30353c; }
                     .mpl-metadata-progress { padding: 9px 14px; border-top: 1px solid #2c3040; display: flex; align-items: center; gap: 10px; background: #1c1f27; flex-shrink: 0; }
                     .mpl-metadata-progress-text { width: 125px; min-width: 0; font-size: 11px; color: #9eafc2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -14373,10 +14424,17 @@ app.registerExtension({
                 const library = el("div", "", "mpl-metadata-library", workspace);
                 const sharedWarning = el("div", "", "mpl-metadata-warning", library);
                 const selectionRow = el("div", "", "mpl-metadata-selection", library);
-                const selectVisibleBtn = el("button", "选择当前可见项", "", selectionRow);
-                const clearSelectionBtn = el("button", "清空选择", "", selectionRow);
+                // 12-12：拆成四个明确动作。之前只有「选择当前可见项」，我把它改成跳过「权重待补」后，
+                // 用户要点那些条目就只能一个个勾 —— 补上真正的全选与反选。
+                const selectVisibleBtn = el("button", "全选", "", selectionRow);
+                const invertBtn = el("button", "反选", "", selectionRow);
+                const needOnlyBtn = el("button", "只选待补", "", selectionRow);
+                const clearSelectionBtn = el("button", "清空", "", selectionRow);
                 const refreshInventoryBtn = el("button", "刷新列表", "mpl-metadata-refresh", searchRow);
-                [selectVisibleBtn, clearSelectionBtn, refreshInventoryBtn].forEach(button => { button.type = "button"; });
+                [selectVisibleBtn, invertBtn, needOnlyBtn, clearSelectionBtn, refreshInventoryBtn].forEach(button => { button.type = "button"; });
+                selectVisibleBtn.title = "勾选当前范围与筛选结果里的全部 LoRA（含「权重待补」的，点开始会重新爬）";
+                invertBtn.title = "当前可见项取反：勾上的取消、没勾的勾上";
+                needOnlyBtn.title = "只勾真正缺信息的；已有信息、仅推荐权重待补的不勾（避免重复下载）";
                 const preflightRow = el("div", "", "mpl-metadata-counts", selectionRow);
                 const preflightCounters = {};
                 for (const [key, label] of [["scoped", "当前范围"], ["selected", "已勾选"], ["need", "将处理"], ["notFound", "未找到来源"], ["complete", "无需获取"], ["issues", "本地异常"]]) {
@@ -14453,7 +14511,7 @@ app.registerExtension({
                 };
                 const updateControls = () => {
                     const busy = state.running || loadingFiles;
-                    for (const control of [scopeSelect, modeSelect, directorySelect, recursiveCheckbox, search, statusSelect, selectVisibleBtn, clearSelectionBtn, refreshInventoryBtn]) control.disabled = busy;
+                    for (const control of [scopeSelect, modeSelect, directorySelect, recursiveCheckbox, search, statusSelect, selectVisibleBtn, invertBtn, needOnlyBtn, clearSelectionBtn, refreshInventoryBtn]) control.disabled = busy;
                     inventoryCheckboxes.forEach(checkbox => { checkbox.disabled = busy; });
                     const preflight = mplMetadataPreflight(visibleNames, selected, readSettings(), metadata, fieldStates);
                     const hasSharedSelection = !isLocalAction() && mplMetadataHasSharedSelection(preflight.actionableNames, sharedInfo);
@@ -14471,6 +14529,9 @@ app.registerExtension({
                     for (const name of scopeNames()) {
                         const key = mplMetadataNameKey(name);
                         if (!mplMetadataNeeds(name, readSettings(), metadata, fieldStates)) continue;
+                        // 12-12：与「选择当前可见项」同口径 —— 已有信息、只差推荐权重的默认不勾
+                        const md = metadata[key];
+                        if (md?.lm && md?.recommended_weight_available === true) continue;
                         if (!isLocalAction() && (sharedInfo[key] || []).some(sharedName => selected.has(mplMetadataNameKey(sharedName)))) continue;
                         selected.add(key);
                     }
@@ -14514,12 +14575,19 @@ app.registerExtension({
                         if (sharedInfo[key]?.length) filePath.title = `${mplT("共享信息文件：")}${sharedInfo[key].join(", ")}`;
                         // 只看 Lora Manager 是否已有完整信息
                         const hasLm = !!metadata[key]?.lm;
+                        // 有信息、但推荐权重还没按 v2 口径核对过 → 补全时会被重爬一次。
+                        // 只在界面上标出来（12-12 用户要求：不改判定逻辑，让用户自己决定勾不勾）
+                        const recPending = hasLm && metadata[key]?.recommended_weight_available === true;
                         const infoCell = el("td", "", "", row);
                         const infoStatus = el("span", hasLm ? "已有" : "缺",
                             "mpl-metadata-status " + (hasLm ? "mpl-metadata-present" : "mpl-metadata-missing"), infoCell);
                         infoStatus.title = hasLm
                             ? mplT("Lora Manager 已有该模型的完整信息")
                             : mplT("Lora Manager 里还没有该模型的完整信息，需要下载");
+                        if (recPending) {
+                            const badge = el("span", mplT("权重待补"), "mpl-metadata-recbadge", infoCell);
+                            badge.title = mplT("信息已在，但作者推荐强度还没核对过：勾上它再点「补全」会重新爬一次这个模型（只为补推荐权重）。不想重爬就别勾，或用「更新已有信息」模式自己控制。");
+                        }
                         return row;
                     };
                     // 分批渲染：首屏一批直接出，其余用 rAF 逐帧追加，避免大列表卡顿
@@ -14593,7 +14661,38 @@ app.registerExtension({
                 };
                 selectVisibleBtn.onclick = () => {
                     selectionTouched = true;
-                    visibleNames.forEach(name => selected.add(mplMetadataNameKey(name)));
+                    let recPending = 0;
+                    visibleNames.forEach(name => {
+                        const key = mplMetadataNameKey(name);
+                        const md = metadata[key];
+                        if (md?.lm && md?.recommended_weight_available === true) recPending++;
+                        selected.add(key);
+                    });
+                    phase.textContent = mplT("已全选 ") + visibleNames.length + mplT(" 个")
+                        + (recPending ? mplT("；其中 ") + recPending + mplT(" 个是「信息已有、只补推荐权重」，会重新爬一次") : "");
+                    renderInventory();
+                };
+                invertBtn.onclick = () => {
+                    selectionTouched = true;
+                    visibleNames.forEach(name => {
+                        const key = mplMetadataNameKey(name);
+                        if (selected.has(key)) selected.delete(key); else selected.add(key);
+                    });
+                    phase.textContent = mplT("已反选 ") + visibleNames.length + mplT(" 个");
+                    renderInventory();
+                };
+                needOnlyBtn.onclick = () => {
+                    selectionTouched = true;
+                    let n = 0;
+                    selected.clear();
+                    visibleNames.forEach(name => {
+                        const key = mplMetadataNameKey(name);
+                        const md = metadata[key];
+                        if (!mplMetadataNeeds(name, readSettings(), metadata, fieldStates)) return;
+                        if (md?.lm && md?.recommended_weight_available === true) return;
+                        selected.add(key); n++;
+                    });
+                    phase.textContent = mplT("已选中 ") + n + mplT(" 个待补的（跳过已有信息）");
                     renderInventory();
                 };
                 clearSelectionBtn.onclick = () => {
