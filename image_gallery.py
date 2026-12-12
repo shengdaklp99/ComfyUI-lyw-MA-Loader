@@ -97,10 +97,9 @@ def _safe_source(rel):
         raise ValueError("invalid file")
     root = _input_root()
     target = os.path.realpath(os.path.join(root, *text.split("/")))
-    try:
-        if os.path.commonpath((root, target)) != root:
-            raise ValueError("outside input directory")
-    except ValueError:
+    root_norm = os.path.normcase(root)
+    target_norm = os.path.normcase(target)
+    if target_norm != root_norm and not target_norm.startswith(root_norm + os.sep):
         raise ValueError("outside input directory")
     if not os.path.isfile(target):
         raise ValueError("file not found")
