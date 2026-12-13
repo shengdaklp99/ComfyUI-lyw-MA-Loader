@@ -20700,3 +20700,41 @@ if (typeof document !== "undefined" && !window.__MPL_GUARD_POINTER_BOUND__) {
 
 
 
+
+
+// ===== 画布缩到 22% 以下：DOM 面板直接不渲染（省开销） =====
+// 22% 这种级别下面板上的字本来就认不出来，继续按满分辨率排版 + 光栅化（几百行卡片、
+// 渐变、阴影、缩略图）纯属浪费。这里干脆照 ComfyUI 原生节点低缩放时的做法：
+// 低于 22% 时把整块 DOM 面板 display:none —— 不布局、不绘制、不吃事件，
+// 节点本身还由画布正常画（和右边那些「只剩色块」的节点一样）。缩回来自动恢复。
+// 注意：display:none 下 ResizeObserver 拿到的宽度是 0，_mplGuardLayout /
+// _mplApplyNarrowMode 里都有 <=0 直接返回的保护，不会把节点尺寸改坏。
+if (typeof document !== "undefined" && !window.__MPL_ZOOM_HIDE__) {
+    window.__MPL_ZOOM_HIDE__ = true;
+    const MPL_ZOOM_HIDE_LIMIT = 0.22;  // 严格小于 22% 才收起面板
+    let mplZoomHideState = null;
+    const MPL_ZOOM_HIDE_CSS = `
+html.mpl-zoom-hidden .mpl-embedded-container { display: none !important; }
+`;
+    const mplZoomHideApply = () => {
+        let scale = 1;
+        try { scale = app?.canvas?.ds?.scale ?? 1; } catch (e) {}
+        const want = scale < MPL_ZOOM_HIDE_LIMIT;
+        if (want === mplZoomHideState) return;
+        mplZoomHideState = want;
+        try { document.documentElement.classList.toggle("mpl-zoom-hidden", want); } catch (e) {}
+    };
+    const mplZoomHideBoot = () => {
+        if (!document.getElementById("mpl-zoom-hide-styles")) {
+            const s = document.createElement("style");
+            s.id = "mpl-zoom-hide-styles";
+            s.textContent = MPL_ZOOM_HIDE_CSS;
+            (document.head || document.documentElement).appendChild(s);
+        }
+        mplZoomHideApply();
+        // 缩放会从滚轮、工具栏按钮、适应窗口等多条路径改，250ms 看一眼最稳也最省
+        setInterval(mplZoomHideApply, 250);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mplZoomHideBoot, { once: true });
+    else mplZoomHideBoot();
+}

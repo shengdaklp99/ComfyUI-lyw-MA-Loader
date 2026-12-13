@@ -1,4 +1,33 @@
-## 1.0.25（未发布）：脏元数据容错、LoraManager 的 CLIP 权重
+## 1.0.26（未发布）：弹窗筛选框去重、列表「刷新」、低缩放不渲染面板
+
+> 基座仍是官方 1.0.23。只改前端：`web/load_image_gallery.js`、`web/ma_power_lora.js`，纯前端，Ctrl+F5 即可，不用重启。
+
+### 一、修：模型 / 图片选择弹窗里出现两个「筛选…」
+
+- 原因：弹窗里的筛选框是我们自己建的 `.lyw-lg-filter`；同时 `ComfyUI_JosiaNodes` 的「下拉快速筛选」（`JosiaNodes.ComboQuickFilter`，默认开）会往**菜单根节点** `prepend` 一个类名为 `comfy-context-menu-filter josia-menu-filter`、placeholder 同样是「筛选…」的输入框。我们原来只在 `.lyw-lg-head` 范围内隐藏官方原生框，落在头外的那一个就露出来了
+- 处理：`adoptFilter()` 每次收编时把非自己的筛选输入统一 `display:none` + `aria-hidden` + `tabIndex=-1`；`ensureOwnFilter()` 顺带删掉重复的 `.lyw-lg-filter`；CSS 再加一条兜底 `input.comfy-context-menu-filter, input.josia-menu-filter { display:none!important; }`（只作用于 `.lyw-lg-gallery` 菜单）
+
+### 二、新：列表工具条「刷新」（原地更新，不重开菜单）
+
+- 三种视图（缩略图 / 图标 / 文本）、LoRA / 基础模型 / LoadImage 图片菜单都可用；没有节点上下文的菜单不显示按钮
+- 数据源 `/object_info/<节点类型>`，取该 widget 的 `input.required[widgetName][0]`（`folder_paths` 的名单缓存按目录 mtime 失效，磁盘增删能被读到），随后写回 `widget.options.values`
+- 列表有变化时**原地重建**：清掉旧 `.litemenu-entry` / 卡片区 / 被挪到文档外的 parked 卡片 → 用 LiteGraph 自己的 `ContextMenu.addItem(value, value, options)` 造新条目（点击仍走原生 `inner_onclick`，选中回填与关闭菜单不用自己实现；拿不到菜单实例时退化成手写条目 + 直接写 widget 值）→ 再走打开菜单时同一条构建路径（`addFolderTabs` → `addGallery` / `addModelGallery`）
+- 刷新后保留当前目录、筛选词、滚动位置；按钮态：`刷新中…` → `已刷新` / `已是最新` / `刷新失败`
+
+### 三、新：画布缩放 < 22% 时 MA 面板整块不渲染
+
+- 原方案 `filter: blur()` 已废弃：模糊不减少排版与光栅化，还要多做一遍离屏纹理 + 高斯模糊，面板越大越慢
+- 现方案：每 250ms 读 `app.canvas.ds.scale`，严格小于 `0.22` 时给 `<html>` 加 `mpl-zoom-hidden`，CSS `html.mpl-zoom-hidden .mpl-embedded-container{display:none!important}` —— 不布局、不绘制、不吃事件，与原生节点低缩放「只剩色块」一致；缩回自动恢复
+- 安全前提（已核对）：`display:none` 下 `ResizeObserver` 的 `contentRect.width` 为 0，`_mplGuardLayout` / `_mplApplyNarrowMode` 都有 `<= 0` 提前返回，不会把节点尺寸改坏
+
+### 四、回归
+
+- `node --check` 两个文件均通过
+- 手动验证：22% 以上无变化；缩到 20% 面板消失、节点框与连线仍在；回到 28% 内容原样（无重排跳动）；弹窗筛选框只剩一个
+
+---
+
+## 1.0.25（已发布）：脏元数据容错、LoraManager 的 CLIP 权重
 
 > 基座：官方 1.0.23（与 1.0.24 相同，本次没升基座）。只改 `web/ma_power_lora.js`，纯前端，Ctrl+F5 即可，不用重启。
 > 前端来自协作者「YOU改 1.15」，已与本地悬浮面板修复做三方合并（base = 1.14，0 冲突）。

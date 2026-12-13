@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.26
+
+- The model / image picker now shows **exactly one "Filter…" input**: other plugins that inject a similar search box can no longer end up side by side with ours
+- A **Refresh** button in the picker toolbar: after adding, renaming or deleting files on disk, one click replaces the list in place and keeps your current folder, filter text and scroll position — no need to close and reopen the menu, and no ComfyUI restart
+- Below **22%** canvas zoom the MA node panel is no longer rendered at all (just the node frame, like native nodes), which makes panning while zoomed out noticeably smoother; it comes back automatically when you zoom in
+
 ### 1.0.25
 
 - Fixed **"the image has generation parameters but no LoRA was found"** when dragging an image into LoRA string import: some images store `is_changed` as `NaN`, which is not valid JSON, so the browser parse failed and returned zero LoRAs. Such dirty metadata is now read correctly (10 dirty test images went from 0 rows to 7 rows each) — no need to re-generate anything
@@ -22,16 +28,16 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Bulk selection is now four explicit buttons — **Select all / Invert / Only pending / Clear**. Select all includes the weight-pending rows and reports "N of these only lack the recommended weight" in the progress line; all four are disabled while a job is running
 - The MA tools floating panel remembers its last position across workflow reloads and restarts, and saves while you drag; shrinking the window or collapsing/expanding only clamps the panel back into view instead of jumping to an older spot
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.23)</summary>
+
 ### 1.0.23
 
 - The LoRA edit window can be dragged and stays where you drop it; it is clamped inside the UI, so it can no longer be dragged off-screen and lost
 - Trigger words and notes are now **per-file** values like the recommended weight: edit once and every row that references that LoRA (inside folders, other MA nodes, presets) updates together
 - Opening another workflow shows the same value instead of keeping its own stale trigger words / note
 - Clearing is propagated too: after you empty the trigger words or the note, other rows and other workflows no longer bring the old text back. Restart ComfyUI once after upgrading for this to take effect
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.22)</summary>
 
 ### 1.0.22
 

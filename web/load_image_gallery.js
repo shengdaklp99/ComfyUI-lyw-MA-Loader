@@ -74,6 +74,11 @@ function injectStyles() {
 }
 /* 原生搜索框会被别的插件搬走、还可能自己按 textContent 过滤，直接隐藏掉 */
 .lyw-lg-head .comfy-context-menu-filter{display:none!important;}
+/* 第二个筛选框：JosiaNodes「下拉快速筛选」/ 官方原生框都会用 comfy-context-menu-filter
+   这个类再插一个输入框（Josia 的还是 josia-menu-filter）。菜单里已经有我们自己的
+   .lyw-lg-filter 了，其它筛选输入一律隐藏，避免并排出现两个「筛选…」 */
+.litecontextmenu.lyw-lg-gallery input.comfy-context-menu-filter,
+.litecontextmenu.lyw-lg-gallery input.josia-menu-filter{display:none!important;}
 /* 筛选框 + 排序工具条挤在同一行：筛选自己占满剩余宽度，按钮贴在它右边 */
 .lyw-lg-toprow{
   display:flex;
@@ -807,6 +812,14 @@ function revealSelectedEntry(root, entries, widget, node, preferred) {
 // ComfyUI 有时在菜单显示之后才把搜索框插进来，所以这里单独做一次「收编」：
 // 把搜索框挪进吸顶头，保证它和目录栏一起粘在顶部，不会被卡片盖住或反过来盖住卡片。
 function adoptFilter(root) {
+    // 别的插件（JosiaNodes 的「下拉快速筛选」等）会往同一个菜单里再塞一个筛选输入，
+    // 类名还跟官方的一样。这里统一收口：只留我们自己的那个，其余直接隐藏。
+    root.querySelectorAll("input.comfy-context-menu-filter, input.josia-menu-filter").forEach((el) => {
+        if (el === root.__lywFilter) return;
+        el.style.display = "none";
+        el.setAttribute("aria-hidden", "true");
+        el.tabIndex = -1;
+    });
     const head = root.querySelector(".lyw-lg-head");
     if (!head) return;
     // 标题也收进头部，否则它会留在滚动区外面、跟搜索框挤在一起
@@ -838,6 +851,8 @@ function ensureOwnFilter(root, head) {
     if (row) row.insertBefore(input, row.firstChild);
     else head.insertBefore(input, head.querySelector(".lyw-lg-tabs") || null);
     root.__lywFilter = input;
+    // 同一个菜单里可能残留上一次建的筛选框（头部被重建 / 别处克隆节点）：只留这一个
+    root.querySelectorAll(".lyw-lg-filter").forEach((el) => { if (el !== input) el.remove(); });
     // 在最外层（window 捕获阶段）就把这个输入框的事件截住。
     // 菜单搜索是 ComfyUI 和别的插件也在盯的东西，按键一旦冒到 document，
     // 它们会拿同一份输入再把整张菜单过滤一遍，输入就会一顿一顿的。
@@ -1114,8 +1129,144 @@ function ensureTools(root, head) {
         restart();
     });
     tools.append(sort, order, modes);
+    // 「刷新」：重新读一次磁盘上的模型列表（本地新增/改名/删除后点这里，不用重开菜单）
+    const refreshList = document.createElement("button");
+    refreshList.type = "button";
+    refreshList.className = "lyw-lg-refresh";
+    refreshList.textContent = "刷新";
+    refreshList.title = "重新扫描这个目录的模型（本地增删文件后点一下即可看到）";
+    refreshList.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        refreshComboList(root, refreshList);
+    });
+    tools.appendChild(refreshList);
+    // 没有节点/widget 上下文的菜单（比如分组菜单）没法去问后端，按钮直接不显示
+    const ctx0 = root.__lywComboCtx;
+    if (!ctx0 || !ctx0.node || !ctx0.widget || !ctx0.widget.name) refreshList.style.display = "none";
     row.appendChild(tools);
     return tools;
+}
+
+// 重建列表条目：把旧条目连卡片一起清掉，再用 LiteGraph 自己的 addItem 造新条目。
+// 用 addItem 而不是手写 div，是因为它挂的还是原生 inner_onclick（选中、回填 widget、
+// 关菜单都由它做），我们不用去模仿；只有拿不到菜单实例时才退化成手写条目。
+function rebuildComboEntries(root, values) {
+    root.querySelectorAll(".lyw-lg-body > *").forEach((el) => el.remove());
+    // 目录外的卡片会被挪到游离容器里，这里一并清掉，否则旧名字会留在内存里
+    if (root.__lywPark) root.__lywPark.textContent = "";
+    root.querySelectorAll(".litemenu-entry").forEach((el) => el.remove());
+    const last = window.__lywLastListMenu || {};
+    const instance = last.instance && last.instance.root === root ? last.instance : null;
+    const options = last.options || null;
+    const entries = [];
+    if (instance && typeof instance.addItem === "function" && options) {
+        values.forEach((value) => {
+            try {
+                entries.push(instance.addItem(value, value, options));
+            } catch (error) { /* 单条失败不影响其它条目 */ }
+        });
+    }
+    if (entries.length) return entries;
+    // 退化路径：菜单实例丢了（比如这个菜单不是我们 hook 到的那个）
+    const ctx = root.__lywComboCtx || {};
+    const widget = ctx.widget || null;
+    const node = ctx.node || null;
+    values.forEach((value) => {
+        const entry = document.createElement("div");
+        entry.className = "litemenu-entry";
+        entry.dataset.value = String(value);
+        entry.textContent = String(value);
+        entry.addEventListener("click", (event) => {
+            if (widget) {
+                const prev = widget.value;
+                widget.value = value;
+                try { widget.callback?.(value, app.canvas, node, [0, 0], event); } catch (error) { /* ignore */ }
+                try { node?.onWidgetChanged?.(widget.name, value, prev, widget); } catch (error) { /* ignore */ }
+                try { app.graph?.setDirtyCanvas?.(true, true); } catch (error) { /* ignore */ }
+            }
+            try { last.instance?.close?.(event); } catch (error) { /* ignore */ }
+        });
+        root.appendChild(entry);
+        entries.push(entry);
+    });
+    return entries;
+}
+
+// 重新读一次当前 combo 的模型列表，并把列表内容原地换新（不关菜单、不重开）。
+// 数据源是 ComfyUI 的 /object_info：folder_paths 的名单缓存按目录 mtime 失效，
+// 所以磁盘上新增/删除的文件能被读出来，不需要重启 ComfyUI。
+// 换新走打开菜单时同一条构建路径（目录栏 → 卡片 / 图片），目录和滚动位置尽量保留。
+async function refreshComboList(root, button) {
+    if (!button || button.dataset.busy) return;
+    const ctx = root.__lywComboCtx || {};
+    const node = ctx.node || null;
+    const widget = ctx.widget || null;
+    const type = node && (node.type || node.comfyClass);
+    const name = widget && widget.name;
+    let label = "刷新";
+    if (!type || !name) {
+        button.textContent = "无法刷新";
+        setTimeout(() => { button.textContent = "刷新"; }, 1500);
+        return;
+    }
+    button.dataset.busy = "1";
+    button.disabled = true;
+    button.textContent = "刷新中…";
+    const prevFolder = root.dataset.lywFolder || "Root";
+    const prevTerm = root.__lywFilter ? root.__lywFilter.value : "";
+    const prevBody = root.querySelector(".lyw-lg-body");
+    const prevScroll = prevBody ? prevBody.scrollTop : 0;
+    try {
+        const response = await fetch("/object_info/" + encodeURIComponent(String(type)), { cache: "no-store" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const info = await response.json();
+        const defs = info && info[String(type)];
+        const spec = (defs && ((defs.input && defs.input.required && defs.input.required[String(name)])
+            || (defs.input && defs.input.optional && defs.input.optional[String(name)]))) || null;
+        const first = spec && spec[0];
+        const raw = Array.isArray(first) ? first : (Array.isArray(first && first.options) ? first.options : null);
+        if (!Array.isArray(raw)) throw new Error("列表格式异常");
+        const fresh = raw.filter((value) => typeof value === "string");
+        const before = Array.isArray(widget.options && widget.options.values) ? widget.options.values : [];
+        const changed = fresh.length !== before.length || fresh.some((value, index) => value !== before[index]);
+        // 先更新 widget 自己的名单：下次点开这份下拉也是新列表
+        if (!widget.options) widget.options = {};
+        widget.options.values = fresh.slice();
+        if (!changed) {
+            label = "已是最新";
+        } else {
+            const entries = rebuildComboEntries(root, fresh);
+            // 清掉上一轮的构建状态，让下面这条路径当「首次构建」重跑
+            root.__lywApplied = false;
+            root.__lywEnd = 0;
+            root.dataset.lywMode = root.dataset.lywThumbable === "0" ? "text" : (root.dataset.lywMode || loadViewMode("model"));
+            root.__lywText = root.dataset.lywMode === "text";
+            addFolderTabs(root, entries, widget, node, ctx.preferred || null);
+            if (ctx.isImage) addGallery(root, entries, fresh, node, widget);
+            else if (ctx.isModel) addModelGallery(root, entries, fresh);
+            // 列表变了但用户还停在原来的目录：切回去，不要把人踢回 Root
+            if (prevFolder && root.dataset.lywFolder !== prevFolder) {
+                try { root.__lywSetFolder?.(prevFolder); } catch (error) { /* ignore */ }
+            }
+            // 筛选词也留着：setFolder 会把它清空，否则用户刚搜的内容刷新后就没了
+            if (prevTerm && root.__lywFilter) {
+                root.__lywFilter.value = prevTerm;
+                try { root.__lywApplyLater?.(); } catch (error) { /* ignore */ }
+            }
+            const body = root.querySelector(".lyw-lg-body");
+            if (body && prevScroll) body.scrollTop = prevScroll;
+            label = "已刷新";
+        }
+    } catch (error) {
+        noteLywError(error, "refresh");
+        label = "刷新失败";
+    } finally {
+        delete button.dataset.busy;
+        button.disabled = false;
+        button.textContent = label;
+        if (label !== "刷新") setTimeout(() => { if (!button.dataset.busy) button.textContent = "刷新"; }, 1600);
+    }
 }
 
 function setViewMode(root, mode) {
@@ -2747,6 +2898,15 @@ function enhanceMenu(root, nodeHint, clickPoint) {
         root.dataset.lywThumbCache = isLoraMenu(context?.widget, node) ? "1" : "0";
     }
     root.__lywPerf.tabs = __lap();
+    // 先记下这份菜单属于哪个节点、哪个 widget：工具条建「刷新」按钮时要判断能不能用，
+    // 点下去也要拿它去问 /object_info
+    root.__lywComboCtx = {
+        node: node || null,
+        widget: context?.widget || null,
+        preferred: preferred || null,
+        isImage: imageMenu,
+        isModel: modelMenu,
+    };
     addFolderTabs(root, entries, context?.widget || null, node, preferred);
     root.__lywPerf.folder = __lap();
     if (imageMenu) {
@@ -3065,6 +3225,19 @@ function installMenuHook() {
             const clickPoint = canvasPointFromEvent(event);
             try { window.__lywLastClick = { node: nodeHint, point: clickPoint, t: performance.now() }; } catch (error) { /* ignore */ }
             const menu = Reflect.construct(target, args, newTarget);
+            // 记住「最后一次纯字符串列表菜单」的构造参数（values + options + 实例）：
+            // 点「刷新」时按同一套参数原地重开菜单，位置与回调都不用重写
+            try {
+                const listValues = Array.isArray(args?.[0]) ? args[0] : null;
+                if (listValues && listValues.length > 1 && listValues.every((value) => typeof value === "string")) {
+                    window.__lywLastListMenu = {
+                        values: listValues.slice(),
+                        options: args?.[1] || null,
+                        instance: menu,
+                        at: performance.now(),
+                    };
+                }
+            } catch (error) { /* ignore */ }
             const __t1 = performance.now();
             enhanceWithoutFlash(menu?.root, nodeHint, clickPoint);
             const __t2 = performance.now();
@@ -3085,6 +3258,17 @@ function installMenuHook() {
             const clickPoint = canvasPointFromEvent(event);
             try { window.__lywLastClick = { node: nodeHint, point: clickPoint, t: performance.now() }; } catch (error) { /* ignore */ }
             const menu = Reflect.construct(target, args);
+            try {
+                const listValues = Array.isArray(args?.[0]) ? args[0] : null;
+                if (listValues && listValues.length > 1 && listValues.every((value) => typeof value === "string")) {
+                    window.__lywLastListMenu = {
+                        values: listValues.slice(),
+                        options: args?.[1] || null,
+                        instance: menu,
+                        at: performance.now(),
+                    };
+                }
+            } catch (error) { /* ignore */ }
             const __t1 = performance.now();
             enhanceWithoutFlash(menu?.root, nodeHint, clickPoint);
             const __t2 = performance.now();
@@ -3117,7 +3301,7 @@ function mplGalleryEnabledLocal() {
 app.registerExtension({
     name: "Comfy.lyw.MAImageGallery",
     init() {
-        window.__lywBuildTag = "gallery-2026-12-04-modes8";
+        window.__lywBuildTag = "gallery-2026-12-13-refresh2";
         const enabled = mplGalleryEnabledLocal();
         // 版本标记最先打：只要这个模块加载成功就一定能看到，
         // 后面任何一步出错或画廊被设置关掉都不影响这一行。
