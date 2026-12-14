@@ -1,6 +1,9 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
+// 缺失 LoRA 路径重匹配（移动过模型目录后，同名且唯一的文件自动重新关联）
+import { syncSidebar, onLibraryRefresh, attachHeaderButton } from "./ma_path_relink.js";
+
 const NODE_NAME = "MAPowerLoraLoader";
 
 // 本机补丁（12/03）：修复引用/本地匹配【不需要】请求更新（app.refreshComboInNodes）。
@@ -1011,6 +1014,8 @@ let loraNamesLoadPromise = null;
 const MPL_ICONS = {
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     download: '<path d="M12 3v12"/><polyline points="6 11 12 17 18 11"/><line x1="4" y1="21" x2="20" y2="21"/>',
+    /* 模型缺失补全：改用三角警示号，比下载箭头更贴“有东西缺了”的语义 */
+    warn: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     folderPlus: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>',
     folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
@@ -2965,7 +2970,7 @@ function mplOpenTopbarMenu(anchor) {
     item("layers", "基础模型", "Checkpoint / Diffusion 清单与信息", "#8fa6ff", () => mplShowBaseModelsPage());
     item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", "#8fe3d2", () => mplOpenTopbarLoraModal());
     item("paste", "LORA串导入", "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", "#c6a9ff", () => mplOpenTopbarLoraString());
-    item("download", "模型缺失补全", "扫画布上真正在用的加载器，逐个给下载候选", "#ffd479", () => mplOpenMissingModelsPanel());
+    item("warn", "模型缺失补全", "扫画布上真正在用的加载器，逐个给下载候选", "#ffd479", () => mplOpenMissingModelsPanel());
     item("settings", "其他设置", "画廊、筛选与视图开关", "#9aa3b2", () => mplShowManagerSettings());
 
     document.body.appendChild(menu);
@@ -3011,7 +3016,7 @@ const MPL_FLOAT_ITEMS = [
     { icon: "layers", title: "基础模型", desc: "Checkpoint / Diffusion 清单与信息", color: "#8fa6ff", run: () => mplFloatToggle("base", () => mplShowBaseModelsPage()) },
     { icon: "grid", title: "LoRA 模型", desc: "浏览、添加或替换 LoRA", color: "#8fe3d2", run: () => mplFloatToggle("lora", () => mplOpenTopbarLoraModal()) },
     { icon: "paste", title: "LORA串导入", desc: "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", color: "#c6a9ff", run: () => mplFloatToggle("string", () => mplOpenTopbarLoraString()) },
-    { icon: "download", title: "模型缺失补全", desc: "扫画布上真正在用的加载器，逐个给下载候选", color: "#ffd479", run: () => mplFloatToggle("missing", () => mplOpenMissingModelsPanel()) },
+    { icon: "warn", title: "模型缺失补全", desc: "扫画布上真正在用的加载器，逐个给下载候选", color: "#ffd479", run: () => mplFloatToggle("missing", () => mplOpenMissingModelsPanel()) },
     { icon: "settings", title: "其他设置", desc: "画廊、筛选与视图开关", color: "#9aa3b2", run: () => mplFloatToggle("settings", () => mplShowManagerSettings()) },
 ];
 function mplFloatPanelEnabled() {
@@ -5799,6 +5804,8 @@ async function mplLoadSidebar(force) {
             MPL_SIDEBAR.assignments = (mRes && mRes.assignments) || {};
             MPL_SIDEBAR.preset_order = Array.isArray(mRes && mRes.preset_order) ? mRes.preset_order : [];
             MPL_SIDEBAR.favorites = Array.isArray(fRes && fRes.collections) ? fRes.collections : [];
+            // 模型目录移动过后，预设和收藏里存的旧路径在这里顺手对齐到当前清单（只改内存，不写服务器）
+            try { syncSidebar(MPL_SIDEBAR, loraNamesOptionsCache); } catch (e) { /* ignore */ }
             MPL_SIDEBAR.loaded = true;
         } catch (e) {
             console.warn("[MA Loader] 侧栏数据加载失败:", e);
@@ -7420,6 +7427,8 @@ function mplSyncModelValidationWidgets(node) {
 function mplSetLoraNameList(files) {
     loraNamesOptionsCache = Array.isArray(files) ? files : [];
     loraNamesCache = new Set(loraNamesOptionsCache.map(mplNormalizeLoraName));
+    // 清单一变就顺手修一遍画布上的 MA 节点和侧栏引用（只在真的找到新落点时才改动）
+    try { onLibraryRefresh(loraNamesOptionsCache, MPL_SIDEBAR, app.graph?._nodes); } catch (e) { /* ignore */ }
     mplRefreshMissingLoraStates();
     mplRefreshOfficialMissingModels();
 }
@@ -12514,6 +12523,8 @@ app.registerExtension({
                 };
                 masterBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
                 bar.appendChild(masterBtn);
+                // 顶栏右侧的「重新匹配」小图标（常驻；有缺失时会自己变成琥珀色）
+                try { attachHeaderButton(this, bar); } catch (e) { /* ignore */ }
                 this._mplRefreshStatusBar(bar);
                 return bar;
             };

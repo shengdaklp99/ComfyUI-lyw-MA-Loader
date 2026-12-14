@@ -10,6 +10,11 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.27 (unreleased)
+
+- New **LoRA path re-matching**: after moving to another machine or relocating your `models/loras` folder, rows whose name is unchanged but whose path no longer exists are re-pointed automatically. A small magnet icon sits at the right end of the toolbar — grey when there is nothing to fix, amber when something is missing — and a manual run shows a one-line result that disappears after a second
+- Matching only compares the file name itself: case, slash direction and a missing `.safetensors` suffix are ignored, but there is no partial matching and no version guessing — a row is left untouched rather than filled with a guess
+
 ### 1.0.26
 
 - The model / image picker now shows **exactly one "Filter…" input**: other plugins that inject a similar search box can no longer end up side by side with ours
@@ -22,15 +27,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Also fixed **lost CLIP weights** when importing from a `Lora Loader (LoraManager)` node (it keeps the value in `clipStrength`), so they no longer fall back to "follow model weight"
 - Prompt / sampling-parameter grabbing and base-model family isolation are no longer tripped up by the same kind of dirty data
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.24)</summary>
+
 ### 1.0.24
 
 - LoRAs that already have metadata and only lack the recommended weight now carry a purple **weight pending** badge in the info manager; automatic selection and "only pending" skip them, so a model is no longer crawled again just to fill in one weight
 - Bulk selection is now four explicit buttons — **Select all / Invert / Only pending / Clear**. Select all includes the weight-pending rows and reports "N of these only lack the recommended weight" in the progress line; all four are disabled while a job is running
 - The MA tools floating panel remembers its last position across workflow reloads and restarts, and saves while you drag; shrinking the window or collapsing/expanding only clamps the panel back into view instead of jumping to an older spot
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.23)</summary>
 
 ### 1.0.23
 
@@ -287,6 +292,16 @@ The M icon in the node title bar opens a small menu: **Base models / LoRA models
 - **Fix references in one click**: when a local file of the same name exists it is swapped in, errors cleared, missing models rescanned and the workflow saved; the fix is remembered and reapplied next time
 - candidates are filtered by base-model family (Krea2 / Anima / Flux / XL family / SD1.5 / Moss / Qwen / HiDream / Chroma / Wan)
 - missing LoRAs are highlighted red in the list with a **⚠ missing** tag in front of the name; folder headers and the top bar also report how many are missing, visible even when folded
+
+### LoRA path re-matching
+
+After switching machines or moving the `models/loras` folder, a workflow still points at the old paths and queues with a missing-model error. This runs automatically whenever a workflow loads or the LoRA list refreshes:
+
+- Only rows whose recorded path really does not exist are touched; readable rows stay exactly as they are
+- The name stored in the node is compared against the actual file names, **ignoring case, slash direction and a missing `.safetensors` suffix**
+- No partial matching, no stem or version guessing, no cross-extension substitution: unmatched rows keep their original value and stay marked as missing
+- The magnet icon at the right end of the toolbar is always visible — grey normally, amber when something is missing. Click it to run again; the result pops up to the right of the icon and vanishes after a second, or immediately when you click the empty canvas or do anything else
+- The node's right-click menu offers the same action
 
 ### Lora Manager integration (optional)
 

@@ -37,6 +37,65 @@ from collections import defaultdict
 
 _LORA_PREVIEW_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".preview.png", ".preview.jpg", ".cover.png", ".cover.jpg")
 
+# ── 写操作的跨站防护 ───────────────────────────────────────────────
+# ComfyUI 默认没有鉴权，任何人只要能连上端口就能调这些路由。
+# 这里不做账号体系（会破坏本机脚本调用），只挡「别的网站替你在后台发请求」：
+#   1) 带 Origin / Referer 的，必须和本机同源，否则 403；
+#   2) 明确标了 Content-Type 的，必须是 JSON（画廊删除那类另有自己的 raw 分支）。
+# 没有这两个头的调用（curl、本地脚本、ComfyUI 自家的 fetchApi）照常放行。
+def _local_hosts(request):
+    hosts = {"127.0.0.1", "localhost", "[::1]", "::1"}
+    # Host / X-Forwarded-Host 都是「这台服务自己的地址」：局域网 IP、反向代理域名都算同源。
+    # 浏览器无法伪造成两者（受禁用头限制），所以信任它们是安全的。
+    for header in ("Host", "X-Forwarded-Host"):
+        host = (request.headers.get(header) or "").strip().lower().split(",")[0].strip()
+        if host:
+            hosts.add(host)
+            hosts.add(host.split(":")[0])
+    return hosts
+
+
+def _origin_allowed(request):
+    hosts = _local_hosts(request)
+    for header in ("Origin", "Referer"):
+        value = request.headers.get(header)
+        if not value:
+            continue
+        netloc = urlparse(value).netloc.lower()
+        if not netloc:
+            continue
+        return netloc in hosts or netloc.split(":")[0] in hosts
+    return True  # 完全没带来源头：本机脚本 / curl，照常放行
+
+
+def _write_guard(request):
+    """写/删类路由的共用闸门：返回错误响应表示拒绝，返回 None 表示放行。"""
+    if not _origin_allowed(request):
+        print("⛔ [MA Loader] 拒绝跨站写请求:", request.headers.get("Origin") or request.headers.get("Referer"))
+        return web.json_response({"status": "error", "message": "拒绝跨站请求"}, status=403)
+    ctype = (request.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    # 本插件自己只用 JSON 和原始图片字节；text/plain 正是绕过预检的常用伪装，直接拒
+    if ctype and not (ctype == "application/json" or ctype == "application/octet-stream"
+                      or ctype.startswith("image/")):
+        return web.json_response({"status": "error", "message": "不支持的请求类型"}, status=415)
+    return None
+
+
+# 删除一律先进回收站：send2trash 不可用时才退回真正删除
+try:
+    from send2trash import send2trash as _send2trash
+except Exception:  # 依赖缺失时不让插件起不来
+    _send2trash = None
+
+
+def _trash(path):
+    """把文件送进系统回收站；没有 send2trash 就退化成 os.remove。"""
+    if _send2trash is not None:
+        _send2trash(path)
+        return "trash"
+    os.remove(path)
+    return "remove"
+
 try:
     import cv2
     CV2_AVAILABLE = True
@@ -2235,6 +2294,9 @@ async def base_models_list(request):
 @PromptServer.instance.routes.post("/malora/base_models/open_folder")
 async def base_model_open_folder(request):
     """在系统文件管理器里打开基础模型所在目录，并选中该文件。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
     except Exception:
@@ -2260,6 +2322,9 @@ async def base_model_open_folder(request):
 @PromptServer.instance.routes.post("/malora/previews/repair")
 async def previews_repair(request):
     """批量补封面：有 Civitai 信息但本地没图的模型，下一张图并登记进 LoRA Manager。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         payload = await request.json()
     except Exception:
@@ -2291,6 +2356,9 @@ async def previews_repair_status(request):
 @PromptServer.instance.routes.post("/malora/base_models/save_notes")
 async def base_model_save_notes(request):
     """保存基础模型的备注（写进同名 sidecar 的 notes，并推给 LoRA Manager）。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
     except Exception:
@@ -2320,6 +2388,9 @@ async def base_model_upload_preview(request):
     存成同目录同名图（<模型名>.webp / .png 这类），基础模型页与画廊缩略图
     读的是同一个位置，传完两边立刻能看到；顺手同步给 LoRA Manager。
     """
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         path = str(request.query.get("path") or "").strip()
         if not path or not os.path.isfile(path):
@@ -3086,6 +3157,9 @@ async def get_preset_meta(request):
 
 @PromptServer.instance.routes.post("/malora/lora/preset_meta")
 async def save_preset_meta(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         cats = []
@@ -3149,6 +3223,9 @@ async def get_favorites(request):
 
 @PromptServer.instance.routes.post("/malora/lora/favorites")
 async def save_favorites(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         raw = data.get("collections") or []
@@ -3208,6 +3285,9 @@ async def get_lora_notes(request):
 
 @PromptServer.instance.routes.post("/malora/lora/notes")
 async def save_lora_notes(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         name = str(data.get("name") or "").strip()[:512]
@@ -3270,6 +3350,9 @@ async def get_lora_info_one(request):
 @PromptServer.instance.routes.post("/malora/lora/set_recommended_weight")
 async def set_recommended_weight(request):
     """手动设置/清除作者推荐权重，支持单值（0.70）与范围（0.5~1.5、-4~4）。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         name = str(data.get("lora_name") or data.get("lora_filename") or "").strip()
@@ -3323,6 +3406,9 @@ async def get_lora_paths(request):
 @PromptServer.instance.routes.post("/malora/lora/open_folder")
 async def open_lora_folder(request):
     """在系统文件管理器中打开该 LoRA 所在目录。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         name = str(data.get("lora_name") or "").strip()
@@ -3343,6 +3429,9 @@ async def open_lora_folder(request):
 
 @PromptServer.instance.routes.post("/malora/lora/save_preset")
 async def save_preset(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         preset_name = data.get("name")
@@ -3381,6 +3470,9 @@ async def get_presets(request):
 
 @PromptServer.instance.routes.post("/malora/lora/delete_preset")
 async def delete_preset(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         preset_name = data.get("name")
@@ -3401,6 +3493,9 @@ async def delete_preset(request):
 
 @PromptServer.instance.routes.post("/malora/lora/rename_preset")
 async def rename_preset(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         old = str(data.get("old") or "").strip()
@@ -5283,6 +5378,9 @@ async def probe_save_targets(request):
 @PromptServer.instance.routes.post("/malora/lora/upload_preview")
 async def upload_lora_preview(request):
     """接收原始图片字节，保存为 LoRA 同目录预览图，并同步给 Lora-Manager。"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         lora_name = str(request.query.get("name") or "").strip()
         if not lora_name:
@@ -5342,6 +5440,9 @@ async def upload_lora_preview(request):
 @PromptServer.instance.routes.post("/malora/lora/save_lora_file")
 async def save_lora_file(request):
     """保存指定LoRA文件的内容（支持保存到magicloradate子目录或同层级）"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         lora_name = data.get("lora_name") or data.get("lora_filename")
@@ -5445,7 +5546,10 @@ async def get_lora_file(request):
 
 @PromptServer.instance.routes.post("/malora/lora/delete_lora_complete")
 async def delete_lora_complete(request):
-    """一键删除LoRA文件及其所有相关文件"""
+    """一键删除LoRA文件及其所有相关文件（走系统回收站，误删可恢复）"""
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         data = await request.json()
         lora_name = data.get("lora_name")
@@ -5464,7 +5568,7 @@ async def delete_lora_complete(request):
         
         # 删除主LoRA文件
         try:
-            os.remove(lora_path)
+            _trash(lora_path)
             deleted_files.append(os.path.basename(lora_path))
         except Exception as e:
             return web.json_response({"status": "error", "message": f"无法删除主LoRA文件: {e}"}, status=500)
@@ -5474,7 +5578,7 @@ async def delete_lora_complete(request):
             file_path = os.path.join(lora_dir, f"{lora_basename}{ext}")
             if os.path.exists(file_path):
                 try:
-                    os.remove(file_path)
+                    _trash(file_path)
                     deleted_files.append(os.path.basename(file_path))
                 except Exception as e:
                     print(f"删除文件时出错 {file_path}: {e}")
@@ -5486,7 +5590,7 @@ async def delete_lora_complete(request):
             pattern = os.path.join(magicloradate_dir, f"{lora_basename}.*")
             for file_path in glob.glob(pattern):
                 try:
-                    os.remove(file_path)
+                    _trash(file_path)
                     deleted_files.append(os.path.basename(file_path))
                 except Exception as e:
                     print(f"删除文件时出错 {file_path}: {e}")
@@ -5700,6 +5804,9 @@ async def malora_system_open_url(request):
 
     安全：只放行 http/https 且白名单域名，避免被当成任意 URL 打开器。
     """
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
     try:
         body = await request.json()
         url = str((body or {}).get("url", "")).strip()

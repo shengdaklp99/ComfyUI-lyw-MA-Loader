@@ -1,4 +1,49 @@
-## 1.0.26（未发布）：弹窗筛选框去重、列表「刷新」、低缩放不渲染面板
+## 1.0.27（未发布）：LoRA 路径重匹配、写接口同源校验、删除进回收站
+
+> 基座仍是官方 1.0.23。本次动到后端：`nodes/ma_power_lora.py`、`image_gallery.py`，另有前端 `web/ma_path_relink.js`（新增）、`web/ma_power_lora.js`（改）。**改后端必须重启 ComfyUI**；前端同时 Ctrl+F5。
+>
+> 版本号尚未改动，`pyproject.toml` 仍是 1.0.26，等确认后再升版打包。
+
+### 一、新：LoRA 路径重匹配（`web/ma_path_relink.js`）
+
+来自协作者 `MA-LoRA-Path-Relink-v2`，合并时发现三处必须重做的地方：
+
+- **槽位不能写死**：协作者按 `widgets_values[0]` 取加载栈，但本地节点布局是 `[model, int8_mode, lora_stack, sdnq_mode, adaptive_mode, klein_mode, anima_mode]`，栈在索引 2。按原样会把模型名字符串丢给 `JSON.parse`，一处都修不了。改为按「形状」定位：遍历 `widgets_values`，第一个能被解析成 `[{name, strength}, …]` 形状的数组就是栈
+- **写入要整份生效**：先算完所有 pending 再统一写回，中途遇到坏 JSON 就整份不动，避免改一半留下混合状态
+- **比较键要归一**：判定「这条路径是否失效」原来要求字符串逐字符相同，而节点里常不带 `.safetensors`、大小写和斜杠方向也可能不同，结果一条都不被判缺失（用户实测「好像也没有隐藏吧」就是这个）。现统一为：斜杠归一 → 小写 → 缺扩展名补 `.safetensors`
+- **匹配规则保守**：只做整名归一后相等，不做子串、词干、版本号猜测，不跨扩展名替换。对不上就原样留着并继续标缺失
+
+入口形态几经调整（记录下来避免以后又改回去）：
+
+- 底部「重新匹配」文字按钮 → 顶部工具条 `.mpl-multisel-bar` 右端常驻小图标（20×20 按钮位，图标 18px、stroke 1.5）
+- 图标从环形箭头（太像刷新）→ 链环（太常见）→ 磁铁（正置无方头时像字母 U）→ 最终双线轮廓马蹄 + 两端方形极头，路径 `M3.9 3.2V11.3A8.1 8.1 0 0 0 20.1 11.3V3.2H16.2V11.3A4.2 4.2 0 0 1 7.8 11.3V3.2Z`，两条极头横线 `M3.9 6.8H7.8` / `M16.2 6.8H20.1`
+- 图标不因「没有缺失」而隐藏，只换颜色：正常灰色，有缺失琥珀色
+- 提示从底部一行改为贴图标气泡，再改为向右展开并做视口收拢；关闭条件为 capture 阶段的 `pointerdown` / `wheel` / `keydown` / `blur`，1 秒自动消失（成功、失败、取消、轻提示统一 `ms=1000`，扫描中占位仍为常驻）
+- 另有 1.5s 低频兜底轮询：防别的插件重写 `LiteGraph` 的 widget 更新钩子后自动匹配失效
+
+### 二、加固：写 / 删接口的来源校验（`nodes/ma_power_lora.py`、`image_gallery.py`）
+
+aiohttp 的 `request.json()` 不校验 Content-Type，恶意页面可以用 `text/plain` 绕过 CORS 预检直接打本机 8188。新增两道闸门：
+
+- `_origin_allowed()`：带 `Origin` / `Referer` 的请求必须与「这台服务自己的地址」同源，否则 403。基准取 `Host` 与 `X-Forwarded-Host`（浏览器无法伪造成这两个头），因此局域网 IP 访问、SSH 隧道、反向代理域名都正常；没有这两个头的调用（curl、本地脚本、ComfyUI 自家 `fetchApi`）照常放行
+- `_write_guard()` 再卡 Content-Type：白名单为 `application/json`、`application/octet-stream`、`image/*`，`text/plain` 等直接 415
+- 覆盖 17 个处理函数：`base_model_open_folder`、`previews_repair`、`base_model_save_notes`、`base_model_upload_preview`、`save_preset_meta`、`save_favorites`、`save_lora_notes`、`set_recommended_weight`、`open_lora_folder`、`save_preset`、`delete_preset`、`rename_preset`、`upload_lora_preview`、`save_lora_file`、`delete_lora_complete`、`malora_system_open_url`（`image_gallery.py` 为等价的 `_origin_ok`，只做同源判定，用于 `delete_gallery_image`）
+- 读接口（列表、缩略图、图片流）一条都没加，与出图链路无关。实测同源判定 0.539–1.603 µs/次（30 万次平均）
+
+### 三、加固：删除改走回收站
+
+`delete_lora_complete` 里 4 处 `os.remove` 全部换成 `_trash()`：有 `send2trash` 就进系统回收站，不可用时才退回真正删除。Windows 下每文件约 10–30 ms，仅在删除时发生。画廊删除原本就是 `send2trash`，未变。
+
+### 四、回归
+
+- `ast.parse` + `py_compile` 两个 Python 文件均通过；`node --check` 两个 JS 均通过
+- 前端所有命中守卫的 POST 调用逐条核对过请求头：JSON 类均为 `application/json`，两处上传为 `file.type || "application/octet-stream"`（落在 `image/*` 白名单），无 `text/plain` 调用
+- 路由隔离核对：全仓库 54 条路由前缀只有 `malora`，无 `add_middleware`、无 `app.router` 或 `PromptServer.instance.app` 改写，其他插件与 ComfyUI 核心路由不受影响
+- 自测脚本 `ma_path_relink_test.mjs` 14 组用例全过（含仅大小写 / 斜杠 / 缺扩展名不误判、工具条重绘复用同一按钮、无按钮时回落）
+
+---
+
+## 1.0.26（已发布）：弹窗筛选框去重、列表「刷新」、低缩放不渲染面板
 
 > 基座仍是官方 1.0.23。只改前端：`web/load_image_gallery.js`、`web/ma_power_lora.js`，纯前端，Ctrl+F5 即可，不用重启。
 

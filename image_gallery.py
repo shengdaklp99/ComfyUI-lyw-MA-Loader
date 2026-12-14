@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from urllib.parse import urlparse
 
 import folder_paths
 from aiohttp import web
@@ -22,6 +23,25 @@ try:
     from send2trash import send2trash
 except Exception:
     send2trash = None
+
+
+def _origin_ok(request):
+    """跨站防护：带 Origin/Referer 的请求必须与本机同源；没有这两个头（脚本调用）放行。"""
+    hosts = {"127.0.0.1", "localhost", "[::1]", "::1"}
+    for header in ("Host", "X-Forwarded-Host"):
+        host = (request.headers.get(header) or "").strip().lower().split(",")[0].strip()
+        if host:
+            hosts.add(host)
+            hosts.add(host.split(":")[0])
+    for header in ("Origin", "Referer"):
+        value = request.headers.get(header)
+        if not value:
+            continue
+        netloc = (urlparse(value).netloc or "").lower()
+        if not netloc:
+            continue
+        return netloc in hosts or netloc.split(":")[0] in hosts
+    return True
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp",
@@ -470,6 +490,9 @@ async def model_versions(request):
 
 @PromptServer.instance.routes.post("/malora/image_gallery/delete")
 async def delete_gallery_image(request):
+    if not _origin_ok(request):
+        print("⛔ [MA Loader] 拒绝跨站删除请求:", request.headers.get("Origin") or request.headers.get("Referer"))
+        return web.json_response({"ok": False, "error": "拒绝跨站请求"}, status=403)
     try:
         data = json.loads(await request.text())
     except Exception:
