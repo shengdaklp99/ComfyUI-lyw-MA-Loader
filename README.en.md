@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.27 (unreleased)
+### 1.0.27
 
 - New **LoRA path re-matching**: after moving to another machine or relocating your `models/loras` folder, rows whose name is unchanged but whose path no longer exists are re-pointed automatically. A small magnet icon sits at the right end of the toolbar — grey when there is nothing to fix, amber when something is missing — and a manual run shows a one-line result that disappears after a second
 - Matching only compares the file name itself: case, slash direction and a missing `.safetensors` suffix are ignored, but there is no partial matching and no version guessing — a row is left untouched rather than filled with a guess

@@ -1,8 +1,8 @@
-## 1.0.27（未发布）：LoRA 路径重匹配、写接口同源校验、删除进回收站
+## 1.0.27（已发布）：LoRA 路径重匹配、写接口同源校验、删除进回收站
 
 > 基座仍是官方 1.0.23。本次动到后端：`nodes/ma_power_lora.py`、`image_gallery.py`，另有前端 `web/ma_path_relink.js`（新增）、`web/ma_power_lora.js`（改）。**改后端必须重启 ComfyUI**；前端同时 Ctrl+F5。
 >
-> 版本号尚未改动，`pyproject.toml` 仍是 1.0.26，等确认后再升版打包。
+> 版本号已升至 1.0.27，提交 `c25a06c`，已发布到 Comfy Registry。
 
 ### 一、新：LoRA 路径重匹配（`web/ma_path_relink.js`）
 
