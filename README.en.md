@@ -10,9 +10,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.28 (unreleased)
+
+- Security hardening: path validation for preset names, preview paths and style-filter model paths now rejects escaping paths and network shares
+- Node and panel text is English by default and follows ComfyUI's language setting; Chinese UI stays Chinese
+- Renamed English ports keep old workflow links working automatically
+
 ### 1.0.27
 
-- New **LoRA path re-matching**: after moving to another machine or relocating your `models/loras` folder, rows whose name is unchanged but whose path no longer exists are re-pointed automatically. A small magnet icon sits at the right end of the toolbar — grey when there is nothing to fix, amber when something is missing — and a manual run shows a one-line result that disappears after a second
+- New **LoRA path re-matching**: after moving to another machine or relocating your `models/loras` folder, rows whose name is unchanged but whose path no longer exists are re-pointed automatically. A small magnet icon sits at the right end of the toolbar (always muted grey-blue; missing count is shown in its tooltip), and a manual run shows a one-line result that disappears after a second
 - Matching only compares the file name itself: case, slash direction and a missing `.safetensors` suffix are ignored, but there is no partial matching and no version guessing — a row is left untouched rather than filled with a guess
 
 ### 1.0.26
@@ -21,15 +27,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - A **Refresh** button in the picker toolbar: after adding, renaming or deleting files on disk, one click replaces the list in place and keeps your current folder, filter text and scroll position — no need to close and reopen the menu, and no ComfyUI restart
 - Below **22%** canvas zoom the MA node panel is no longer rendered at all (just the node frame, like native nodes), which makes panning while zoomed out noticeably smoother; it comes back automatically when you zoom in
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.25)</summary>
+
 ### 1.0.25
 
 - Fixed **"the image has generation parameters but no LoRA was found"** when dragging an image into LoRA string import: some images store `is_changed` as `NaN`, which is not valid JSON, so the browser parse failed and returned zero LoRAs. Such dirty metadata is now read correctly (10 dirty test images went from 0 rows to 7 rows each) — no need to re-generate anything
 - Also fixed **lost CLIP weights** when importing from a `Lora Loader (LoraManager)` node (it keeps the value in `clipStrength`), so they no longer fall back to "follow model weight"
 - Prompt / sampling-parameter grabbing and base-model family isolation are no longer tripped up by the same kind of dirty data
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.24)</summary>
 
 ### 1.0.24
 
@@ -214,7 +220,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 <img src="docs/preview-lora-picker.png" width="520" alt="Add or Replace LoRA dialog">
 
-> The screenshots show the Chinese UI. The node follows the system language: Chinese systems show Chinese, every other system shows English.
+> The screenshots show the Chinese UI. The node follows ComfyUI's language setting: Chinese shows Chinese, other languages show English.
 
 ## Credits
 
@@ -300,7 +306,7 @@ After switching machines or moving the `models/loras` folder, a workflow still p
 - Only rows whose recorded path really does not exist are touched; readable rows stay exactly as they are
 - The name stored in the node is compared against the actual file names, **ignoring case, slash direction and a missing `.safetensors` suffix**
 - No partial matching, no stem or version guessing, no cross-extension substitution: unmatched rows keep their original value and stay marked as missing
-- The magnet icon at the right end of the toolbar is always visible — grey normally, amber when something is missing. Click it to run again; the result pops up to the right of the icon and vanishes after a second, or immediately when you click the empty canvas or do anything else
+- The magnet icon at the right end of the toolbar is always visible and keeps the same muted grey-blue (missing count is shown in its tooltip). Click it to run again; the result pops up to the right of the icon and vanishes after a second, or immediately when you click the empty canvas or do anything else
 - The node's right-click menu offers the same action
 
 ### Lora Manager integration (optional)
@@ -322,7 +328,7 @@ The chosen mode is stored with the workflow.
 
 ### Language
 
-Node title, ports and dialogs follow the system language: `zh-*` systems show Chinese, everything else shows English. You can force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
+Node title, ports and dialogs follow ComfyUI's language setting (Settings → ComfyUI Locale): Chinese shows Chinese, everything else shows English. You can force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
 
 ### Performance notes
 

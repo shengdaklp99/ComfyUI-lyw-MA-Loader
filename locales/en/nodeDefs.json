@@ -11,32 +11,70 @@
         "name": "model",
         "tooltip": "Model to patch with LoRAs."
       },
-      "lora串接受": {
-        "name": "lora chain input",
+      "clip": {
+        "name": "clip",
+        "tooltip": "Optional CLIP to patch with the matching LoRA weights."
+      },
+      "lora_chain_in": {
+        "name": "lora_chain_in",
         "tooltip": "LoRA chain from an upstream loader. Only the terminal loader applies LoRAs."
       }
     },
     "outputs": {
-      "0": { "name": "model" },
-      "1": { "name": "trigger words" },
-      "2": { "name": "lora chain output" }
+      "0": {
+        "name": "model"
+      },
+      "1": {
+        "name": "trigger_words"
+      },
+      "2": {
+        "name": "lora_chain"
+      },
+      "3": {
+        "name": "clip"
+      }
     }
   },
   "MALLMStyleFilter": {
     "display_name": "lyw Style Filter",
     "description": "Fast rule pass plus a tiny local LLM for ambiguous parts; strips style words so the LoRA style takes over.",
     "inputs": {
-      "text": { "name": "prompt", "tooltip": "Full prompt; only the content description is kept." },
-      "clip": { "name": "clip", "tooltip": "Encodes the filtered text into conditioning." },
-      "触发词": { "name": "trigger words", "tooltip": "LoRA trigger words kept verbatim; connect the loader's trigger word output." },
-      "model_path": { "name": "model path", "tooltip": "Local GGUF model used for the ambiguous-part check." },
-      "n_gpu_layers": { "name": "GPU layers", "tooltip": "-1 = all on GPU; set 0 to use CPU when VRAM is tight." },
-      "max_llm_parts": { "name": "max LLM parts", "tooltip": "How many segments are sent to the LLM; 0 = rules only." },
-      "unload_after": { "name": "unload after run", "tooltip": "Free the model after running (saves VRAM, slower next run)." }
+      "text": {
+        "name": "prompt",
+        "tooltip": "Full prompt; only the content description is kept."
+      },
+      "clip": {
+        "name": "clip",
+        "tooltip": "Encodes the filtered text into conditioning."
+      },
+      "trigger_words": {
+        "name": "trigger_words",
+        "tooltip": "LoRA trigger words kept verbatim; connect the loader's trigger_words output."
+      },
+      "model_path": {
+        "name": "model_path",
+        "tooltip": "Local GGUF model used for the ambiguous-part check."
+      },
+      "n_gpu_layers": {
+        "name": "n_gpu_layers",
+        "tooltip": "-1 = all on GPU; set 0 to use CPU when VRAM is tight."
+      },
+      "max_llm_parts": {
+        "name": "max_llm_parts",
+        "tooltip": "How many segments are sent to the LLM; 0 = rules only."
+      },
+      "unload_after": {
+        "name": "unload_after",
+        "tooltip": "Free the model after running (saves VRAM, slower next run)."
+      }
     },
     "outputs": {
-      "0": { "name": "content prompt" },
-      "1": { "name": "positive" }
+      "0": {
+        "name": "content_prompt"
+      },
+      "1": {
+        "name": "positive"
+      }
     }
   }
 }

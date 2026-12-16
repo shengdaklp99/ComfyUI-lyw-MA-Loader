@@ -79,8 +79,8 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "MAPowerLoraLoader": "lyw-MA加载器",
-    "MALLMStyleFilter": "lyw-风格词过滤",
+    "MAPowerLoraLoader": "lyw-MA Loader",
+    "MALLMStyleFilter": "lyw Style Filter",
 }
 
 WEB_DIRECTORY = "./web"
@@ -88,9 +88,9 @@ WEB_DIRECTORY = "./web"
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
 print("\n" + "\033[36m" + "=" * 60 + "\033[0m")
-print("\033[36m🅼🅰 [MA Loader] 已加载 — MA加载器 (独立插件)\033[0m")
+print("\033[36m🅼🅰 [MA Loader] loaded — lyw-MA Loader (standalone plugin)\033[0m")
 print("\033[36m   👉 Nodes: " + str(list(NODE_CLASS_MAPPINGS.keys())) + "\033[0m")
 if _DUPLICATES_MOVED:
-    print("\033[33m   ⚠️ 发现重复拷贝并已禁用（下次启动彻底生效）：" + ", ".join(_DUPLICATES_MOVED) + "\033[0m")
-    print("\033[33m   ⚠️ 请重启一次 ComfyUI，确保只剩本体在加载\033[0m")
+    print("\033[33m   ⚠️ Duplicate copy detected and disabled (takes full effect on next launch): " + ", ".join(_DUPLICATES_MOVED) + "\033[0m")
+    print("\033[33m   ⚠️ Please restart ComfyUI once so only the main copy loads\033[0m")
 print("\033[36m" + "=" * 60 + "\033[0m" + "\n")

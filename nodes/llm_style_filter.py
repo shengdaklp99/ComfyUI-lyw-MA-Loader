@@ -64,6 +64,26 @@ def _get_grammar():
     return _GRAMMAR
 
 
+def _safe_model_path(model_path):
+    """String-level check before any filesystem call.
+
+    Rejects empty paths, NUL bytes, network shares / UNC (\\\\host, //host) and drive-relative
+    paths (C:foo) so a crafted node input can never make Windows contact a remote SMB host.
+    Returns the original value unchanged when it is a local path.
+    """
+    raw = str(model_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise FileNotFoundError(f"Local GGUF model path is empty or invalid: {model_path}")
+    if raw.startswith(("\\\\", "//", "\\", "/")):
+        # Allow only plain absolute POSIX paths on non-Windows; on Windows a leading
+        # slash is root-relative (local) while two leading slashes are a UNC share.
+        if raw.startswith(("\\\\", "//")):
+            raise ValueError(f"Network share paths are not allowed for model_path: {model_path}")
+    if len(raw) >= 2 and raw[1] == ":" and (len(raw) < 3 or raw[2] not in ("\\", "/")):
+        raise ValueError(f"Drive-relative paths are not allowed for model_path: {model_path}")
+    return raw
+
+
 def _get_llm(model_path, n_gpu_layers):
     global _MODEL, _MODEL_KEY
     key = (str(model_path), int(n_gpu_layers))
@@ -76,14 +96,19 @@ def _get_llm(model_path, n_gpu_layers):
             _MODEL = None
             _MODEL_KEY = None
             gc.collect()
-        if not model_path or not os.path.isfile(model_path):
-            raise FileNotFoundError(f"本地模型不存在: {model_path}")
+        raw = _safe_model_path(model_path)
+        if not os.path.isfile(raw):
+            raise FileNotFoundError(f"Local model not found: {raw}")
+        real = os.path.realpath(raw)
+        if real.startswith(("\\\\", "//")):
+            raise ValueError(f"Network share paths are not allowed for model_path: {model_path}")
+        model_path = real
         from llama_cpp import Llama
         t0 = time.perf_counter()
         _MODEL = Llama(model_path=model_path, n_ctx=768, n_batch=512,
                        n_gpu_layers=int(n_gpu_layers), verbose=False)
         _MODEL_KEY = key
-        logging.info("[MA Loader] 风格过滤模型已加载 %.2fs", time.perf_counter() - t0)
+        logging.info("[MA Loader] Style filter model loaded in %.2fs", time.perf_counter() - t0)
     return _MODEL
 
 
@@ -190,40 +215,40 @@ class MALLMStyleFilter:
         return {
             "required": {
                 "text": ("STRING", {"multiline": True, "default": "", "forceInput": False,
-                                    "tooltip": "完整提示词；输出只保留内容描述。"}),
-                "clip": ("CLIP", {"tooltip": "用过滤后的文本直接编码成 conditioning。"}),
+                                    "tooltip": "Full prompt; the output keeps only the content description."}),
+                "clip": ("CLIP", {"tooltip": "Encodes the filtered text directly into conditioning."}),
             },
             "optional": {
-                "触发词": ("STRING", {"forceInput": True,
-                                      "tooltip": "LoRA 触发词，原样保留不参与过滤；接 MA加载器 的触发词输出。"}),
+                "trigger_words": ("STRING", {"forceInput": True,
+                                             "tooltip": "LoRA trigger words kept verbatim during filtering; connect the MA Loader's trigger word output."}),
                 "model_path": ("STRING", {"default": DEFAULT_MODEL}),
                 "n_gpu_layers": ("INT", {"default": -1, "min": -1, "max": 128, "step": 1,
-                                         "tooltip": "-1=全部放 GPU；显存紧张时改 0 用 CPU。"}),
+                                         "tooltip": "-1 = all layers on GPU; set 0 to use CPU when VRAM is tight."}),
                 "max_llm_parts": ("INT", {"default": 10, "min": 0, "max": 64, "step": 1,
-                                          "tooltip": "最多送多少段给 LLM 判断；0=只用规则。"}),
+                                          "tooltip": "How many segments are sent to the LLM for judgement; 0 = rules only."}),
                 "unload_after": ("BOOLEAN", {"default": False,
-                                             "tooltip": "跑完释放模型，省显存但下次要重载。"}),
+                                             "tooltip": "Free the model after each run; saves VRAM but reloads next time."}),
             },
         }
 
     RETURN_TYPES = ("STRING", "CONDITIONING")
-    RETURN_NAMES = ("内容提示词", "positive")
-    OUTPUT_TOOLTIPS = ("过滤后的提示词，可接预览核对。", "过滤后文本编码的 conditioning，接采样器 positive。")
+    RETURN_NAMES = ("content_prompt", "positive")
+    OUTPUT_TOOLTIPS = ("Filtered prompt, ready for a preview or further nodes.", "Conditioning encoded from the filtered text; connect to the sampler positive input.")
     FUNCTION = "run"
     CATEGORY = "✨ Magic Assistant"
-    DESCRIPTION = "规则秒判 + 微型本地 LLM 只判模糊段，剥离风格词让 LoRA 风格接管。"
+    DESCRIPTION = "Instant rule pass plus a tiny local LLM for ambiguous segments; strips style words so the LoRA style takes over."
 
     def run(self, text, clip, model_path=DEFAULT_MODEL, n_gpu_layers=-1,
             max_llm_parts=10, unload_after=False, **kwargs):
         text = (text or "").strip()
-        trig = str(kwargs.get("触发词") or "").strip()
+        trig = str(kwargs.get("trigger_words") or "").strip()
         if not text:
             return (trig, clip.encode_from_tokens_scheduled(clip.tokenize(trig)))
 
         key = (text, trig, model_path, int(n_gpu_layers), int(max_llm_parts))
         if key in _CACHE:
             filtered = _CACHE[key]
-            logging.info("[MA Loader] 风格过滤: cache hit")
+            logging.info("[MA Loader] Style filter: cache hit")
             return (filtered, clip.encode_from_tokens_scheduled(clip.tokenize(filtered)))
 
         t0 = time.perf_counter()
@@ -259,7 +284,7 @@ class MALLMStyleFilter:
                         keep[i] = False
                 used_llm = True
             except Exception as e:
-                logging.warning("[MA Loader] 风格过滤 LLM 失败，仅用规则: %s", e)
+                logging.warning("[MA Loader] Style filter LLM failed, falling back to rules only: %s", e)
 
         kept_idx = [i for i in range(len(segs)) if keep[i]]
         while kept_idx:
@@ -289,8 +314,8 @@ class MALLMStyleFilter:
             release_llm()
 
         logging.info(
-            "[MA Loader] 风格过滤: %s 删 %d/%d 段 %.0fms -> %r",
-            "规则+LLM" if used_llm else "规则", len(segs) - n_kept, len(segs),
+            "[MA Loader] Style filter: %s removed %d/%d parts in %.0fms -> %r",
+            "rules+LLM" if used_llm else "rules", len(segs) - n_kept, len(segs),
             (time.perf_counter() - t0) * 1000, filtered[:90],
         )
         return (filtered, clip.encode_from_tokens_scheduled(clip.tokenize(filtered)))

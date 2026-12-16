@@ -323,7 +323,7 @@ async function rematch(node) {
     }
 }
 
-// 顶部小图标：常驻，不隐藏。没缺失时是安静的灰蓝，有缺失时变成琥珀色。
+// 顶部小图标：常驻，不隐藏，始终保持与顶部一致的灰蓝色（缺失数量只在 tooltip 提示，不变黄色）。
 // 磁铁 = 把 LoRA 名字吸回本机实际文件。双线轮廓：一条闭合路径同时描外轮廓和内轮廓，
 // 两条腿上部各一道横线当极头分隔。线细（1.5）、胎厚（内外轮廓间距 3.9）、整体 18px，
 // 缩到工具条那一行里既不清瘦也不糊成一团。
@@ -378,22 +378,16 @@ function syncRelinkButton(node) {
     const btn = buttonOf.get(node);
     if (!btn) return;
     const left = unresolvedRows(node);
-    const warn = left.length > 0;
     const key = String(left.length);
     if (btn.dataset.state === key) return;
     btn.dataset.state = key;
-    if (warn) {
-        // 有修不掉的：琥珀色，让人一眼看见，但不抢触发表总开关的位置
-        btn.style.setProperty("color", "#ffd479", "important");
-        btn.style.setProperty("background", "rgba(255,212,121,0.14)", "important");
-        btn.style.setProperty("border-color", "rgba(255,212,121,0.4)", "important");
-        btn.title = "还有 " + left.length + " 行指向本机不存在的 LoRA。点这里重新扫描并手动指定";
-    } else {
-        btn.style.setProperty("color", "#7d879c", "important");
-        btn.style.setProperty("background", "transparent", "important");
-        btn.style.setProperty("border-color", "transparent", "important");
-        btn.title = "重新扫描本地 LoRA，修复移动后的路径；重名时手动选择";
-    }
+    // 始终使用与顶部一致的常态灰蓝色，不再因缺失变成黄色/琥珀色（缺失数量放到 tooltip 里）
+    btn.style.setProperty("color", "#7d879c", "important");
+    btn.style.setProperty("background", "transparent", "important");
+    btn.style.setProperty("border-color", "transparent", "important");
+    btn.title = left.length > 0
+        ? "还有 " + left.length + " 行指向本机不存在的 LoRA。点这里重新扫描并手动指定"
+        : "重新扫描本地 LoRA，修复移动后的路径；重名时手动选择";
 }
 
 // 悬浮显示：鼠标移上去给一点底色反馈（顶部条里只有一个 20px 的小图标）

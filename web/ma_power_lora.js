@@ -22,7 +22,7 @@ async function mplOpenInDefaultBrowser(url) {
             body: JSON.stringify({ url }),
         });
         const d = await resp.json();
-        if (!d.success) throw new Error(d.error || "打开失败");
+        if (!d.success) throw new Error(d.error || mplT("打开失败"));
     } catch (e) {
         // 后端不可用时（如 ComfyUI 未重启），退回当前浏览器新标签，保证能用
         window.open(url, "_blank", "noopener");
@@ -407,25 +407,25 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
     const box = document.createElement("div");
     box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;width:min(720px,92vw);max-height:82vh;overflow:auto;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
     const h = document.createElement("div");
-    h.textContent = "批量替换引用";
+    h.textContent = mplT("批量替换引用");
     h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:8px;color:#f2f3f7;";
     box.appendChild(h);
     const sub = document.createElement("div");
-    sub.textContent = "旧名：" + oldName + "\n新名：" + newName;
+    sub.textContent = mplT("旧名：") + oldName + mplT("\n新名：") + newName;
     sub.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:10px;white-space:pre-wrap;word-break:break-all;line-height:1.5;";
     box.appendChild(sub);
     const list = document.createElement("div");
     list.style.cssText = "margin:8px 0;min-height:60px;";
-    list.textContent = "正在扫描所有工作流和预设…";
+    list.textContent = mplT("正在扫描所有工作流和预设…");
     list.style.color = "#9aa3b2";
     box.appendChild(list);
     const row = document.createElement("div");
     row.style.cssText = "display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap;";
     const cancel = document.createElement("button");
-    cancel.textContent = "取消";
+    cancel.textContent = mplT("取消");
     cancel.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
     const go = document.createElement("button");
-    go.textContent = "替换选中项";
+    go.textContent = mplT("替换选中项");
     go.style.cssText = "padding:5px 14px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;cursor:pointer;font-weight:700;";
     go.disabled = true;
     row.append(cancel, go);
@@ -447,7 +447,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
             body: JSON.stringify({ names: [oldName] }),
         });
         const data = await resp.json();
-        if (!data.success) throw new Error(data.error || "扫描失败");
+        if (!data.success) throw new Error(data.error || mplT("扫描失败"));
         found = data.files || [];
     } catch (e) {
         // 磁盘扫描失败不再直接 return：画布条目照样要给（实时性优先）
@@ -456,9 +456,9 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
     if (canvasCount) {
         found = found.slice(); // 避免动后端返回的数组
         found.unshift({
-            label: "当前画布",
+            label: mplT("当前画布"),
             file: "__canvas__",
-            rel: "画布里的引用（LORA串/子图/节点控件，修复后自动清错误标记并保存工作流）",
+            rel: mplT("画布里的引用（LORA串/子图/节点控件，修复后自动清错误标记并保存工作流）"),
             count: canvasCount,
             paths: [],
         });
@@ -467,16 +467,16 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
     if (!found.length) {
         const none = document.createElement("div");
         none.textContent = scanFailed
-            ? "扫描失败，且当前画布上没有引用旧名的节点。"
-            : "没有在任何工作流/预设/当前画布里找到这个旧名字的引用（可能已经修好了）。";
+            ? mplT("扫描失败，且当前画布上没有引用旧名的节点。")
+            : mplT("没有在任何工作流/预设/当前画布里找到这个旧名字的引用（可能已经修好了）。");
         none.style.cssText = "color:#9aa3b2;" + (scanFailed ? "color:#ff9a9a;" : "");
         list.appendChild(none);
-        void mplAlert("扫描失败：" + (scanFailed ? "后端接口异常（检查 ComfyUI 是否重启过）" : "无引用"));
+        void mplAlert(mplT("扫描失败：") + (scanFailed ? mplT("后端接口异常（检查 ComfyUI 是否重启过）") : mplT("无引用")));
         return;
     }
     const head = document.createElement("div");
-    head.textContent = "找到 " + found.reduce((s, f) => s + f.count, 0) + " 处引用，勾选要替换的："
-        + (scanFailed ? "\n⚠ 磁盘扫描失败，下面只列出了画布里的引用。" : "");
+    head.textContent = mplT("找到 ") + found.reduce((s, f) => s + f.count, 0) + mplT(" 处引用，勾选要替换的：")
+        + (scanFailed ? mplT("\n⚠ 磁盘扫描失败，下面只列出了画布里的引用。") : "");
     head.style.cssText = "color:#d8d8de;margin-bottom:6px;white-space:pre-wrap;";
     list.appendChild(head);
     found.forEach(f => {
@@ -488,7 +488,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
         cb.checked = true;
         cb.dataset.file = f.file;
         const tx = document.createElement("span");
-        tx.textContent = "[" + f.label + "] " + f.rel + "  (" + f.count + " 处)";
+        tx.textContent = "[" + f.label + "] " + f.rel + "  (" + f.count + mplT(" 处)");
         tx.style.cssText = (f.file === "__canvas__" ? "color:#9fc0ff;" : "color:#a9f7c3;") + "font-size:12px;word-break:break-all;";
         lab.append(cb, tx);
         list.appendChild(lab);
@@ -496,9 +496,9 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
     go.disabled = false;
     go.onclick = async () => {
         const picked = Array.from(list.querySelectorAll("input[type=checkbox]:checked")).map(cb => cb.dataset.file);
-        if (!picked.length) { void mplAlert("没有勾选任何项"); return; }
+        if (!picked.length) { void mplAlert(mplT("没有勾选任何项")); return; }
         go.disabled = true;
-        go.textContent = "替换中…";
+        go.textContent = mplT("替换中…");
         try {
             // 画布条目：走官方写入链（maItem/widgetObj/JSON堆 三条路径 + 清错误 + 重算缺失 + 保存）
             const fixCanvas = picked.includes("__canvas__");
@@ -511,7 +511,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
                     body: JSON.stringify({ pairs: [{ old: oldName, new: newName }], files }),
                 });
                 data = await resp.json();
-                if (!data.success) throw new Error(data.error || "替换失败");
+                if (!data.success) throw new Error(data.error || mplT("替换失败"));
             }
             if (fixCanvas && canvasCtx && typeof canvasCtx.apply === "function") {
                 canvasFixed = await canvasCtx.apply();
@@ -520,21 +520,21 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
             const ok = (data.changed || []).filter(d => !d.error);
             let msg = [];
             if (files.length) {
-                msg.push("磁盘已替换 " + data.total + " 处引用（" + ok.length + " 个文件）。" + (data.backup ? "\n备份在：" + data.backup : ""));
-                if (bad.length) msg.push("失败 " + bad.length + " 个：" + bad.map(b => b.error).join("; "));
+                msg.push(mplT("磁盘已替换 ") + data.total + mplT(" 处引用（") + ok.length + mplT(" 个文件）。") + (data.backup ? mplT("\n备份在：") + data.backup : ""));
+                if (bad.length) msg.push(mplT("失败 ") + bad.length + mplT(" 个：") + bad.map(b => b.error).join("; "));
             }
             if (fixCanvas) {
                 msg.push(canvasFixed
-                    ? "当前画布上的 " + canvasFixed + " 处引用已同步修复，红框会消失，面板会自动重扫。"
-                    : "⚠ 画布条目勾选了但没能写入（值可能只在未实例化的子图定义里）。磁盘文件已替换成功；请点「重新扫描」，若还报缺失，打开那个子图后再对本条执行一次替换。");
+                    ? mplT("当前画布上的 ") + canvasFixed + mplT(" 处引用已同步修复，红框会消失，面板会自动重扫。")
+                    : mplT("⚠ 画布条目勾选了但没能写入（值可能只在未实例化的子图定义里）。磁盘文件已替换成功；请点「重新扫描」，若还报缺失，打开那个子图后再对本条执行一次替换。"));
             }
             void mplAlert(msg.join("\n\n"));
             ov.remove();
             if (typeof onDone === "function") onDone(data, canvasFixed);
         } catch (e) {
             go.disabled = false;
-            go.textContent = "替换选中项";
-            void mplAlert("替换失败：" + (e.message || e));
+            go.textContent = mplT("替换选中项");
+            void mplAlert(mplT("替换失败：") + (e.message || e));
         }
     };
 }
@@ -740,7 +740,7 @@ async function mplSearchLoraCandidates(name, contextFamilies, preArch) {
             id: m.id, name: m.name, score: L.sim,
             sim: L.sim / 100,
             matchedFile: bf.file, fileName: bf.file, versionName: bf.vname, versionId: bf.ver,
-            baseModel: bf.baseModel, creator: (m.creator || {}).username, tag: "放宽",
+            baseModel: bf.baseModel, creator: (m.creator || {}).username, tag: mplT("放宽"),
             type: (bf.vtype || types.find(t => t) || String(m.type || "LoRA")).toLowerCase(),
             mtype: String(m.type || ""),
             red: "https://civitai.red/models/" + m.id,
@@ -775,7 +775,7 @@ function mplNameSimilarity(a, b) {
 function mplMakeCopyButton(url) {
     const b = document.createElement("button");
     b.textContent = "📋";
-    b.title = "复制此链接（可自己粘贴到任意浏览器）\n" + url;
+    b.title = mplT("复制此链接（可自己粘贴到任意浏览器）\n") + url;
     b.style.cssText = "border:1px solid #3a4054;border-radius:4px;background:#222838;color:#b9c6e8;font-size:11px;padding:2px 6px;cursor:pointer;";
     b.onclick = async (e) => {
         e.stopPropagation();
@@ -816,10 +816,10 @@ function mplBuildCandidateRow(c, opts) {
         // 100% 统一金色徽标；不到 100% 用紫色文字（与来源标签的颜色区分）
         ? "flex:0 0 auto;font-weight:800;font-size:12px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:5px;padding:1px 7px;letter-spacing:.3px;box-shadow:0 0 8px rgba(201,162,63,.35);"
         : "flex:0 0 auto;font-weight:700;font-size:12px;color:" + (c && c.error ? "#8b93a3" : "#c6a9ff") + ";";
-    pct.title = c && c.error ? "" : "候选下载文件名与缺失名字的相似度（按整个文件名逐字比对，只有完全同名才是 100%；★ 为最相近）";
+    pct.title = c && c.error ? "" : mplT("候选下载文件名与缺失名字的相似度（按整个文件名逐字比对，只有完全同名才是 100%；★ 为最相近）");
     const title = document.createElement("span");
     title.textContent = c && c.error
-        ? ("读取失败: " + c.error)
+        ? (mplT("读取失败: ") + c.error)
         : ("（" + ((c && c.name) || "?") + (c && c.type ? " [" + String(c.type).replace(/^lora$/i, "LoRA") + "]" : "") + "）");
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:"
         + (c && c.error ? "#ef8a98" : "#c9cbd6") + ";";
@@ -829,15 +829,15 @@ function mplBuildCandidateRow(c, opts) {
     const isArchive = !!(c && c.tag === "archive");
     const isApprox = !!(c && c.approx);
     if (isApprox) {
-        netTag.textContent = isArchive ? "档案站·近似" : "近似";
-        netTag.title = "精确同名和放宽都没命中，这是按最有辨识度的关键词搜出来的近似项（可能跨底座/不同版本）——只供参考，请点开模型页自己核对";
+        netTag.textContent = isArchive ? mplT("档案站·近似") : mplT("近似");
+        netTag.title = mplT("精确同名和放宽都没命中，这是按最有辨识度的关键词搜出来的近似项（可能跨底座/不同版本）——只供参考，请点开模型页自己核对");
         netTag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#b8c4e8;background:#232838;border:1px dashed #5a6a92;border-radius:4px;padding:0 5px;line-height:16px;";
     } else {
         if (c && c.looseMatch) {
-            netTag.textContent = "放宽";
-            netTag.title = "严格搜索没有结果，这是自动放宽后相似度较高且同底座家族的候选——仅供参考，请点 RED站/C站 打开模型页自己核对是否同款";
+            netTag.textContent = mplT("放宽");
+            netTag.title = mplT("严格搜索没有结果，这是自动放宽后相似度较高且同底座家族的候选——仅供参考，请点 RED站/C站 打开模型页自己核对是否同款");
         } else netTag.title = "";
-        netTag.textContent = isArchive ? (c.looseMatch ? "档案站·放宽" : "档案站") : (c && c.looseMatch ? "放宽" : "网络");
+        netTag.textContent = isArchive ? (c.looseMatch ? mplT("档案站·放宽") : mplT("档案站")) : (c && c.looseMatch ? mplT("放宽") : mplT("网络"));
         netTag.style.cssText = isArchive
             ? "flex:0 0 auto;font-weight:700;font-size:11px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:4px;padding:0 5px;line-height:16px;"
             : "flex:0 0 auto;font-weight:700;font-size:11px;color:#9fc0ff;background:#1c2740;border:1px solid #4a6ca8;border-radius:4px;padding:0 5px;line-height:16px;";
@@ -850,8 +850,8 @@ function mplBuildCandidateRow(c, opts) {
     }
     const ver = c.versionName || (c.versionId ? ("v" + c.versionId) : "");
     const fileName = document.createElement("div");
-    fileName.textContent = (c.fileName ? ("文件名: " + c.fileName) : "文件名：点开模型页可见")
-        + (ver ? ("　· 版本: " + ver) : "");
+    fileName.textContent = (c.fileName ? (mplT("文件名: ") + c.fileName) : mplT("文件名：点开模型页可见"))
+        + (ver ? (mplT("　· 版本: ") + ver) : "");
     fileName.style.cssText = "font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:"
         + (simPct >= 100 ? "#cfe0ff" : c.fileName ? "#9fc0ff" : "#7f8794") + ";";
     fileName.title = (c.fileName || "") + (ver ? ("  [" + ver + "]") : "");
@@ -860,12 +860,12 @@ function mplBuildCandidateRow(c, opts) {
     const primary = c.red || c.civitai || c.url || "";
     // 直下：直接用系统浏览器下载（复用 RED 站登录态）
     if (c.download) {
-        const dl = mplMakeLinkButton("直下", c.download, true);
-        dl.title = "直接用浏览器下载（浏览器里需登录过 RED 站）";
+        const dl = mplMakeLinkButton(mplT("直下"), c.download, true);
+        dl.title = mplT("直接用浏览器下载（浏览器里需登录过 RED 站）");
         row.appendChild(dl);
     }
-    const a1 = mplMakeLinkButton(c.red ? "RED站" : "C站", primary, true);
-    a1.title = "优先用 RED 站打开" + (c.civitai ? "；C站同 ID：" + c.civitai : "");
+    const a1 = mplMakeLinkButton(c.red ? mplT("RED站") : mplT("C站"), primary, true);
+    a1.title = mplT("优先用 RED 站打开") + (c.civitai ? mplT("；C站同 ID：") + c.civitai : "");
     row.append(a1, mplMakeCopyButton(primary));
     return row;
 }
@@ -875,16 +875,16 @@ function mplBuildLocalInfoRow(local, onFix) {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 0;flex-wrap:wrap;";
     const tag = document.createElement("span");
-    tag.textContent = local.approxLocal ? "本地近似" : "本地";
+    tag.textContent = local.approxLocal ? mplT("本地近似") : mplT("本地");
     tag.title = local.approxLocal
-        ? "本机名字最像的文件（词重叠度高，但不是精确同名，也不是自动匹配结果）——自己核对是不是同一个"
-        : "本机已有同名/高相似文件";
+        ? mplT("本机名字最像的文件（词重叠度高，但不是精确同名，也不是自动匹配结果）——自己核对是不是同一个")
+        : mplT("本机已有同名/高相似文件");
     tag.style.cssText = local.approxLocal
         ? "flex:0 0 auto;font-weight:700;font-size:11px;color:#9fb8a8;background:#1b2620;border:1px dashed #4e6a58;border-radius:4px;padding:0 5px;line-height:16px;"
         : "flex:0 0 auto;font-weight:700;font-size:11px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:4px;padding:0 5px;line-height:16px;";
     const simPct = local.exact ? 100 : (Number.isFinite(local.sim) ? Math.round(local.sim * 100) : null);
     const pct = document.createElement("span");
-    pct.textContent = simPct === null ? "近似" : (simPct >= 100 ? "100%" : ("★" + simPct + "%"));
+    pct.textContent = simPct === null ? mplT("近似") : (simPct >= 100 ? "100%" : ("★" + simPct + "%"));
     pct.style.cssText = (simPct !== null && simPct >= 100)
         ? "flex:0 0 auto;font-weight:800;font-size:12px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:5px;padding:1px 7px;letter-spacing:.3px;box-shadow:0 0 8px rgba(201,162,63,.35);"
         : "flex:0 0 auto;font-weight:700;font-size:12px;color:#c6a9ff;";
@@ -898,15 +898,15 @@ function mplBuildLocalInfoRow(local, onFix) {
     if (typeof onFix === "function") {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = "本地匹配";
+        btn.textContent = mplT("本地匹配");
         btn.title = local.exact
-            ? "把引用换成这个本地文件（权重不变）"
-            : "这是近似匹配（不是同名文件），改之前请自己确认一下";
+            ? mplT("把引用换成这个本地文件（权重不变）")
+            : mplT("这是近似匹配（不是同名文件），改之前请自己确认一下");
         btn.style.cssText = "flex:0 0 auto;border:1px solid #3ddc84;border-radius:5px;background:#1f3d2b;color:#7dffab;font-size:11.5px;font-weight:700;padding:2px 9px;cursor:pointer;";
         btn.onclick = (e) => {
             e.stopPropagation();
             try { onFix(local.name); } catch (err) { console.warn("[MA Loader] 本地匹配失败:", err); }
-            btn.textContent = "已替换";
+            btn.textContent = mplT("已替换");
             btn.disabled = true;
             btn.style.opacity = "0.65";
             btn.style.cursor = "default";
@@ -937,19 +937,19 @@ function mplConfirmMissingLinks(count) {
         const box = document.createElement("div");
         box.style.cssText = "width:min(460px,92vw);background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
         const h = document.createElement("div");
-        h.textContent = "还有 " + count + " 个 LoRA 本机未找到";
+        h.textContent = mplT("还有 ") + count + mplT(" 个 LoRA 本机未找到");
         h.style.cssText = "font-size:15px;font-weight:700;color:#f2f3f7;margin-bottom:8px;";
         const p = document.createElement("div");
-        p.textContent = "先查找下载入口，还是直接确认加入？直接加入的话，运行时这些 LoRA 会提示缺模型。";
+        p.textContent = mplT("先查找下载入口，还是直接确认加入？直接加入的话，运行时这些 LoRA 会提示缺模型。");
         p.style.cssText = "color:#9aa3b2;font-size:12.5px;line-height:1.6;margin-bottom:14px;";
         const row = document.createElement("div");
         row.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
         const linksBtn = document.createElement("button");
-        linksBtn.type = "button"; linksBtn.textContent = "查找缺失 LoRA 链接";
+        linksBtn.type = "button"; linksBtn.textContent = mplT("查找缺失 LoRA 链接");
         linksBtn.style.cssText = "padding:6px 14px;border-radius:7px;border:1px solid #4a6ca8;background:#1c2740;color:#9fc0ff;cursor:pointer;font-size:12.5px;font-weight:600;";
         // 确认加入：金色，放在查找缺失链接的右边
         const addBtn = document.createElement("button");
-        addBtn.type = "button"; addBtn.textContent = "确认加入";
+        addBtn.type = "button"; addBtn.textContent = mplT("确认加入");
         addBtn.style.cssText = "padding:6px 14px;border-radius:7px;border:1px solid #c9a23f;background:#332a12;color:#ffd479;cursor:pointer;font-size:12.5px;font-weight:700;";
         const done = (v) => {
             document.removeEventListener("keydown", onKey, true);
@@ -1154,7 +1154,7 @@ function mplBindFileDropZone(el, getTargetNode) {
         paint(false);
         const target = typeof getTargetNode === "function" ? getTargetNode() : null;
         if (!mplOpenStringImportWithFiles(files, target)) {
-            mplFlash("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json", 2600);
+            mplFlash(mplT("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json"), 2600);
         }
     });
 }
@@ -1273,7 +1273,7 @@ function mplInstallGlobalFileDrop() {
         setHover(null);
         mplClearDropPaint();
         if (!mplOpenStringImportWithFiles(files, node)) {
-            mplFlash("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json", 2600);
+            mplFlash(mplT("只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json"), 2600);
         }
     };
     const bind = (target) => {
@@ -1325,7 +1325,7 @@ function mplOpenTopbarLoraModal() {
         }
     }
     if (!node) {
-        void mplAlert("无法打开 LoRA 列表");
+        void mplAlert(mplT("无法打开 LoRA 列表"));
         return;
     }
     node.showAddLoraModal({ fromTopbar: true, targetNodeId: node.id });
@@ -1347,7 +1347,7 @@ function mplOpenTopbarLoraString() {
         }
     }
     if (!node) {
-        void mplAlert("无法打开 LORA 串导入");
+        void mplAlert(mplT("无法打开 LORA 串导入"));
         return;
     }
     if (node.__mplEphemeral && typeof node.updateWidget === "function") {
@@ -1399,7 +1399,7 @@ function mplPlaceEphemeralNode(node) {
         try { app.canvas?.selectNode?.(node); } catch (e) { /* ignore */ }
         try { node.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
         try { graph.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
-        mplFlash("已添加 MA 加载器到画布", 2400);
+        mplFlash(mplT("已添加 MA 加载器到画布"), 2400);
         return node;
     } catch (error) {
         console.error("[MA Loader] 把临时节点放进画布失败:", error);
@@ -2123,10 +2123,10 @@ function mplOpenMissingModelsPanel() {
     const head = document.createElement("div");
     head.style.cssText = "padding:12px 16px 8px;border-bottom:1px solid #2f313c;cursor:move;user-select:none;flex:0 0 auto;";
     const titleEl = document.createElement("div");
-    titleEl.textContent = "模型缺失补全";
+    titleEl.textContent = mplT("模型缺失补全");
     titleEl.style.cssText = "font-size:15px;font-weight:700;color:#f2f3f7;";
     const subEl = document.createElement("div");
-    subEl.textContent = "正在扫描画布…";
+    subEl.textContent = mplT("正在扫描画布…");
     subEl.style.cssText = "color:#9aa3b2;font-size:12px;margin-top:4px;line-height:1.5;";
     head.append(titleEl, subEl);
 
@@ -2169,10 +2169,10 @@ function mplOpenMissingModelsPanel() {
     const foot = document.createElement("div");
     foot.style.cssText = "display:flex;justify-content:flex-end;gap:8px;padding:8px 16px;border-top:1px solid #2f313c;flex:0 0 auto;";
     const refresh = document.createElement("button");
-    refresh.textContent = "重新扫描";
+    refresh.textContent = mplT("重新扫描");
     refresh.style.cssText = "padding:5px 12px;border:1px solid #4a6ca8;border-radius:6px;background:#1c2740;color:#9fc0ff;cursor:pointer;";
     const close = document.createElement("button");
-    close.textContent = "关闭";
+    close.textContent = mplT("关闭");
     close.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
     // 本机补丁（12/03）：关窗时把「本地匹配/一键修复」攒下的改动统一收尾一次（有失败项则不落盘）
     close.onclick = async () => {
@@ -2185,26 +2185,26 @@ function mplOpenMissingModelsPanel() {
     ov.__mplClose = close.onclick;   // 再点同一个入口按钮时走这里关窗（含未落盘改动收尾）
     const fixAllBtn = document.createElement("button");
     fixAllBtn.type = "button";
-    fixAllBtn.textContent = "一键修复引用";
-    fixAllBtn.title = "把所有本地有 100% 同名文件的引用一次性换成那个文件";
+    fixAllBtn.textContent = mplT("一键修复引用");
+    fixAllBtn.title = mplT("把所有本地有 100% 同名文件的引用一次性换成那个文件");
     fixAllBtn.style.cssText = "padding:5px 12px;border:1px solid #3ddc84;border-radius:6px;background:#1f3d2b;color:#7dffab;font-weight:700;cursor:pointer;";
     fixAllBtn.onclick = () => fixAllLocal();
     // 12/08：全部扫描（勾选后连未加载/未连线/已忽略/已静音的模型一起算），勾选状态记忆
     const scanAllLabel = document.createElement("label");
-    scanAllLabel.title = "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的";
+    scanAllLabel.title = mplT("全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的");
     scanAllLabel.style.cssText = "display:flex;align-items:center;gap:6px;margin-right:auto;color:#c8cad6;font-size:12px;cursor:pointer;user-select:none;";
     const scanAllBox = document.createElement("input");
     scanAllBox.type = "checkbox";
     scanAllBox.checked = mplMissingScanAll();
     scanAllBox.style.cssText = "accent-color:#6c8cff;cursor:pointer;margin:0;";
     const scanAllText = document.createElement("span");
-    scanAllText.textContent = "全部扫描";
+    scanAllText.textContent = mplT("全部扫描");
     scanAllLabel.append(scanAllBox, scanAllText);
     scanAllBox.onchange = () => {
         mplSetMissingScanAll(scanAllBox.checked);
         scanAllLabel.title = scanAllBox.checked
-            ? "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型"
-            : "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的";
+            ? mplT("全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型")
+            : mplT("全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的");
         scan();
     };
     foot.append(scanAllLabel, fixAllBtn, refresh, close);
@@ -2214,18 +2214,19 @@ function mplOpenMissingModelsPanel() {
     // 点空白不关窗：只有「关闭」按钮才关
     ov.addEventListener("click", (e) => e.stopPropagation());
 
-    let activeTab = "全部";
+    let activeTab = mplT("全部");
     let allItems = [];
     let canvasBaseFams = new Set();   // 画布底模家族，扫描时更新，搜索候选时按它过滤
 
     const renderTabs = () => {
-        const counts = { "全部": allItems.length };
+        const counts = { [mplT("全部")]: allItems.length };
         allItems.forEach(it => { counts[it.kind] = (counts[it.kind] || 0) + 1; });
         tabs.innerHTML = "";
-        ["全部"].concat(MPL_KIND_ORDER.filter(k => counts[k])).forEach(k => {
-            if (k !== "全部" && !counts[k]) return;
+        [mplT("全部")].concat(MPL_KIND_ORDER.filter(k => counts[k])).forEach(k => {
+            if (k !== mplT("全部") && !counts[k]) return;
             const b = document.createElement("button");
-            b.textContent = k + " " + (counts[k] || 0);
+            const _tabLabel = k === mplT("全部") ? k : mplT(k);
+            b.textContent = _tabLabel + " " + (counts[k] || 0);
             const on = k === activeTab;
             b.style.cssText = "padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid "
                 + (on ? "#4a6ca8" : "#3a3c47") + ";background:" + (on ? "#1c2740" : "transparent")
@@ -2239,14 +2240,14 @@ function mplOpenMissingModelsPanel() {
         const sr = document.createElement("div");
         sr.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0 1px;margin-top:4px;";
         const sl = document.createElement("span");
-        sl.textContent = "各站搜索：";
+        sl.textContent = mplT("各站搜索：");
         sl.style.cssText = "color:#8b93a3;font-size:11px;";
         sr.appendChild(sl);
         const eq = encodeURIComponent(mplSiteSearchTerm(rawName));
         [
-            ["RED/C站", "https://civitai.red/search/models?query=" + eq],
-            ["魔塔", "https://www.modelscope.cn/models?name=" + eq],
-            ["抱脸", "https://huggingface.co/models?search=" + eq],
+            [mplT("RED/C站"), "https://civitai.red/search/models?query=" + eq],
+            [mplT("魔塔"), "https://www.modelscope.cn/models?name=" + eq],
+            [mplT("抱脸"), "https://huggingface.co/models?search=" + eq],
             ["civarchive", "https://civitaiarchive.com/search?q=" + eq],
         ].forEach(([label, href]) => {
             sr.appendChild(mplMakeLinkButton(label, href, false));
@@ -2281,7 +2282,7 @@ function mplOpenMissingModelsPanel() {
         const isAdapter = /lora|lycoris|locon|dora/i.test(String(kind || ""));
         if (!cand) {
             const none = document.createElement("div");
-            none.textContent = noteText || "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
+            none.textContent = noteText || mplT("未找到候选（可尝试用更短的名字在 RED/C站 手动搜）");
             none.style.cssText = "color:#9aa3b2;font-size:12px;";
             container.appendChild(none);
             // 本机近似：名字最像的本地文件（只提示，不自动替换）
@@ -2426,14 +2427,14 @@ function mplOpenMissingModelsPanel() {
         const refs = pendingFix.refs, errs = pendingFix.errors, nodes = Array.from(pendingFix.nodes);
         pendingFix.nodes.clear(); pendingFix.refs = 0; pendingFix.errors = 0;
         if (!refs) {
-            if (errs) subEl.textContent = "修复没改成（" + errs + " 处节点值改不动），已取消保存，画布保持原样。";
+            if (errs) subEl.textContent = mplT("修复没改成（") + errs + mplT(" 处节点值改不动），已取消保存，画布保持原样。");
             return 0;
         }
         if (errs) {
             // 有失败项：只清错误标记，不落盘（避免把「修了一半」写进工作流）
             (nodes).forEach(mplClearNodeErrors);
             try { app?.graph?.change?.(); app?.canvas?.setDirty?.(true, true); } catch (e) {}
-            subEl.textContent = "已改好 " + refs + " 处，但有 " + errs + " 处失败，为安全起见没有保存工作流（画布改动仍在，可重试）。";
+            subEl.textContent = mplT("已改好 ") + refs + mplT(" 处，但有 ") + errs + mplT(" 处失败，为安全起见没有保存工作流（画布改动仍在，可重试）。");
             return refs;
         }
         await mplAfterRepair(nodes);   // 一次收尾：清错误 → 重算缺失（红框消失）→ 保存工作流
@@ -2475,42 +2476,42 @@ const applyLocalFix = async (it) => {
             if (idx >= 0) allItems.splice(idx, 1);
             renderTabs();
             renderList();
-            subEl.textContent = "已把 " + (applied) + " 处指向改成本地文件（关闭面板时统一保存），还剩 " + allItems.length + " 个缺失模型。";
+            subEl.textContent = mplT("已把 ") + (applied) + mplT(" 处指向改成本地文件（关闭面板时统一保存），还剩 ") + allItems.length + mplT(" 个缺失模型。");
         } else {
-            subEl.textContent = "这个节点的值没法直接改（不是普通控件），请手动在节点里选本地同名文件，或用「批量替换引用」。";
+            subEl.textContent = mplT("这个节点的值没法直接改（不是普通控件），请手动在节点里选本地同名文件，或用「批量替换引用」。");
         }
     }
     const fixAllLocal = async () => {
-        if (!allItems.length) { subEl.textContent = "没有缺失模型。"; return; }
+        if (!allItems.length) { subEl.textContent = mplT("没有缺失模型。"); return; }
         const targets = allItems.filter(it => it.local && it.local.exact);
         if (!targets.length) {
             const nearName = allItems.filter(it => it.local).length;
-            subEl.textContent = "没有可一键修复的项：本地没有文件名完全一样的文件"
-                + (nearName ? "（有 " + nearName + " 个只是名字相似，点它那行的「本地匹配」手动确认）" : "")
+            subEl.textContent = mplT("没有可一键修复的项：本地没有文件名完全一样的文件")
+                + (nearName ? mplT("（有 ") + nearName + mplT(" 个只是名字相似，点它那行的「本地匹配」手动确认）") : "")
                 + "。";
             return;
         }
         const done = [];
         let fixedRefs = 0, failed = 0;
-        subEl.textContent = "正在批量修复 0/" + targets.length + "…";
+        subEl.textContent = mplT("正在批量修复 0/") + targets.length + "…";
         let i = 0;
         for (const it of targets) {
             // 只改节点值（延迟收尾），不再每条都保存+重扫
             const applied = await fixItemEverywhere(it, { defer: true });
             if (applied) { fixedRefs += applied; done.push(it); } else { failed += 1; }
             i += 1;
-            subEl.textContent = "正在批量修复 " + i + "/" + targets.length + "…";
+            subEl.textContent = mplT("正在批量修复 ") + i + "/" + targets.length + "…";
         }
         allItems = allItems.filter(it => done.indexOf(it) < 0);
         // 不在修复过程中做任何重算/保存/节点定义刷新：全部攒着，等「关闭」或「重新扫描」时统一处理一次
         renderTabs();
         renderList();
         const nearLeft = allItems.filter(it => it.local).length;
-        subEl.textContent = "已改好 " + done.length + " 个模型（" + fixedRefs + " 处引用）"
-            + (failed ? "，" + failed + " 个节点改不动请手动处理" : "")
-            + "；还剩 " + allItems.length + " 个缺失模型"
-            + (nearLeft ? "，其中 " + nearLeft + " 个是名字相似但不同名，需手动确认" : "")
-            + "。关闭面板时统一更新（只保存一次、只刷一次节点定义）。";
+        subEl.textContent = mplT("已改好 ") + done.length + mplT(" 个模型（") + fixedRefs + mplT(" 处引用）")
+            + (failed ? "，" + failed + mplT(" 个节点改不动请手动处理") : "")
+            + mplT("；还剩 ") + allItems.length + mplT(" 个缺失模型")
+            + (nearLeft ? mplT("，其中 ") + nearLeft + mplT(" 个是名字相似但不同名，需手动确认") : "")
+            + mplT("。关闭面板时统一更新（只保存一次、只刷一次节点定义）。");
     }
     // 本地候选：直接用本机已有文件替换掉缺失的名字（用户确认像就用这个）
     ;
@@ -2525,14 +2526,14 @@ const applyLocalFix = async (it) => {
         const row = document.createElement("div");
         row.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 0;flex-wrap:wrap;";
         const pct = document.createElement("span");
-        pct.textContent = it.local.exact ? "100%" : (simPct === null ? "近似" : ("★" + simPct + "%"));
+        pct.textContent = it.local.exact ? "100%" : (simPct === null ? mplT("近似") : ("★" + simPct + "%"));
         // 100% 统一金色徽标；不到 100% 用紫色文字
         pct.style.cssText = it.local.exact
             ? "flex:0 0 auto;font-weight:800;font-size:12px;color:#ffd479;background:#332a12;border:1px solid #c9a23f;border-radius:5px;padding:1px 7px;letter-spacing:.3px;box-shadow:0 0 8px rgba(201,162,63,.35);"
             : "flex:0 0 auto;font-weight:700;font-size:12px;color:#c6a9ff;";
         // 和「网络」候选区分：本地匹配统一用绿色标签
         const localTag = document.createElement("span");
-        localTag.textContent = "本地";
+        localTag.textContent = mplT("本地");
         localTag.style.cssText = "flex:0 0 auto;font-weight:700;font-size:11px;color:#7dffab;background:#12351f;border:1px solid #3ddc84;border-radius:4px;padding:0 5px;line-height:16px;";
         // 本机补丁：多个本地候选时给下拉框，用户勾选哪个作为修复目标（选完直接改 it.local.name 供 applyRefs 用）
         const allC = (it.local.all && it.local.all.length > 1) ? it.local.all : null;
@@ -2547,7 +2548,7 @@ const applyLocalFix = async (it) => {
                 sel.appendChild(opt);
             });
             sel.onchange = (e) => { e.stopPropagation(); it.local.name = sel.value; it.local.sim = (allC.find(c => c.name === sel.value) || {}).sim; };
-            sel.title = "本机找到多个相似文件，勾选要用来修复的那个（★为最相似）";
+            sel.title = mplT("本机找到多个相似文件，勾选要用来修复的那个（★为最相似）");
             txt = sel;
         } else {
             txt = document.createElement("span");
@@ -2557,20 +2558,20 @@ const applyLocalFix = async (it) => {
         }
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = "本地匹配";
+        btn.textContent = mplT("本地匹配");
         btn.style.cssText = "flex:0 0 auto;border:1px solid #3ddc84;border-radius:5px;background:#1f3d2b;color:#7dffab;font-size:11.5px;font-weight:700;padding:2px 9px;cursor:pointer;";
         btn.title = it.local.exact
-            ? "把这个加载器的模型名改成上面的本地文件"
-            : "这是近似匹配（不是同名文件），改之前请自己确认一下";
+            ? mplT("把这个加载器的模型名改成上面的本地文件")
+            : mplT("这是近似匹配（不是同名文件），改之前请自己确认一下");
         btn.onclick = (e) => { e.stopPropagation(); applyLocalFix(it); };
         row.append(localTag, pct, txt);
         if ((it.refs || []).some(r => r.maItem || (r.writable && r.widgetObj) || r.node)) row.append(btn);
         // 本机补丁：无论能否定位节点，都给「批量替换引用」入口（扫所有工作流/预设，勾选后批量改）
         const refsBtn = document.createElement("button");
         refsBtn.type = "button";
-        refsBtn.textContent = "批量替换引用";
+        refsBtn.textContent = mplT("批量替换引用");
         refsBtn.style.cssText = "flex:0 0 auto;border:1px solid #c9a23f;border-radius:5px;background:#332a12;color:#ffd479;font-size:11.5px;font-weight:700;padding:2px 9px;cursor:pointer;";
-        refsBtn.title = "扫描所有工作流和预设里对这个旧名字的引用，列出清单让你勾选后批量替换（自动备份）";
+        refsBtn.title = mplT("扫描所有工作流和预设里对这个旧名字的引用，列出清单让你勾选后批量替换（自动备份）");
         refsBtn.onclick = (e) => {
             e.stopPropagation();
             // 本机补丁：画布条目走官方写入链——applyRefs 支持 maItem(LORA串)/widgetObj(控件)/
@@ -2621,10 +2622,10 @@ const applyLocalFix = async (it) => {
 
     const renderList = () => {
         list.innerHTML = "";
-        const shown = allItems.filter(it => activeTab === "全部" || it.kind === activeTab);
+        const shown = allItems.filter(it => activeTab === mplT("全部") || it.kind === activeTab);
         if (!shown.length) {
             const none = document.createElement("div");
-            none.textContent = allItems.length ? "这个分类下没有缺失模型" : "画布上没有缺失的模型 🎉";
+            none.textContent = allItems.length ? mplT("这个分类下没有缺失模型") : mplT("画布上没有缺失的模型 🎉");
             none.style.cssText = "color:#9aa3b2;padding:10px 0;";
             list.appendChild(none);
             return;
@@ -2642,22 +2643,22 @@ const applyLocalFix = async (it) => {
             const nd = document.createElement("div");
             nd.style.cssText = "font-size:11.5px;color:#8b93a3;margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;";
             const lb = document.createElement("span");
-            lb.textContent = "节点：";
+            lb.textContent = mplT("节点：");
             nd.appendChild(lb);
             it.nodes.forEach(ref => {
                 const n = ref.node || {};
                 const a = document.createElement("a");
-                a.textContent = ref.node ? (n.title || n.type || "节点") : "见工作流参数（未能定位节点）";
+                a.textContent = ref.node ? (n.title || n.type || mplT("节点")) : mplT("见工作流参数（未能定位节点）");
                 a.href = "#";
                 a.style.cssText = "color:#7fb2ff;text-decoration:underline;cursor:pointer;";
-                a.title = ref.owner ? "在子图里：点一下会打开子图并选中它" : "定位到画布上的这个节点";
+                a.title = ref.owner ? mplT("在子图里：点一下会打开子图并选中它") : mplT("定位到画布上的这个节点");
                 a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); mplFocusRef(ref); };
                 nd.appendChild(a);
             });
             g.appendChild(nd);
             renderLocalRow(g, it);
             const candBox = document.createElement("div");
-            candBox.textContent = "搜索中…";
+            candBox.textContent = mplT("搜索中…");
             candBox.style.cssText = "color:#9aa3b2;font-size:12px;";
             g.appendChild(candBox);
             g.appendChild(makeSearchButtons(it.name));
@@ -2761,12 +2762,12 @@ const applyLocalFix = async (it) => {
         try {
             const d = window.__mplScanDebug || {};
             const g = d.graphs != null ? d.graphs : mplAllGraphs().length;
-            return "　·　扫描：图 " + g + " / 引用 " + (refCount || 0) + " / 命中缺失 " + allItems.length;
+            return mplT("　·　扫描：图 ") + g + mplT(" / 引用 ") + (refCount || 0) + mplT(" / 命中缺失 ") + allItems.length;
         } catch (e) { return ""; }
     };
 
     const scan = async () => {
-        subEl.textContent = "正在扫描画布…";
+        subEl.textContent = mplT("正在扫描画布…");
         list.innerHTML = "";
         refresh.disabled = true;
         // 先把 loras 清单拉到（cookie 里有缓存时 0 次请求）：WeiLin 堆里只留裸名时要靠它还原真实路径
@@ -2875,17 +2876,17 @@ const applyLocalFix = async (it) => {
             });
             if (added) {
                 allItems = [...groups.values()].sort(sortItems);
-                officialNote = "（其中 " + added + " 个是画布扫描没算到、从 ComfyUI 官方缺失清单补进来的，同样可一键修复）";
+                officialNote = mplT("（其中 ") + added + mplT(" 个是画布扫描没算到、从 ComfyUI 官方缺失清单补进来的，同样可一键修复）");
             }
             window.__mplScanDebug.officialMissing = cands.length;
             window.__mplScanDebug.officialAdded = added;
         } catch (e) { console.warn("[MA Loader] 官方缺失清单核对失败:", e); }
         const scopeNote = scanAll
-            ? "全部扫描：未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型也算进来了；候选仍按底模家族筛选（XL/光辉同系）"
-            : "只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）";
+            ? mplT("全部扫描：未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型也算进来了；候选仍按底模家族筛选（XL/光辉同系）")
+            : mplT("只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）");
         subEl.textContent = allItems.length
-            ? "画布上缺 " + allItems.length + " 个模型（" + scopeNote + "）。每个只给 1 条候选。" + officialNote + mplScanStatText(refs.length)
-            : "画布上没有缺失的模型 🎉（本次扫到 " + refs.length + " 个模型引用；若你确认还缺，点「重新扫描」或按 Ctrl+F5 再试）" + mplScanStatText(refs.length);
+            ? mplT("画布上缺 ") + allItems.length + mplT(" 个模型（") + scopeNote + mplT("）。每个只给 1 条候选。") + officialNote + mplScanStatText(refs.length)
+            : mplT("画布上没有缺失的模型 🎉（本次扫到 ") + refs.length + mplT(" 个模型引用；若你确认还缺，点「重新扫描」或按 Ctrl+F5 再试）") + mplScanStatText(refs.length);
         refresh.disabled = false;
         renderTabs();
         renderList();
@@ -2967,11 +2968,11 @@ function mplOpenTopbarMenu(anchor) {
         return row;
     };
 
-    item("layers", "基础模型", "Checkpoint / Diffusion 清单与信息", "#8fa6ff", () => mplShowBaseModelsPage());
-    item("grid", "LoRA 模型", "浏览、添加或替换 LoRA", "#8fe3d2", () => mplOpenTopbarLoraModal());
-    item("paste", "LORA串导入", "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", "#c6a9ff", () => mplOpenTopbarLoraString());
-    item("warn", "模型缺失补全", "扫画布上真正在用的加载器，逐个给下载候选", "#ffd479", () => mplOpenMissingModelsPanel());
-    item("settings", "其他设置", "画廊、筛选与视图开关", "#9aa3b2", () => mplShowManagerSettings());
+    item("layers", mplT("基础模型"), mplT("Checkpoint / Diffusion 清单与信息"), "#8fa6ff", () => mplShowBaseModelsPage());
+    item("grid", mplT("LoRA 模型"), mplT("浏览、添加或替换 LoRA"), "#8fe3d2", () => mplOpenTopbarLoraModal());
+    item("paste", mplT("LORA串导入"), mplT("粘贴 <lora:名称:M:C> 串，或拖入图片/工作流"), "#c6a9ff", () => mplOpenTopbarLoraString());
+    item("warn", mplT("模型缺失补全"), mplT("扫画布上真正在用的加载器，逐个给下载候选"), "#ffd479", () => mplOpenMissingModelsPanel());
+    item("settings", mplT("其他设置"), mplT("画廊、筛选与视图开关"), "#9aa3b2", () => mplShowManagerSettings());
 
     document.body.appendChild(menu);
     _mplTopbarMenu = menu;
@@ -3013,11 +3014,11 @@ function mplFloatToggle(kind, open) {
     el.remove();
 }
 const MPL_FLOAT_ITEMS = [
-    { icon: "layers", title: "基础模型", desc: "Checkpoint / Diffusion 清单与信息", color: "#8fa6ff", run: () => mplFloatToggle("base", () => mplShowBaseModelsPage()) },
-    { icon: "grid", title: "LoRA 模型", desc: "浏览、添加或替换 LoRA", color: "#8fe3d2", run: () => mplFloatToggle("lora", () => mplOpenTopbarLoraModal()) },
-    { icon: "paste", title: "LORA串导入", desc: "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流", color: "#c6a9ff", run: () => mplFloatToggle("string", () => mplOpenTopbarLoraString()) },
-    { icon: "warn", title: "模型缺失补全", desc: "扫画布上真正在用的加载器，逐个给下载候选", color: "#ffd479", run: () => mplFloatToggle("missing", () => mplOpenMissingModelsPanel()) },
-    { icon: "settings", title: "其他设置", desc: "画廊、筛选与视图开关", color: "#9aa3b2", run: () => mplFloatToggle("settings", () => mplShowManagerSettings()) },
+    { icon: "layers", title: mplT("基础模型"), desc: mplT("Checkpoint / Diffusion 清单与信息"), color: "#8fa6ff", run: () => mplFloatToggle("base", () => mplShowBaseModelsPage()) },
+    { icon: "grid", title: mplT("LoRA 模型"), desc: mplT("浏览、添加或替换 LoRA"), color: "#8fe3d2", run: () => mplFloatToggle("lora", () => mplOpenTopbarLoraModal()) },
+    { icon: "paste", title: mplT("LORA串导入"), desc: mplT("粘贴 <lora:名称:M:C> 串，或拖入图片/工作流"), color: "#c6a9ff", run: () => mplFloatToggle("string", () => mplOpenTopbarLoraString()) },
+    { icon: "warn", title: mplT("模型缺失补全"), desc: mplT("扫画布上真正在用的加载器，逐个给下载候选"), color: "#ffd479", run: () => mplFloatToggle("missing", () => mplOpenMissingModelsPanel()) },
+    { icon: "settings", title: mplT("其他设置"), desc: mplT("画廊、筛选与视图开关"), color: "#9aa3b2", run: () => mplFloatToggle("settings", () => mplShowManagerSettings()) },
 ];
 function mplFloatPanelEnabled() {
     try {
@@ -3132,7 +3133,7 @@ function mplMountFloatingPanel() {
         + '<path d="M9.1 2.4 L6.7 6 L9.1 9.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
         + '</svg>';
     const paintToggle = () => {
-        toggle.title = collapsed ? "展开面板" : "折叠面板（只留图标）";
+        toggle.title = collapsed ? mplT("展开面板") : mplT("折叠面板（只留图标）");
         toggle.setAttribute("aria-expanded", String(!collapsed));
     };
     paintToggle();
@@ -3149,7 +3150,7 @@ function mplMountFloatingPanel() {
     };
     const headTitle = document.createElement("span");
     headTitle.className = "mpl-fp-title";
-    headTitle.textContent = "MA 工具";
+    headTitle.textContent = mplT("MA 工具");
     head.appendChild(toggle);
     head.appendChild(headTitle);
 
@@ -3278,7 +3279,7 @@ function mplShowManagerSettings() {
     iconBox.innerHTML = mplIcon("settings", 16);
     iconBox.style.cssText = "display:inline-flex;color:#8fa6ff;";
     const title = document.createElement("div");
-    title.textContent = "其他设置";
+    title.textContent = mplT("其他设置");
     title.style.cssText = "flex:1;font-size:14px;font-weight:600;";
     const closeX = document.createElement("button");
     closeX.type = "button";
@@ -3294,7 +3295,7 @@ function mplShowManagerSettings() {
 
     // 画廊这一项的生效说明：只跟着画廊走（另一项是即时的，不需要这段文字）
     const note = document.createElement("div");
-    note.textContent = "修改后需要重启 ComfyUI 才会生效。";
+    note.textContent = mplT("修改后需要重启 ComfyUI 才会生效。");
     note.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;margin-top:-6px;";
 
     const row = document.createElement("div");
@@ -3302,10 +3303,10 @@ function mplShowManagerSettings() {
     const left = document.createElement("div");
     left.style.cssText = "flex:1;min-width:0;";
     const rowTitle = document.createElement("div");
-    rowTitle.textContent = "启用画廊";
+    rowTitle.textContent = mplT("启用画廊");
     rowTitle.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
     const rowDesc = document.createElement("div");
-    rowDesc.textContent = "开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。";
+    rowDesc.textContent = mplT("开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。");
     rowDesc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
     left.appendChild(rowTitle);
     left.appendChild(rowDesc);
@@ -3326,7 +3327,7 @@ function mplShowManagerSettings() {
         enabled = !enabled;
         mplSetGalleryEnabled(enabled);
         paintSwitch();
-        note.textContent = "已保存。重启 ComfyUI 后生效。";
+        note.textContent = mplT("已保存。重启 ComfyUI 后生效。");
         note.style.color = "#ffd166";
     };
     row.appendChild(left);
@@ -3340,10 +3341,10 @@ function mplShowManagerSettings() {
     const left2 = document.createElement("div");
     left2.style.cssText = "flex:1;min-width:0;";
     const row2Title = document.createElement("div");
-    row2Title.textContent = "显示悬浮面板";
+    row2Title.textContent = mplT("显示悬浮面板");
     row2Title.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
     const row2Desc = document.createElement("div");
-    row2Desc.textContent = "画布上常驻一个悬浮工具栏（基础模型 / LoRA 模型 / LORA串导入 / 模型缺失补全 / 其他设置）。拖头部可移动位置，点左上角箭头可折叠成图标条。关掉后只保留顶栏 M 菜单入口。";
+    row2Desc.textContent = mplT("画布上常驻一个悬浮工具栏（基础模型 / LoRA 模型 / LORA串导入 / 模型缺失补全 / 其他设置）。拖头部可移动位置，点左上角箭头可折叠成图标条。关掉后只保留顶栏 M 菜单入口。");
     row2Desc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
     left2.appendChild(row2Title);
     left2.appendChild(row2Desc);
@@ -3373,7 +3374,7 @@ function mplShowManagerSettings() {
     foot.style.cssText = "display:flex;justify-content:flex-end;padding:10px 16px;border-top:1px solid #3b3c46;";
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
-    closeBtn.textContent = "关闭";
+    closeBtn.textContent = mplT("关闭");
     closeBtn.style.cssText = "padding:7px 16px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#c8cad6;font-size:12.5px;cursor:pointer;";
     closeBtn.onclick = async () => {
         // 关窗前把「本地匹配」攒下的改动一次性收尾（只保存一次）；有失败项就不落盘
@@ -3663,11 +3664,11 @@ function mplBaseCopyText(text) {
         ta.style.cssText = "position:fixed;left:-9999px;top:0;";
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand("copy"); mplFlash("已复制"); } catch (e) { mplFlash("复制失败"); }
+        try { document.execCommand("copy"); mplFlash(mplT("已复制")); } catch (e) { mplFlash(mplT("复制失败")); }
         ta.remove();
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(value).then(() => mplFlash("已复制"), fallback);
+        navigator.clipboard.writeText(value).then(() => mplFlash(mplT("已复制")), fallback);
     } else fallback();
 }
 
@@ -3690,9 +3691,9 @@ async function mplRevealBaseModel(path) {
         });
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data && data.status === "success") return;
-        mplFlash("打开失败：" + ((data && data.message) || ("HTTP " + resp.status)), 3600);
+        mplFlash(mplT("打开失败：") + ((data && data.message) || ("HTTP " + resp.status)), 3600);
     } catch (error) {
-        mplFlash("打开失败：" + (error && error.message ? error.message : error), 3600);
+        mplFlash(mplT("打开失败：") + (error && error.message ? error.message : error), 3600);
     }
 }
 
@@ -3713,12 +3714,12 @@ function mplBaseContextMenu(item, ev) {
         menu.appendChild(row);
         return row;
     };
-    mk("爬取信息", () => mplFetchBaseInfoOne(item));
-    mk(item.preview_path ? "替换封面（本地图片）" : "上传封面（本地图片）", () => mplPickBasePreview(item));
+    mk(mplT("爬取信息"), () => mplFetchBaseInfoOne(item));
+    mk(item.preview_path ? mplT("替换封面（本地图片）") : mplT("上传封面（本地图片）"), () => mplPickBasePreview(item));
     const civitaiUrl = mplBaseCivitaiUrl(item);
-    mk("在 Civitai 查看", () => { window.open(civitaiUrl, "_blank", "noopener"); }, !civitaiUrl);
-    mk("打开所在文件夹", () => mplRevealBaseModel(item.file_path));
-    mk("复制文件路径", () => mplBaseCopyText(item.file_path || ""));
+    mk(mplT("在 Civitai 查看"), () => { window.open(civitaiUrl, "_blank", "noopener"); }, !civitaiUrl);
+    mk(mplT("打开所在文件夹"), () => mplRevealBaseModel(item.file_path));
+    mk(mplT("复制文件路径"), () => mplBaseCopyText(item.file_path || ""));
 
     document.body.appendChild(menu);
     const rect = menu.getBoundingClientRect();
@@ -3740,26 +3741,26 @@ function mplBaseContextMenu(item, ev) {
 // 单条爬取：抓完顺手刷新卡片，免得还要手动点「刷新」
 async function mplFetchBaseInfoOne(item) {
     if (!item || !item.file_path) return;
-    const tip = mplFlash("正在爬取： " + (item.file_name || ""), 60000);
+    const tip = mplFlash(mplT("正在爬取： ") + (item.file_name || ""), 60000);
     try {
         const res = await mplFetchBaseInfoBatch([item.file_path]);
         const r = res.results[item.file_path];
         tip.remove();
         if (r && r.success) {
-            mplFlash("已获取：" + (r.model_name || "") + (r.matched_by === "search" ? "（按名字匹配，请核对）" : ""), 3600);
+            mplFlash(mplT("已获取：") + (r.model_name || "") + (r.matched_by === "search" ? mplT("（按名字匹配，请核对）") : ""), 3600);
             mplThumbDropNulls();
             mplNotifyPreviewUpdated(item.file_path);
             await mplLoadBaseList(true);
             if (!mplBasePathValid(MPL_BASE_PAGE.path)) MPL_BASE_PAGE.path = [];
             mplRenderBasePage();
         } else {
-            mplFlash("没找到：" + ((r && r.error) || "Civitai 上没有这个模型"), 4600);
+            mplFlash(mplT("没找到：") + ((r && r.error) || mplT("Civitai 上没有这个模型")), 4600);
             await mplLoadBaseList(true);
             mplRenderBasePage();
         }
     } catch (error) {
         tip.remove();
-        mplFlash("爬取失败：" + (error && error.message ? error.message : error), 4000);
+        mplFlash(mplT("爬取失败：") + (error && error.message ? error.message : error), 4000);
     }
 }
 
@@ -3767,7 +3768,7 @@ async function mplFetchBaseInfoOne(item) {
 async function mplUploadBasePreviewFile(item, file) {
     if (!item || !item.file_path || !file) return null;
     if (!/^image\//i.test(file.type || "")) {
-        void mplAlert("请选择图片文件");
+        void mplAlert(mplT("请选择图片文件"));
         return null;
     }
     const buf = await file.arrayBuffer();
@@ -3799,9 +3800,9 @@ function mplPickBasePreview(item) {
         if (!f) return;
         try {
             await mplUploadBasePreviewFile(item, f);
-            mplFlash("封面已更新", 2400);
+            mplFlash(mplT("封面已更新"), 2400);
         } catch (e) {
-            void mplAlert("上传封面失败: " + (e && e.message ? e.message : e));
+            void mplAlert(mplT("上传封面失败: ") + (e && e.message ? e.message : e));
         }
     };
     input.click();
@@ -3818,7 +3819,7 @@ function mplShowBaseModelInfo(item) {
     const titleEl = document.createElement("div");
     // 有 Civitai 信息就显示模型页标题名，没有就退回文件名
     const civitaiTitle = item.civitai_name || (item.from_civitai ? (item.model_name || "") : "");
-    const titleText = (civitaiTitle && civitaiTitle !== item.file_name) ? civitaiTitle : (item.file_name || item.model_name || "基础模型");
+    const titleText = (civitaiTitle && civitaiTitle !== item.file_name) ? civitaiTitle : (item.file_name || item.model_name || mplT("基础模型"));
     titleEl.textContent = titleText;
     titleEl.title = titleText;
     titleEl.style.cssText = "flex:1;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
@@ -3837,8 +3838,8 @@ function mplShowBaseModelInfo(item) {
     // 左：预览图，比例对齐 LoRA 窗口；没有图时这里就是上传入口（和「添加/替换 LoRA」一样）
     const imgWrap = document.createElement("div");
     imgWrap.style.cssText = "flex:0 0 186px;height:186px;background:#111;border-radius:10px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#7f8496;font-size:12px;border:1px dashed #43454f;position:relative;cursor:pointer;text-align:center;white-space:pre-line;line-height:1.7;";
-    imgWrap.title = "点击选择图片，或把图片拖到这里上传封面";
-    const emptyHint = () => { imgWrap.textContent = item.preview_path ? "点击或拖入图片\n替换封面" : "点击或拖入图片\n上传封面"; };
+    imgWrap.title = mplT("点击选择图片，或把图片拖到这里上传封面");
+    const emptyHint = () => { imgWrap.textContent = item.preview_path ? mplT("点击或拖入图片\n替换封面") : mplT("点击或拖入图片\n上传封面"); };
     const paintPreview = () => {
         const path = mplBasePreviewPath(item);
         if (!path) { emptyHint(); return; }
@@ -3860,17 +3861,17 @@ function mplShowBaseModelInfo(item) {
     const uploadBasePreview = async (file) => {
         if (!file) return;
         if (!/^image\//i.test(file.type || "")) {
-            void mplAlert("请选择图片文件");
+            void mplAlert(mplT("请选择图片文件"));
             return;
         }
-        imgWrap.textContent = "上传中…";
+        imgWrap.textContent = mplT("上传中…");
         try {
             await mplUploadBasePreviewFile(item, file);
             paintPreview();
-            mplFlash("封面已更新", 2400);
+            mplFlash(mplT("封面已更新"), 2400);
         } catch (e) {
             emptyHint();
-            void mplAlert("上传封面失败: " + (e && e.message ? e.message : e));
+            void mplAlert(mplT("上传封面失败: ") + (e && e.message ? e.message : e));
         }
     };
     imgWrap.onclick = () => baseFileInput.click();
@@ -3921,12 +3922,12 @@ function mplShowBaseModelInfo(item) {
         const baseStyle = "flex:0 0 30px;height:30px;display:flex;align-items:center;justify-content:center;background:#2c2e38;border:1px solid #3b3c46;border-radius:7px;color:#9aa0b2;cursor:pointer;";
         if (action === "reveal") {
             cp.innerHTML = mplIcon("folder", 14);
-            cp.title = "在资源管理器中打开并选中该模型";
+            cp.title = mplT("在资源管理器中打开并选中该模型");
             cp.style.cssText = baseStyle;
             cp.onclick = () => mplRevealBaseModel(item.file_path);
         } else {
             cp.innerHTML = mplIcon("copy", 14);
-            cp.title = "复制";
+            cp.title = mplT("复制");
             cp.style.cssText = baseStyle;
             cp.onclick = () => mplBaseCopyText(text);
         }
@@ -3935,20 +3936,20 @@ function mplShowBaseModelInfo(item) {
         r.appendChild(cp);
         fields.appendChild(r);
     };
-    row("文件名", item.file_name);
-    row("位置", item.file_path ? item.file_path.replace(/[/\\][^/\\]+$/, "") + "/" : (item.folder || ""), "reveal");
-    row("基础模型", item.base_model || "未知");
+    row(mplT("文件名"), item.file_name);
+    row(mplT("位置"), item.file_path ? item.file_path.replace(/[/\\][^/\\]+$/, "") + "/" : (item.folder || ""), "reveal");
+    row(mplT("基础模型"), item.base_model || mplT("未知"));
 
     // 备注：可编辑，失焦或回车即保存（写进 sidecar 的 notes，并推给 LoRA Manager）
     const notesRow = document.createElement("div");
     notesRow.style.cssText = "display:flex;align-items:center;gap:10px;";
     const notesLabel = document.createElement("span");
-    notesLabel.textContent = "备注";
+    notesLabel.textContent = mplT("备注");
     notesLabel.style.cssText = "flex:0 0 62px;color:#8b8d9b;";
     const notesInput = document.createElement("textarea");
     notesInput.value = item.notes || "";
     notesInput.rows = 2;
-    notesInput.placeholder = "点击填写备注，会写进 sidecar，LoRA Manager 同步";
+    notesInput.placeholder = mplT("点击填写备注，会写进 sidecar，LoRA Manager 同步");
     notesInput.style.cssText = "flex:1;min-width:0;resize:vertical;padding:7px 10px;background:#252730;border:1px solid #4a4d5c;border-radius:8px;color:#e6e8f0;font-size:12.5px;font-family:inherit;line-height:1.5;outline:none;";
     notesInput.onfocus = () => { notesInput.style.borderColor = "#2f6fe4"; };
     let notesSaved = item.notes || "";
@@ -3971,14 +3972,14 @@ function mplShowBaseModelInfo(item) {
                 notesSaved = value;
                 item.notes = value;
                 notesInput.style.borderColor = "#4a4d5c";
-                mplFlash(data.lm_sync ? "备注已保存（LoRA Manager 已同步）" : "备注已保存");
+                mplFlash(data.lm_sync ? mplT("备注已保存（LoRA Manager 已同步）") : mplT("备注已保存"));
             } else {
                 notesInput.style.borderColor = "#c9a26b";
-                mplFlash("备注保存失败：" + ((data && data.error) || ("HTTP " + resp.status)), 4000);
+                mplFlash(mplT("备注保存失败：") + ((data && data.error) || ("HTTP " + resp.status)), 4000);
             }
         } catch (error) {
             notesInput.style.borderColor = "#c9a26b";
-            mplFlash("备注保存失败：" + (error && error.message ? error.message : error), 4000);
+            mplFlash(mplT("备注保存失败：") + (error && error.message ? error.message : error), 4000);
         } finally {
             notesBusy = false;
         }
@@ -3994,15 +3995,15 @@ function mplShowBaseModelInfo(item) {
     const stateNote = document.createElement("div");
     stateNote.style.cssText = "margin-top:2px;color:#6f7482;font-size:11.5px;line-height:1.6;";
     if (item.unmatched || item.skip_civitai) {
-        stateNote.textContent = "Civitai 上没有这个模型（hash 和按名搜索都没找到，多半不是 C 站发布的）。已记录，批量下载时会跳过它。";
+        stateNote.textContent = mplT("Civitai 上没有这个模型（hash 和按名搜索都没找到，多半不是 C 站发布的）。已记录，批量下载时会跳过它。");
         stateNote.style.color = "#7d818f";
     } else if (item.matched_by === "search") {
-        stateNote.textContent = "文件 hash 在 Civitai 上找不到（这个文件被再量化/合并过），信息是按文件名匹配同名模型页得来的，请核对一眼。";
+        stateNote.textContent = mplT("文件 hash 在 Civitai 上找不到（这个文件被再量化/合并过），信息是按文件名匹配同名模型页得来的，请核对一眼。");
         stateNote.style.color = "#8fb2e0";
     } else {
         stateNote.textContent = item.from_civitai
-            ? "信息来自 Civitai，已写入同名 sidecar（与 Lora Manager 通用）。"
-            : "还没有 Civitai 信息，点右下角「爬取信息」下载。";
+            ? mplT("信息来自 Civitai，已写入同名 sidecar（与 Lora Manager 通用）。")
+            : mplT("还没有 Civitai 信息，点右下角「爬取信息」下载。");
     }
     fields.appendChild(stateNote);
 
@@ -4015,50 +4016,50 @@ function mplShowBaseModelInfo(item) {
     foot.style.cssText = "display:flex;align-items:center;gap:9px;padding:12px 18px;border-top:1px solid #3b3c46;background:#1b1c23;";
     const civitaiBtn = document.createElement("button");
     civitaiBtn.type = "button";
-    civitaiBtn.textContent = "在 Civitai 查看";
+    civitaiBtn.textContent = mplT("在 Civitai 查看");
     civitaiBtn.style.cssText = "padding:8px 16px;background:#242630;border:1px solid #3b3c46;border-radius:8px;color:#cdd0dc;font-size:12.5px;cursor:pointer;";
     const civitaiUrl = mplBaseCivitaiUrl(item);
     civitaiBtn.onclick = () => {
-        if (!civitaiUrl) { mplFlash("这个模型还没有 Civitai 信息"); return; }
+        if (!civitaiUrl) { mplFlash(mplT("这个模型还没有 Civitai 信息")); return; }
         window.open(civitaiUrl, "_blank", "noopener");
     };
     if (!civitaiUrl) {
         civitaiBtn.disabled = true;
         civitaiBtn.style.opacity = "0.45";
         civitaiBtn.style.cursor = "default";
-        civitaiBtn.title = "还没有 Civitai 信息";
+        civitaiBtn.title = mplT("还没有 Civitai 信息");
     }
     const spacer = document.createElement("div");
     spacer.style.cssText = "flex:1;";
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
-    cancelBtn.textContent = "取消";
+    cancelBtn.textContent = mplT("取消");
     cancelBtn.style.cssText = "padding:8px 20px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#cdd0dc;font-size:12.5px;cursor:pointer;";
     cancelBtn.onclick = () => overlay.remove();
     const dlBtn = document.createElement("button");
     dlBtn.type = "button";
-    dlBtn.textContent = item.from_civitai ? "重新爬取信息" : "爬取信息";
+    dlBtn.textContent = item.from_civitai ? mplT("重新爬取信息") : mplT("爬取信息");
     dlBtn.style.cssText = "padding:8px 20px;background:#2f6fe4;border:1px solid #3b7ff0;border-radius:8px;color:#fff;font-size:12.5px;cursor:pointer;font-weight:600;";
     dlBtn.onclick = async () => {
         if (!item.file_path) return;
         const label = dlBtn.textContent;
         dlBtn.disabled = true;
         dlBtn.style.opacity = "0.7";
-        dlBtn.textContent = "爬取中…";
+        dlBtn.textContent = mplT("爬取中…");
         try {
             const { ok, results } = await mplFetchBaseInfoBatch([item.file_path]);
             const entry = results[item.file_path] || {};
             if (ok) {
-                mplFlash("信息已写入 sidecar");
+                mplFlash(mplT("信息已写入 sidecar"));
                 mplNotifyPreviewUpdated(item.file_path);
                 await mplLoadBaseList(true);
                 if (MPL_BASE_PAGE.dialog) mplRenderBasePage();
                 overlay.remove();
             } else {
-                mplFlash("下载失败：" + (entry.error || "没有拿到 Civitai 信息"), 4000);
+                mplFlash(mplT("下载失败：") + (entry.error || mplT("没有拿到 Civitai 信息")), 4000);
             }
         } catch (error) {
-            mplFlash("下载失败：" + (error && error.message ? error.message : error), 4000);
+            mplFlash(mplT("下载失败：") + (error && error.message ? error.message : error), 4000);
         } finally {
             dlBtn.disabled = false;
             dlBtn.style.opacity = "";
@@ -4103,7 +4104,7 @@ function mplRenderBasePage() {
             s.style.cssText = "color:#5c6070;font-size:11px;";
             pathBox.appendChild(s);
         };
-        chip("🏠 根目录", () => { st.path = []; mplRenderBasePage(); }, st.path.length === 0);
+        chip(mplT("🏠 根目录"), () => { st.path = []; mplRenderBasePage(); }, st.path.length === 0);
         st.path.forEach((name, index) => {
             sep();
             chip(name, () => { st.path = st.path.slice(0, index + 1); mplRenderBasePage(); }, index === st.path.length - 1);
@@ -4112,7 +4113,7 @@ function mplRenderBasePage() {
 
     const countEl = st.dialog.querySelector(".mpl-base-count");
     if (countEl) {
-        countEl.textContent = filter ? "" : `本层 ${(folder.files || []).length} 个模型 · ${Object.keys(folder.folders || {}).length} 个文件夹`;
+        countEl.textContent = filter ? "" : mplTF`本层 ${(folder.files || []).length} 个模型 · ${Object.keys(folder.folders || {}).length} 个文件夹`;
     }
 
     if (st.observer) st.observer.disconnect();
@@ -4135,10 +4136,10 @@ function mplRenderBasePage() {
 
     if (filter) {
         const hits = mplBaseSortKeys(allKeys() || []);
-        if (countEl) countEl.textContent = hits.length ? `找到 ${hits.length} 个模型` : "没有匹配的基础模型";
+        if (countEl) countEl.textContent = hits.length ? mplTF`找到 ${hits.length} 个模型` : mplT("没有匹配的基础模型");
         if (!hits.length) {
             const empty = document.createElement("div");
-            empty.textContent = "没有匹配的基础模型";
+            empty.textContent = mplT("没有匹配的基础模型");
             empty.style.cssText = "grid-column:1/-1;color:#6f7482;font-size:12.5px;padding:24px 0;text-align:center;";
             st.grid.appendChild(empty);
         }
@@ -4183,7 +4184,7 @@ function mplUpdateBaseDownloadLabel() {
         if (it.unmatched || it.skip_civitai) return;
         if (!it.from_civitai || !it.preview_path) missing++;
     });
-    st.dlBtn.textContent = missing ? `下载信息 (${missing})` : "下载信息";
+    st.dlBtn.textContent = missing ? mplTF`下载信息 (${missing})` : mplT("下载信息");
 }
 
 function mplFlash(text, ms) {
@@ -4230,7 +4231,7 @@ function mplShowBaseModelsPage() {
     icon.innerHTML = mplIcon("layers", 16);
     icon.style.cssText = "display:inline-flex;color:#8fa6ff;";
     const title = document.createElement("div");
-    title.textContent = "基础模型";
+    title.textContent = mplT("基础模型");
     title.style.cssText = "font-size:14px;font-weight:600;";
     const countEl = document.createElement("div");
     countEl.className = "mpl-base-count";
@@ -4250,7 +4251,7 @@ function mplShowBaseModelsPage() {
     const btnStyle = "padding:6px 10px;background:#2c2e38;border:1px solid #3b3c46;border-radius:8px;color:#c8cad6;font-size:12px;cursor:pointer;";
     const sortSelect = document.createElement("select");
     sortSelect.style.cssText = btnStyle;
-    [["name", "按名称"], ["time", "按修改时间"]].forEach(([v, t]) => {
+    [["name", mplT("按名称")], ["time", mplT("按修改时间")]].forEach(([v, t]) => {
         const o = document.createElement("option");
         o.value = v; o.textContent = t;
         if (st.sortMode === v) o.selected = true;
@@ -4260,16 +4261,16 @@ function mplShowBaseModelsPage() {
     const dirBtn = document.createElement("button");
     dirBtn.type = "button";
     dirBtn.style.cssText = btnStyle;
-    dirBtn.textContent = st.sortDir === "desc" ? "↓ 倒序" : "↑ 正序";
+    dirBtn.textContent = st.sortDir === "desc" ? mplT("↓ 倒序") : mplT("↑ 正序");
     dirBtn.onclick = () => {
         st.sortDir = st.sortDir === "desc" ? "asc" : "desc";
-        dirBtn.textContent = st.sortDir === "desc" ? "↓ 倒序" : "↑ 正序";
+        dirBtn.textContent = st.sortDir === "desc" ? mplT("↓ 倒序") : mplT("↑ 正序");
         mplRenderBasePage();
     };
     const refreshBtn = document.createElement("button");
     refreshBtn.type = "button";
     refreshBtn.style.cssText = btnStyle;
-    refreshBtn.textContent = "刷新";
+    refreshBtn.textContent = mplT("刷新");
     refreshBtn.onclick = async () => {
         refreshBtn.disabled = true;
         await mplLoadBaseList(true);
@@ -4286,14 +4287,14 @@ function mplShowBaseModelsPage() {
     const searchInput = document.createElement("input");
     searchInput.className = "mpl-base-search";
     searchInput.type = "search";
-    searchInput.placeholder = "🔍 搜索基础模型（含子目录）...";
+    searchInput.placeholder = mplT("🔍 搜索基础模型（含子目录）...");
     searchInput.style.cssText = "flex:1;min-width:200px;padding:6px 10px;background:#252730;border:1px solid #3b3c46;border-radius:8px;color:#e8e8ee;font-size:12px;outline:none;";
     searchInput.oninput = () => mplRenderBasePage();
     const dlBtn = document.createElement("button");
     dlBtn.type = "button";
     dlBtn.style.cssText = btnStyle;
-    dlBtn.textContent = "下载信息";
-    dlBtn.title = "为所有缺少 Civitai 信息的模型下载信息与预览（含全部子目录）";
+    dlBtn.textContent = mplT("下载信息");
+    dlBtn.title = mplT("为所有缺少 Civitai 信息的模型下载信息与预览（含全部子目录）");
     dlBtn.onclick = async () => {
         // 全部库内缺失项，不只是当前目录
         const targets = [];
@@ -4304,7 +4305,7 @@ function mplShowBaseModelsPage() {
             if (!it.from_civitai || !it.preview_path) targets.push(it.file_path);
         });
         if (!targets.length) {
-            mplFlash("所有基础模型的信息都已齐全");
+            mplFlash(mplT("所有基础模型的信息都已齐全"));
             return;
         }
         dlBtn.disabled = true;
@@ -4316,12 +4317,12 @@ function mplShowBaseModelsPage() {
         try {
             for (let i = 0; i < targets.length; i += CHUNK) {
                 const slice = targets.slice(i, i + CHUNK);
-                dlBtn.textContent = `下载中… ${i}/${targets.length}`;
+                dlBtn.textContent = mplTF`下载中… ${i}/${targets.length}`;
                 const res = await mplFetchBaseInfoBatch(slice);
                 ok += res.ok;
                 fail += res.fail;
                 // 每批结束就刷新进度提示，长任务不至于像卡死
-                dlBtn.textContent = `下载中… ${Math.min(i + CHUNK, targets.length)}/${targets.length}`;
+                dlBtn.textContent = mplTF`下载中… ${Math.min(i + CHUNK, targets.length)}/${targets.length}`;
             }
             mplFlash(`下载完成：成功 ${ok}，失败 ${fail}`, 3600);
             mplNotifyPreviewUpdated(targets);
@@ -4330,7 +4331,7 @@ function mplShowBaseModelsPage() {
             st.loaded = true;
             mplRenderBasePage();
         } catch (error) {
-            mplFlash("下载中断：" + (error && error.message ? error.message : error) + `（已完成 ${ok} 个）`, 4200);
+            mplFlash(mplT("下载中断：") + (error && error.message ? error.message : error) + `（已完成 ${ok} 个）`, 4200);
             try { await mplLoadBaseList(true); mplRenderBasePage(); } catch (e2) {}
         } finally {
             dlBtn.disabled = false;
@@ -4408,8 +4409,8 @@ function mplMountTopbarButton() {
     const btn = document.createElement("button");
     btn.id = "mpl-topbar-btn";
     btn.type = "button";
-    btn.title = "MA LoRA 管理器：添加 / 替换 LoRA";
-    btn.setAttribute("aria-label", "MA LoRA 管理器");
+    btn.title = mplT("MA LoRA 管理器：添加 / 替换 LoRA");
+    btn.setAttribute("aria-label", mplT("MA LoRA 管理器"));
     btn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:34px;height:32px;padding:0;border:none;border-radius:8px;background:transparent;color:inherit;cursor:pointer;transition:background .15s,transform .15s;";
     btn.onmouseenter = () => { btn.style.background = "rgba(108,140,255,0.18)"; btn.style.transform = "translateY(-1px)"; };
     btn.onmouseleave = () => { btn.style.background = "transparent"; btn.style.transform = ""; };
@@ -4429,7 +4430,7 @@ function mplColorModeSwitch(parent, initial, onChange) {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;align-items:center;gap:6px;margin-bottom:10px;";
     const lab = document.createElement("span");
-    lab.textContent = "颜色来源";
+    lab.textContent = mplT("颜色来源");
     lab.style.cssText = "font-size:12px;color:#a9adc0;min-width:100px;";
     row.appendChild(lab);
     const mk = (key, text, tip) => {
@@ -4445,8 +4446,8 @@ function mplColorModeSwitch(parent, initial, onChange) {
         row.appendChild(b);
         return b;
     };
-    const bGlobal = mk("global", "跟随全局", "改动全局默认颜色时，本条会一起变化");
-    const bCustom = mk("custom", "独立固定", "本条使用自己的颜色，不受全局改动影响");
+    const bGlobal = mk("global", mplT("跟随全局"), mplT("改动全局默认颜色时，本条会一起变化"));
+    const bCustom = mk("custom", mplT("独立固定"), mplT("本条使用自己的颜色，不受全局改动影响"));
     function paint() {
         const follow = mode === "global";
         bGlobal.style.background = follow ? "#6c8cff" : "#2c2e38";
@@ -4545,10 +4546,10 @@ function mplUpdateClipBadgeUI(el, l) {
     el.dataset.mode = follow ? "follow" : "custom";
     const baseStyle = "flex:0 0 56px;width:56px;min-width:56px;height:20px;box-sizing:border-box;padding:2px 4px;border-radius:4px;text-align:center;font:11px Consolas,monospace;line-height:14px;cursor:pointer;";
     if (follow) {
-        el.title = `CLIP 权重 ${cw.toFixed(2)}（跟随模型权重）\n右键切换为自定义`;
+        el.title = mplTF`CLIP 权重 ${cw.toFixed(2)}（跟随模型权重）\n右键切换为自定义`;
         el.style.cssText = baseStyle + "border:1px solid #4b3f6b;background:#2a2440;color:#c6a9ff;";
     } else {
-        el.title = `CLIP 权重 ${cw.toFixed(2)}（自定义）\n左键修改 / 右键恢复跟随模型权重`;
+        el.title = mplTF`CLIP 权重 ${cw.toFixed(2)}（自定义）\n左键修改 / 右键恢复跟随模型权重`;
         el.style.cssText = baseStyle + "border:1px solid #3aa6a1;background:#173a3a;color:#8fe3d2;";
     }
 }
@@ -5860,8 +5861,8 @@ function mplDialog(opts = {}) {
         message = "",
         defaultValue = null,
         placeholder = "",
-        okText = "确定",
-        cancelText = "取消",
+        okText = mplT("确定"),
+        cancelText = mplT("取消"),
         danger = false,
         withInput = true,
     } = opts;
@@ -5961,12 +5962,12 @@ function mplAsk(title, defaultValue = "", opts = {}) {
 }
 // 返回 true / false
 function mplConfirm(message, opts = {}) {
-    return mplDialog(Object.assign({ title: "请确认", message, withInput: false, okText: "确定" }, opts))
+    return mplDialog(Object.assign({ title: mplT("请确认"), message, withInput: false, okText: mplT("确定") }, opts))
         .then(v => v !== null);
 }
 // 只提示，不返回值
-function mplAlert(message, title = "提示") {
-    return mplDialog({ title, message, withInput: false, okText: "知道了", cancelText: "" }).then(() => undefined);
+function mplAlert(message, title = mplT("提示")) {
+    return mplDialog({ title, message, withInput: false, okText: mplT("知道了"), cancelText: "" }).then(() => undefined);
 }
 
 // ===== 本机补丁（12/05）：LORA 串导入弹窗「抓取采样参数 / 抓取提示词」=====
@@ -5990,9 +5991,9 @@ function _mplIsSamplerClass(ct) {
     return /KSampler|SamplerCustom/i.test(ct) && !/config|select|schedul|samplerpic/i.test(ct);
 }
 const _MPL_PARAM_KEYS = {
-    seed: "Seed", noise_seed: "Noise Seed", steps: "步数", cfg: "CFG",
-    denoise: "重绘幅度", sampler_name: "采样器", scheduler: "调度器",
-    guidance: "Guidance", start_at_step: "起始步", end_at_step: "结束步", add_noise: "加噪",
+    seed: "Seed", noise_seed: "Noise Seed", steps: mplT("步数"), cfg: "CFG",
+    denoise: mplT("重绘幅度"), sampler_name: mplT("采样器"), scheduler: mplT("调度器"),
+    guidance: "Guidance", start_at_step: mplT("起始步"), end_at_step: mplT("结束步"), add_noise: mplT("加噪"),
 };
 function _mplScalar(v) { return v !== null && v !== undefined && typeof v !== "object"; }
 function _mplNodeByLink(g, lk, seen, depth) {
@@ -6066,7 +6067,7 @@ function mplSampleParamsFromPrompt(promptText) {
             if (!Array.isArray(ins[k])) continue;
             if (/^model$/.test(k)) {
                 const nm = _mplModelNameFromLink(g, ins[k], 1);
-                if (nm) rows.push({ k: "_model", label: "模型", v: nm, src: "连线追源" });
+                if (nm) rows.push({ k: "_model", label: mplT("模型"), v: nm, src: mplT("连线追源") });
                 continue;
             }
             if (/clip|vae|latent|image|positive|negative|control/i.test(k)) continue;
@@ -6540,12 +6541,12 @@ function mplMetaFromWorkflow(wfText) {
         const wv = Array.isArray(n.widgets_values) ? n.widgets_values : [];
         const rows = [];
         if (/KSamplerAdvanced/.test(String(n.type))) {
-            [["noise_seed", "Noise Seed", 1], ["start_at_step", "起始步", 3], ["end_at_step", "结束步", 4],
-             ["cfg", "CFG", 5], ["sampler_name", "采样器", 6], ["scheduler", "调度器", 7], ["denoise", "重绘幅度", 8]]
+            [["noise_seed", "Noise Seed", 1], ["start_at_step", mplT("起始步"), 3], ["end_at_step", mplT("结束步"), 4],
+             ["cfg", "CFG", 5], ["sampler_name", mplT("采样器"), 6], ["scheduler", mplT("调度器"), 7], ["denoise", mplT("重绘幅度"), 8]]
                 .forEach(([k, lab, i]) => { if (wv[i] !== undefined) rows.push({ k: k, label: lab, v: String(wv[i]), src: "workflow" }); });
         } else {
-            [["seed", "Seed", 0], ["steps", "步数", 2], ["cfg", "CFG", 3], ["sampler_name", "采样器", 4],
-             ["scheduler", "调度器", 5], ["denoise", "重绘幅度", 6]]
+            [["seed", "Seed", 0], ["steps", mplT("步数"), 2], ["cfg", "CFG", 3], ["sampler_name", mplT("采样器"), 4],
+             ["scheduler", mplT("调度器"), 5], ["denoise", mplT("重绘幅度"), 6]]
                 .forEach(([k, lab, i]) => { if (wv[i] !== undefined) rows.push({ k: k, label: lab, v: String(wv[i]), src: "workflow" }); });
         }
         if (rows.length) { params = params || []; params.push(...rows); }
@@ -7021,7 +7022,7 @@ function mplRenderFrameItems(text) {
 }
 
 function mplCopyMetaText(text, btn) {
-    const done = () => { if (btn) { const t = btn.textContent; btn.textContent = "✓ 已复制"; setTimeout(() => { btn.textContent = t; }, 1200); } };
+    const done = () => { if (btn) { const t = btn.textContent; btn.textContent = mplT("✓ 已复制"); setTimeout(() => { btn.textContent = t; }, 1200); } };
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, () => _mplCopyFallback(text, done));
     } else _mplCopyFallback(text, done);
@@ -7122,10 +7123,10 @@ function mplDownloadJson(filename, data) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function mplNormalizeSidebarImport(payload) {
-    if (!payload || typeof payload !== "object") throw new Error("文件内容不是有效的 JSON 对象");
+    if (!payload || typeof payload !== "object") throw new Error(mplT("文件内容不是有效的 JSON 对象"));
     const rawPresets = payload.presets && typeof payload.presets === "object" && !Array.isArray(payload.presets)
         ? payload.presets : null;
-    if (!rawPresets) throw new Error("文件里没有 presets 字段");
+    if (!rawPresets) throw new Error(mplT("文件里没有 presets 字段"));
     const presets = {};
     Object.keys(rawPresets).forEach(name => {
         const key = String(name || "").trim();
@@ -7254,7 +7255,7 @@ async function mplSetNote(name, note, previous) {
 function mplDecorateName(el, name) {
     if (!el) return;
     const t = mplTitleFor(name);
-    el.title = t ? `${name}\n标题：${t}` : name;
+    el.title = t ? mplTF`${name}\n标题：${t}` : name;
 }
 function mplDecorateAllNames() {
     document.querySelectorAll(".mpl-lora-name[data-lora]").forEach(el => mplDecorateName(el, el.dataset.lora));
@@ -7387,8 +7388,8 @@ function mplUpdateBarMissingNode(node) {
         const master = bar.querySelector(".mpl-ms-master");
         if (master) bar.insertBefore(el, master); else bar.appendChild(el);
     }
-    el.textContent = "⚠ 缺 " + n;
-    el.title = "有 " + n + " 个 LoRA 本地找不到文件（列表中已标红那几条）";
+    el.textContent = mplT("⚠ 缺 ") + n;
+    el.title = mplT("有 ") + n + mplT(" 个 LoRA 本地找不到文件（列表中已标红那几条）");
 }
 
 function mplSyncModelValidationWidgets(node) {
@@ -7504,7 +7505,7 @@ async function loadLoraImageList() {
     try {
         const resp = await api.fetchApi("/malora/lora/images");
         loraImagesCache = await resp.json();
-        mplDebugLog("LoRA图片列表已加载，共", Object.keys(loraImagesCache).length, "个LoRA");
+        mplDebugLog(mplT("LoRA图片列表已加载，共"), Object.keys(loraImagesCache).length, mplT("个LoRA"));
     } catch (e) {
         console.error("[MagicPowerLora] 加载LoRA图片列表时出错:", e);
         loraImagesCache = {};
@@ -7667,12 +7668,12 @@ const MPL_I18N_EN = {
     "关": "OFF",
     "LoRA 信息管理": "LoRA Info Manager",
     "Lora Manager 已有该模型的完整信息": "Lora Manager already has complete info for this model",
-    "Lora Manager 里还没有该模型的完整信息，需要下载": "Lora Manager has no complete info for this model yet; download required",
+    "Lora Manager 里还没有该模型的完整信息，需要下载": "Lora Manager has no complete info for this model yet; download needed",
     "下载中…": "Downloading…",
     "下载任务失败": "Download task failed",
     "下载范围": "Download scope",
-    "人工确认所选缺项暂不在线补全，不检查来源。可用“恢复自动补全”撤销。": "Manually confirmed missing items are not auto-filled and their sources are not checked. Use “Restore auto-fill” to undo.",
-    "仅重试当前可见且勾选的失败项，沿用上次处理方式和失败字段。": "Retry only visible selected failed items, reusing the previous mode and failed fields.",
+    "人工确认所选缺项暂不在线补全，不检查来源。可用“恢复自动补全”撤销。": "Manually confirmed missing items stay offline and sources are not checked. Undo with Restore Auto-fill.",
+    "仅重试当前可见且勾选的失败项，沿用上次处理方式和失败字段。": "Retry only visible, checked failed items using the previous mode and failed fields.",
     "会覆盖所选模型的已有信息文件，节点权重和自定义触发词保持不变。": "Overwrites existing info files of selected models; node weights and custom trigger words stay unchanged.",
     "信息状态筛选": "Info status filter",
     "信息类型：": "Info types: ",
@@ -7684,7 +7685,7 @@ const MPL_I18N_EN = {
     "失败原因：": "Failure reason: ",
     "将更新已有信息的 LoRA：": "LoRAs whose existing info will be updated: ",
     "将更新的已有信息项：": "Existing info items to update: ",
-    "开始爬取": "Start fetching",
+    "开始爬取": "Start Fetch",
     "所选 LoRA：": "Selected LoRAs: ",
     "所选信息无需处理。": "No processing needed for the selected items.",
     "搜索文件名、路径或标题…": "Search file name, path or title…",
@@ -7692,34 +7693,835 @@ const MPL_I18N_EN = {
     "整理标记处理失败：": "Failed to process review marks: ",
     "整理标记未全部完成，请查看结果。": "Review marks were not fully applied; check the results.",
     "无预览图": "No preview",
-    "更新已有信息确认": "Confirm updating existing info",
+    "更新已有信息确认": "Confirm Updating Existing Info",
     "未收到此项的处理结果": "No result received for this item",
     "本地目录": "Local folder",
     "来源请求受限，已暂停后续处理：": "Source requests are rate-limited; remaining processing paused: ",
     "根目录": "Root folder",
     "检查记录未保存：": "Check record not saved: ",
-    "正在停止：等待当前文件处理完成…": "Stopping: waiting for the current file to finish…",
+    "正在停止：等待当前文件处理完成…": "Stopping: waiting for the current file…",
     "正在读取本地 LoRA 列表…": "Reading local LoRA list…",
     "爬取失败": "Fetch failed",
     "节点文件夹：": "Node folders: ",
     "请求失败": "Request failed",
     "读取本地 LoRA 列表失败": "Failed to read local LoRA list",
-    "选中项包含共享信息文件的同名模型，请每组只选择一个。": "Selection contains models sharing one info file; pick only one per group.",
+    "选中项包含共享信息文件的同名模型，请每组只选择一个。": "Selection contains models sharing one info file; select only one per group.",
     "预览图像": "Preview image",
+    "批量替换引用": "Batch Replace References",
+    "旧名：": "Old name: ",
+    "\n新名：": "\nNew name: ",
+    "正在扫描所有工作流和预设…": "Scanning all workflows and presets…",
+    "取消": "Cancel",
+    "替换选中项": "Replace Selected",
+    "当前画布": "Current Canvas",
+    "扫描失败：": "Scan failed: ",
+    "后端接口异常（检查 ComfyUI 是否重启过）": "Backend API error (check whether ComfyUI was restarted)",
+    "无引用": "No references",
+    "找到 ": "Found ",
+    " 处引用，勾选要替换的：": " references; select the ones to replace:",
+    " 处)": " places)",
+    "没有勾选任何项": "Nothing selected",
+    "替换中…": "Replacing…",
+    "替换失败：": "Replace failed: ",
+    "复制此链接（可自己粘贴到任意浏览器）\n": "Copy this link (paste it into any browser)\n",
+    "候选下载文件名与缺失名字的相似度（按整个文件名逐字比对，只有完全同名才是 100%；★ 为最相近）": "Similarity between the candidate filename and the missing LoRA name (compared against the whole filename; only an identical name is 100%; ★ = closest)",
+    "档案站·近似": "Archive · approx.",
+    "近似": "approx.",
+    "精确同名和放宽都没命中，这是按最有辨识度的关键词搜出来的近似项（可能跨底座/不同版本）——只供参考，请点开模型页自己核对": "No exact-name or relaxed match; this is an approximate result from the most distinctive keywords (may be a different base model/version). For reference only — open the model page and verify.",
+    "放宽": "relaxed",
+    "严格搜索没有结果，这是自动放宽后相似度较高且同底座家族的候选——仅供参考，请点 RED站/C站 打开模型页自己核对是否同款": "Strict search found nothing; this is an automatically relaxed candidate with high similarity in the same base-model family. For reference only — open the model page on RED/Civitai to confirm.",
+    "档案站·放宽": "Archive · relaxed",
+    "档案站": "Archive",
+    "网络": "Web",
+    "文件名: ": "File name: ",
+    "文件名：点开模型页可见": "File name: visible after opening the model page",
+    "直接用浏览器下载（浏览器里需登录过 RED 站）": "Download directly in the browser (requires being logged in to the RED site)",
+    "优先用 RED 站打开": "Prefer opening on the RED site",
+    "；C站同 ID：": "; same ID on Civitai: ",
+    "本地近似": "Local approx.",
+    "本地": "Local",
+    "本地匹配": "Local match",
+    "已替换": "Replaced",
+    "还有 ": "Still",
+    " 个 LoRA 本机未找到": " LoRA(s) not found locally",
+    "先查找下载入口，还是直接确认加入？直接加入的话，运行时这些 LoRA 会提示缺模型。": "Find download links first, or add them anyway? LoRAs added without local files will be reported as missing at runtime.",
+    "查找缺失 LoRA 链接": "Find Missing LoRA Links",
+    "确认加入": "Add Anyway",
+    "无法打开 LoRA 列表": "Cannot open the LoRA list",
+    "无法打开 LORA 串导入": "Cannot open LoRA string import",
+    "模型缺失补全": "Missing Model Repair",
+    "正在扫描画布…": "Scanning canvas…",
+    "重新扫描": "Rescan",
+    "一键修复引用": "One-Click Fix References",
+    "把所有本地有 100% 同名文件的引用一次性换成那个文件": "Replace every reference that has an identical (100%) local file name with that file in one go",
+    "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型；不勾则只算真正参与运行的": "Scan everything: include unloaded (unchecked), unlinked, ignored (ignored group/disabled row) and muted models; unchecked only counts what really runs",
+    "全部扫描": "Scan All",
+    "各站搜索：": "Searching sites: ",
+    "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）": "No candidates found (try a shorter name manually on RED / Civitai)",
+    "修复没改成（": "Could not fix via UI (",
+    " 处节点值改不动），已取消保存，画布保持原样。": " node value(s) are not editable); save cancelled, canvas left unchanged.",
+    "已改好 ": "Fixed ",
+    " 处，但有 ": " place(s), but ",
+    " 处失败，为安全起见没有保存工作流（画布改动仍在，可重试）。": " failed; workflow not saved for safety (canvas changes are kept, you can retry).",
+    "已把 ": "Updated ",
+    " 处指向改成本地文件（关闭面板时统一保存），还剩 ": " reference(s) to local files (saved when the panel closes); still missing ",
+    " 个缺失模型。": " model(s).",
+    "这个节点的值没法直接改（不是普通控件），请手动在节点里选本地同名文件，或用「批量替换引用」。": "This node's value cannot be edited directly (not a plain widget). Pick an identical local file in the node, or use Batch Replace References.",
+    "没有缺失模型。": "No missing models.",
+    "没有可一键修复的项：本地没有文件名完全一样的文件": "Nothing to one-click fix: no local file has an identical file name",
+    "正在批量修复 0/": "Batch fixing 0/",
+    "正在批量修复 ": "Batch fixing ",
+    " 个模型（": " model(s) (",
+    " 处引用）": " reference(s))",
+    "本机找到多个相似文件，勾选要用来修复的那个（★为最相似）": "Multiple similar local files found; select the one to repair with (★ = most similar)",
+    "扫描所有工作流和预设里对这个旧名字的引用，列出清单让你勾选后批量替换（自动备份）": "Scan all workflows and presets for references to this old name, list them for selection, then batch replace (auto backup)",
+    "这个分类下没有缺失模型": "No missing models in this category",
+    "画布上没有缺失的模型 🎉": "No missing models on the canvas 🎉",
+    "节点：": "Node: ",
+    "节点": "Node",
+    "见工作流参数（未能定位节点）": "See workflow parameters (node not located)",
+    "在子图里：点一下会打开子图并选中它": "Inside a subgraph: click to open the subgraph and select it",
+    "定位到画布上的这个节点": "Locate this node on the canvas",
+    "搜索中…": "Searching…",
+    "展开面板": "Expand panel",
+    "折叠面板（只留图标）": "Collapse panel (icons only)",
+    "MA 工具": "MA Tools",
+    "修改后需要重启 ComfyUI 才会生效。": "Takes effect after restarting ComfyUI.",
+    "启用画廊": "Enable gallery",
+    "开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。": "When enabled, model selection uses the plugin's image gallery; when disabled it falls back to ComfyUI's native LoRA picker, suited to users who prefer the native dialog.",
+    "已保存。重启 ComfyUI 后生效。": "Saved. Takes effect after restarting ComfyUI.",
+    "显示悬浮面板": "Show floating panel",
+    "画布上常驻一个悬浮工具栏（基础模型 / LoRA 模型 / LORA串导入 / 模型缺失补全 / 其他设置）。拖头部可移动位置，点左上角箭头可折叠成图标条。关掉后只保留顶栏 M 菜单入口。": "A floating toolbar stays on the canvas (Base Models / LoRA Models / LoRA String Import / Missing Model Repair / Other Settings). Drag the header to move it; click the arrow at the top-left to collapse it into an icon bar. When disabled, only the top-bar M menu entry remains.",
+    "请选择图片文件": "Please select an image file",
+    "上传封面失败: ": "Cover upload failed: ",
+    "点击选择图片，或把图片拖到这里上传封面": "Click to choose an image, or drop an image here to upload a cover",
+    "点击或拖入图片\n替换封面": "Click or drop an image\nReplace cover",
+    "点击或拖入图片\n上传封面": "Click or drop an image\nUpload cover",
+    "上传中…": "Uploading…",
+    "在资源管理器中打开并选中该模型": "Open the containing folder and select this model",
+    "复制": "Copy",
+    "备注": "Notes",
+    "点击填写备注，会写进 sidecar，LoRA Manager 同步": "Click to edit notes; saved into the sidecar and synced with LoRA Manager",
+    "Civitai 上没有这个模型（hash 和按名搜索都没找到，多半不是 C 站发布的）。已记录，批量下载时会跳过它。": "This model was not found on Civitai (neither by hash nor by name; likely not published there). Recorded; batch downloads will skip it.",
+    "文件 hash 在 Civitai 上找不到（这个文件被再量化/合并过），信息是按文件名匹配同名模型页得来的，请核对一眼。": "File hash not found on Civitai (the file may have been re-quantized or merged). Info came from matching a same-named model page; please verify.",
+    "在 Civitai 查看": "View on Civitai",
+    "还没有 Civitai 信息": "No Civitai info yet",
+    "重新爬取信息": "Refresh Info",
+    "爬取信息": "Fetch Info",
+    "爬取中…": "Fetching…",
+    "没有匹配的基础模型": "No matching base models",
+    "下载信息": "Download Info",
+    "基础模型": "Base Model",
+    "↓ 倒序": "↓ Desc",
+    "↑ 正序": "↑ Asc",
+    "刷新": "Refresh",
+    "🔍 搜索基础模型（含子目录）...": "🔍 Search base models (incl. subfolders)...",
+    "为所有缺少 Civitai 信息的模型下载信息与预览（含全部子目录）": "Download info and previews for every model missing Civitai info (all subfolders included)",
+    "MA LoRA 管理器：添加 / 替换 LoRA": "MA LoRA Manager: Add / Replace LoRA",
+    "MA LoRA 管理器": "MA LoRA Manager",
+    "颜色来源": "Color source",
+    "请确认": "Please Confirm",
+    "确定": "OK",
+    "提示": "Notice",
+    "知道了": "Got it",
+    "模型": "Model",
+    "连线追源": "Trace Link Source",
+    "✓ 已复制": "✓ Copied",
+    "⚠ 缺 ": "⚠ Missing ",
+    "有 ": "There are ",
+    " 个 LoRA 本地找不到文件（列表中已标红那几条）": " LoRA(s) missing locally (shown in red in the list)",
+    "新建预设分类": "New preset category",
+    "新建收藏夹": "New favorite list",
+    "全部分类": "All categories",
+    "未分类": "Uncategorized",
+    "全部收藏夹": "All favorites",
+    "该预设没有可用的 LoRA": "This preset has no usable LoRA",
+    "重命名预设": "Rename preset",
+    "重命名失败：": "Rename failed: ",
+    "未知错误": "Unknown error",
+    "删除预设：": "Delete preset: ",
+    "删除": "Delete",
+    "保存预设失败: ": "Failed to save preset: ",
+    "LORA 串导入（模型权重 / CLIP 权重）": "LoRA String Import (model weight / CLIP weight)",
+    "整段粘贴 <lora:名称:模型权重:CLIP权重> 即可；名称会按本机 LoRA 文件自动补全路径。单击 M / C 可改权重。": "Paste a full <lora:name:model_weight:clip_weight> string; names are resolved against local LoRA files automatically. Click M / C to edit weights.",
+    "拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件": "Drop an image with LoRA info (PNG / WebP / JPG) or a workflow .json here, or click to choose a file",
+    "预设名称": "Preset name",
+    "添加到": "Add to",
+    "MA 加载器 #": "MA Loader #",
+    "🔗 查找缺失 LoRA 链接": "🔗 Find Missing LoRA Links",
+    "对本机未定位的 LoRA 自动搜索 C站/RED站，按 LoRA 分组给出链接，点开即可下载": "Automatically search Civitai / RED for LoRAs not found locally, grouped by LoRA with links to open and download",
+    "📝 提示词抓取": "📝 Prompt Fetch",
+    "从拖入的图片 / 工作流里抓取正向、负向提示词，弹窗展示供复制（拖入后自动抓取，点开即看）": "Extract positive and negative prompts from a dropped image / workflow and show them in a dialog for copying (auto-fetched on drop, click to view)",
+    "⚙ 采样参数抓取": "⚙ Sampling Params Fetch",
+    "从拖入的图片 / 工作流里抓取采样参数（Seed / 步数 / CFG / 采样器 / 调度器 / 模型等），可一键同步到画布采样节点（拖入后自动抓取，点开即看）": "Extract sampling parameters (Seed / steps / CFG / sampler / scheduler / model, etc.) from a dropped image / workflow and sync them to canvas sampler nodes with one click (auto-fetched on drop, click to view)",
+    "解析 ": "Parsed ",
+    " · 本机 ": " · Local ",
+    " · 缺失 ": " · Missing ",
+    "🔗 LoRA缺失查找已就绪": "🔗 Missing LoRA lookup ready",
+    "候选已按 LoRA 分组准备好，点击打开查看": "Candidates are grouped by LoRA and ready; click to open",
+    "🔗 正在查找候选…（": "🔗 Searching candidates… (",
+    " 项）": " items)",
+    "缺失 LoRA 下载入口（本机未定位 ": "Missing LoRA download links (not found locally: ",
+    " 个）": ")",
+    "下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度（按整个文件名逐字比对，只有文件名完全一致才是 100%；同一系列的不同作品会明显更低），后面是实际下载文件名。先查档案站（civitaiarchive.com）的精确同名文件——它按文件名检索，命中给 RED 模型页；档案站没有才回落到 C站/RED 标题搜索（文件名 100% 命中即停）。跨底座家族的候选已过滤（XL/光辉视为同系，文件名里能认出底座时优先按它筛）。按相似度只留最像的 1 条（其它相近名字不再列）。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。": "Candidates below. The percentage is the similarity between the candidate download filename and the missing LoRA name (compared across the whole filename; only an identical filename is 100%; different works in the same series score much lower), followed by the actual download filename. It first checks the archive site (civitaiarchive.com) for an exact filename match — it searches by filename and links to the RED model page; if the archive has nothing it falls back to Civitai / RED title search (stops at a 100% filename match). Candidates from different base-model families are filtered out (XL / Illustrious count as one family; when the base model is recognisable from the filename it is preferred). Only the closest match per LoRA is kept by similarity (other similar names are not listed). \"Direct\" downloads in the browser (requires being logged in to RED); put the file back locally and re-import to auto-locate it.",
+    "文本里没找到「": "Text not found: \"",
+    "」，请手动改": "\"; please edit manually",
+    "检查本机…": "Checking local files…",
+    "本机已经都有：刚下载的 LoRA 已被识别，没有未定位的项": "All present locally: the newly downloaded LoRA was recognized; nothing unresolved",
+    "打开…": "Open…",
+    "没有可显示的结果": "No results to display",
+    "正在从这张图里抓取提示词，请稍候（通常一两百毫秒）。": "Fetching prompts from this image, please wait (usually 100–200 ms).",
+    "请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「提示词抓取」。": "Drop an image with generation metadata (or a workflow json) into the drop zone above, then click Prompt Fetch.",
+    "这张图里没抓到提示词（可能只有 LoRA/采样信息没有文本，或元数据被清理过）。": "No prompt found in this image (it may only have LoRA/sampling info, or the metadata was stripped).",
+    "（空）": "(empty)",
+    "复制还原结果": "Copy restored result",
+    "复制画框 JSON（框框插件导入用）": "Copy frame JSON (for the frame plugin import)",
+    "链路诊断（正向追链顺序）：": "Chain diagnostics (positive trace order):",
+    "负向提示词：被 ConditioningZeroOut 置零，实际生效为空。": "Negative prompt: zeroed by ConditioningZeroOut, effectively empty.",
+    "正在从这张图里抓取采样参数，请稍候（通常一两百毫秒）。": "Fetching sampling parameters from this image, please wait (usually 100–200 ms).",
+    "请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「采样参数抓取」。": "Drop an image with generation metadata (or a workflow json) into the drop zone above, then click Sampling Params Fetch.",
+    "这张图里没抓到采样参数（链上没找到采样节点，或元数据被清理过）。": "No sampling parameters found in this image (no sampler node in the chain, or the metadata was stripped).",
+    "（节点 #": "(Node #",
+    "底模只展示不套用：你的画布不一定有这个底模，同步不会改模型选择": "Base model is display-only and not applied: your canvas may not have this base model, so syncing never changes the model selection",
+    "仅展示 · 不套用": "Display only · not applied",
+    "（种子）": "(seed)",
+    "种子单独可选：不想覆盖画布当前种子就取消勾选": "Seed can be selected separately: uncheck it to keep the current canvas seed",
+    "画布节点无对应控件，不写": "No matching widget on the canvas node; not written",
+    "无配对节点": "No paired node",
+    "⚠ 提醒：「": "⚠ Note: \"",
+    "」默认未勾选，不会参与本次同步——需要套用它的采样参数请勾上该段标题左侧的复选框。": "\" is unchecked by default and will not be synced — tick the checkbox left of its section title to apply its sampling parameters.",
+    "同步时遵守「连线优先」：采样节点上被连线接管的项会尝试追到上游值节点写入，写不动的会如实跳过并报告。": "Sync respects link priority: items driven by links on a sampler node are traced to the upstream value node; items that cannot be written are skipped and reported.",
+    "⇄ 同步勾选参数到画布": "⇄ Sync Checked Params to Canvas",
+    "没有勾选任何能写入的参数（未配对 / 无对应控件的项写不进）。": "No writable parameters selected (unpaired / no matching widget items cannot be written).",
+    "将把勾选的 ": "Will write the checked ",
+    " 项参数写入画布采样节点": " parameter(s) to canvas sampler nodes",
+    "（其中种子 ": " (including ",
+    "。底模不会动。继续？": " seeds). The base model will not change. Continue?",
+    "同步": "Sync",
+    "同步中…": "Syncing…",
+    "同步采样参数": "Sync Sampling Parameters",
+    " 正在抓取": " Fetching",
+    "已按这张图准备好，点击打开": "Ready for this image; click to open",
+    "：这张图里没有可抓的内容": ": nothing to fetch from this image",
+    "解析中…": "Parsing…",
+    "没找到 LoRA 信息": "No LoRA info found",
+    "没有可加入的 LoRA": "No LoRA available to add",
+    "重命名分类": "Rename category",
+    "删除分类（预设保留在未分类）": "Delete category (presets stay in Uncategorized)",
+    "收藏到：": "Add to favorite: ",
+    "重命名收藏夹": "Rename favorite list",
+    "删除收藏夹": "Delete favorite list",
+    "已启用 <span class=\"mpl-multisel-count\">": "Enabled <span class=\"mpl-multisel-count\">",
+    "</span> 个 LoRA": "</span> LoRA(s)",
+    "<span style=\"color:#8891a8;\">未启用（不会加载）</span>": "<span style=\"color:#8891a8;\">Disabled (not loaded)</span>",
+    "定位生效节点 #": "Locate active node #",
+    "画布上还有一个已接入工作流的加载器，点这里选中并居中它": "Another loader wired into the workflow exists on the canvas; click to select and center it",
+    "恢复此文件夹（重新参与加载）": "Restore this folder (participates in loading again)",
+    "忽略此文件夹（不参与加载，保留组内勾选状态）": "Ignore this folder (excluded from loading; per-row checks are kept)",
+    "启用/停用此文件夹内的全部 LoRA": "Enable/disable all LoRAs in this folder",
+    "左键折叠/展开 · 右键重命名": "Left-click to collapse/expand · right-click to rename",
+    "此文件夹内有 ": "This folder has ",
+    " 个 LoRA 本地找不到文件（展开可见标红行）": " LoRA(s) missing locally (expand to see red rows)",
+    "拖动调整位置；单击折叠/展开": "Drag to reorder; click to collapse/expand",
+    "删除文件夹": "Delete folder",
+    "（未命名 LoRA）": "(Unnamed LoRA)",
+    " · 渲染异常": " · Render error",
+    "此行渲染出错，请反馈控制台日志；其它行不受影响": "Failed to render this row; see the console log. Other rows are unaffected",
+    "确定要删除这个 LoRA 及其所有相关文件吗？此操作不可恢复！": "Delete this LoRA and all related files? This cannot be undone!",
+    "删除成功": "Deleted",
+    "删除失败": "Delete failed",
+    "删除失败: ": "Delete failed: ",
+    "\n单击复制": "\nClick to copy",
+    "复制失败": "Copy failed",
+    "点击选择图片，或把图片拖到这里上传": "Click to choose an image, or drop an image here to upload",
+    "点击或拖入图片\n上传预览图": "Click or drop an image\nUpload preview",
+    "已更新": "Updated",
+    "上传失败": "Upload failed",
+    "上传预览图失败: ": "Preview upload failed: ",
+    "点击打开": "Click to open",
+    "添加到节点": "Add to node",
+    "在 CivitAI 查看": "View on CivitAI",
+    "留空=自动解析；单值 0.70；范围 0.5~1.5 或 -4~4": "Empty = auto resolve; single value 0.70; range 0.5~1.5 or -4~4",
+    "支持单值或范围；范围在节点上显示为「荐 0.5~1.5」，留空则下次爬取重新解析": "Single value or range supported; a range shows on the node as \"Rec 0.5~1.5\"; leave empty to re-resolve on the next fetch",
+    "触发词，多个用逗号分隔": "Trigger words, comma-separated",
+    "在此添加你的备注...": "Add your notes here...",
+    "保存": "Save",
+    "保存失败：": "Save failed: ",
+    "推荐权重格式不对：单值写 0.70；范围写 0.5~1.5 或 -4~4": "Invalid recommended weight format: single value 0.70; range 0.5~1.5 or -4~4",
+    "推荐权重已在界面生效，但没写进 sidecar：": "Recommended weight applied in UI but not written to the sidecar: ",
+    "保存时发生错误：": "Error while saving: ",
+    "删除该 LoRA 及其相关文件": "Delete this LoRA and related files",
+    "请先选择要处理的 LoRA": "Please select a LoRA first",
+    "将补全触发词与预览图，并检测作者推荐权重，保存到 LoRA 同目录；与 LoRA Manager 互通，已有信息不会重复下载。": "Fills in trigger words and previews and checks the author-recommended weight, saved next to the LoRA; shared with LoRA Manager, existing info is not re-downloaded.",
+    "开始加载": "Start Loading",
+    "加载中...": "Loading...",
+    "完成": "Done",
+    "正在补全中，请稍候…": "Filling in, please wait…",
+    "当前工作流的 LoRA 组里还没有 LoRA，请先添加": "No LoRAs in the current workflow's LoRA groups yet; add one first",
+    "开始": "Start",
+    "一键补全成型组信息": "One-Click Fill Group Info",
+    "停止": "Stop",
+    "停止中…": "Stopping…",
+    "正在停止，等待当前文件完成…": "Stopping, waiting for the current file…",
+    "已停止": "Stopped",
+    "已全部处理": "All processed",
+    "勾选当前范围与筛选结果里的全部 LoRA（含「权重待补」的，点开始会重新爬）": "Check all LoRAs in the current scope and filter results (including \"weight pending\", which will be re-fetched on start)",
+    "当前可见项取反：勾上的取消、没勾的勾上": "Invert visible selection: checked become unchecked and vice versa",
+    "只勾真正缺信息的；已有信息、仅推荐权重待补的不勾（避免重复下载）": "Check only those truly missing info; skip those with info or only pending recommended weight (avoid re-downloading)",
+    "权重待补": "Weight pending",
+    "信息已在，但作者推荐强度还没核对过：勾上它再点「补全」会重新爬一次这个模型（只为补推荐权重）。不想重爬就别勾，或用「更新已有信息」模式自己控制。": "Info exists but the author-recommended strength has not been checked: check it and click Fill to re-fetch this model (only for the recommended weight). If you don't want to re-fetch, leave it unchecked or use Update Existing Info mode.",
+    "保存整理标记": "Save Review Marks",
+    "恢复自动补全": "Restore Auto-fill",
+    "开始下载": "Start Download",
+    "已全选 ": "Selected all ",
+    " 个": " item(s)",
+    "；其中 ": "; of which ",
+    " 个是「信息已有、只补推荐权重」，会重新爬一次": " are \"info exists, only recommended weight\", and will be re-fetched",
+    "已反选 ": "Inverted selection ",
+    "已选中 ": "Selected ",
+    " 个待补的（跳过已有信息）": " pending item(s) (skipping existing info)",
+    "基础模型文件": "Base model file",
+    "LoRA 文件": "LoRA file",
+    "模型信息": "Model info",
+    "LoRA 信息": "LoRA info",
+    "基础模型没有触发词；这里只下载 Civitai 的模型信息与预览图，与 LoRA Manager 同步。": "Base models have no trigger words; only Civitai model info and previews are downloaded here, synced with LoRA Manager.",
+    "触发词 (.txt) + 预览图像固定全量下载，并检测作者推荐权重；与 LoRA Manager 互通，已有信息不会重复下载。": "Trigger words (.txt) + preview image are always downloaded in full, and the author-recommended weight is detected; shared with LoRA Manager, existing info is not re-downloaded.",
+    "正在读取基础模型列表…": "Reading base model list…",
+    "读取基础模型列表失败": "Failed to read base model list",
+    "该项无作者推荐权重信息，已跳过": "No author-recommended weight for this item; skipped",
+    "正在保存整理标记…": "Saving review marks…",
+    "正在恢复自动补全…": "Restoring auto-fill…",
+    "人工整理标记已保存，普通补全跳过所选缺项。": "Manual review marks saved; normal fill will skip the selected missing items.",
+    "人工整理标记已撤销，未获取在线信息。": "Manual review marks undone; no online info was fetched.",
+    "整理标记已保存。": "Review marks saved.",
+    "已恢复自动补全，尚未获取在线信息。": "Auto-fill restored; no online info fetched yet.",
+    "已停止，当前文件已处理完成。": "Stopped; the current file was completed.",
+    "信息检查与补全完成": "Info check and fill complete",
+    "正在下载模型信息…": "Downloading model info…",
+    "已写入模型信息与预览图": "Model info and preview image written",
+    "已写入模型信息（来源未提供图片）": "Model info written (source provided no image)",
+    "未找到该模型的 Civitai 来源": "No Civitai source found for this model",
+    "继续": "Continue",
+    "爬取 LoRA 信息": "Fetch LoRA Info",
+    "爬取中...": "Fetching...",
+    "已检查，未新增信息。": "Checked; nothing new added.",
+    "爬取失败: ": "Fetch failed: ",
+    "已启用：参与加载（点击整行停用）": "Enabled: participates in loading (click the row to disable)",
+    "未启用：不会参与加载（点击整行启用）": "Disabled: excluded from loading (click the row to enable)",
+    "本地找不到这个 LoRA：": "This LoRA is missing locally: ",
+    "\n（用顶栏「模型缺失补全」找下载候选 / 本地同名文件）": "\n(Use \"Missing Model Repair\" in the top bar to find download candidates / an identical local file)",
+    "⚠缺失": "⚠Missing",
+    "备注...": "Notes...",
+    "权重": "Weight",
+    "暂无触发词（爬取信息后自动同步）\n右键切换开/关": "No trigger words yet (auto-synced after fetching info)\nRight-click to toggle on/off",
+    "荐 ": "Rec ",
+    "颜色设置：": "Color settings:",
+    "示例 LoRA 行（选中状态）": "Sample LoRA row (selected)",
+    "清除本条色": "Clear this row's color",
+    "恢复默认颜色": "Restore default colors",
+    "文件夹颜色设置：": "Folder color settings:",
+    "清除此项单独颜色（回退全局）": "Clear this item's custom color (fall back to global)",
+    "文件夹标题": "Folder title",
+    "· 内含 LoRA 行区域": " · LoRA row area",
+    "星夜紫蓝": "Starry Purple-Blue",
+    "极夜青碧": "Polar Teal",
+    "暮色玫瑰": "Dusk Rose",
+    "琥珀暖橙": "Amber Orange",
+    "森野青绿": "Forest Green",
+    "深空靛蓝": "Deep Indigo",
+    "赤焰朱红": "Flame Red",
+    "薄荷清灰": "Mint Grey",
+    "葡萄奶紫": "Grape Violet",
+    "石墨单色": "Graphite Mono",
+    "颜色预设": "Color presets",
+    "点击套用整套配色（LoRA 选中色 + 文件夹默认色）。可另存当前配色为自定义预设。": "Click to apply the whole palette (LoRA selected color + default folder color). You can also save the current colors as a custom preset.",
+    "LoRA 行（选中）": "LoRA row (selected)",
+    "删除该自定义预设": "Delete this custom preset",
+    "另存当前配色为预设": "Save current colors as preset",
+    "该 LoRA 所在群组已被忽略，不参与分组；请先取消忽略。": "The group containing this LoRA is ignored and does not participate; un-ignore it first.",
+    "该 LoRA 所在群组已被忽略，不参与额外群组；请先取消忽略。": "The group containing this LoRA is ignored and cannot take an extra group; un-ignore it first.",
+    "正在查询 Civitai…": "Querying Civitai…",
+    "已打开 Civitai": "Opened Civitai",
+    "未找到 Civitai 地址：": "No Civitai URL found: ",
+    "查询失败：": "Query failed: ",
+    "清除": "Clear",
+    "保存预设失败：": "Failed to save preset: ",
+    "<div style=\"color:#ccc;font-size:16px;\">无预览图</div>": "<div style=\"color:#ccc;font-size:16px;\">No preview</div>",
+    "添加或替换 LoRA": "Add or Replace LoRA",
+    "🔍 搜索当前文件夹（含子文件夹）...": "🔍 Search current folder (incl. subfolders)...",
+    "排序:": "Sort:",
+    "<option value=\"name\">按字母</option><option value=\"time\">按修改时间</option>": "<option value=\"name\">By name</option><option value=\"time\">By modified time</option>",
+    "替换目标:": "Replace target:",
+    "（节点内暂无 LoRA）": "(No LoRAs in the node yet)",
+    "加入位置:": "Insert position:",
+    "添加 LoRA 时归入的节点组或预设组": "Group or preset group the added LoRA goes into",
+    "<span style=\"margin-left:5px;\">定位</span>": "<span style=\"margin-left:5px;\">Locate</span>",
+    "仅从顶部 MA 按钮打开时可用": "Only available when opened from the top MA button",
+    "<span style=\"margin-left:5px;\">刷新</span>": "<span style=\"margin-left:5px;\">Refresh</span>",
+    "重新扫描 LoRA 目录，显示新加入的本地文件": "Rescan the LoRA directories to show newly added local files",
+    "扫描中…": "Scanning…",
+    "已选择 0 个 LoRA": "0 LoRAs selected",
+    "添加选中 LoRA": "Add Selected LoRA",
+    "基础模型不能添加": "Base models cannot be added",
+    "添加 MA 加载器到画布": "Add MA Loader to Canvas",
+    "确认替换 LoRA": "Confirm Replacing LoRA",
+    "选择要替换成的 LoRA": "Select the LoRA to replace with",
+    "请先在上方选替换目标": "Please choose a replace target above first",
+    "基础模型没有触发词，也不提供“添加到节点”。": "Base models have no trigger words and do not support \"Add to node\".",
+    "请先在上方【替换目标】里选择要替换的 LoRA": "Please choose the LoRA to replace in Replace target above first",
+    "请选择要替换成的 LoRA": "Please select the LoRA to replace with",
+    "LoRA 检测（重复 + 更新）": "LoRA Check (Duplicates + Updates)",
+    "全部": "All",
+    "检测范围：全部 LoRA 文件（可能较慢）": "Check scope: all LoRA files (may be slow)",
+    "取消全部": "Deselect All",
+    "<span style='color:#888;font-size:12px;'>全部模式下可点击下方「开始检测」扫描所有目录。</span>": "<span style='color:#888;font-size:12px;'>In All mode, click \"Start Check\" below to scan every directory.</span>",
+    "检测范围：根目录 — 仅 loras 根下的文件（不包含子文件夹内文件）。进入子文件夹可检测该文件夹及其下所有子目录。": "Check scope: root folder — only files directly under the loras root (no files in subfolders). Enter a subfolder to check that folder and all its subdirectories.",
+    "检测范围：文件夹「": "Check scope: folder \"",
+    "」及其所有子目录内的 LoRA。": "\" and all its subdirectories.",
+    "当前层级无子文件夹，可直接开始检测。": "No subfolders at this level; you can start the check directly.",
+    "<div style='color:#888;font-size:12px;'>点击右下角「开始检测」后显示：内容完全相同（SHA256 一致）的重复 LoRA。</div>": "<div style='color:#888;font-size:12px;'>After clicking \"Start Check\" at the bottom right: shows duplicate LoRAs with identical content (same SHA256).</div>",
+    "<div style='color:#888;font-size:12px;'>点击右下角「检测 LoRA 更新」后，通过 SHA256 查询 Civitai，匹配到则对比本地版本与 Civitai 最新版本号，显示有更新的 LoRA。</div>": "<div style='color:#888;font-size:12px;'>After clicking \"Check LoRA Updates\" at the bottom right: queries Civitai by SHA256 and compares the local version with the latest Civitai version, showing LoRAs with updates.</div>",
+    "🔍 检测重复 LoRA": "🔍 Check Duplicate LoRAs",
+    "🌐 检测 LoRA 更新": "🌐 Check LoRA Updates",
+    "🚀 全部检测": "🚀 Check All",
+    "<div style='color:#f44336;font-size:12px;'>检测失败：": "<div style='color:#f44336;font-size:12px;'>Check failed: ",
+    "<div style='color:#a5d6a7;font-size:12px;'>未发现内容完全相同的重复文件。</div>": "<div style='color:#a5d6a7;font-size:12px;'>No duplicate files with identical content found.</div>",
+    "相同 SHA256 · ": "Same SHA256 · ",
+    "<div style='color:#a5d6a7;font-size:12px;'>所有 LoRA 都已是 Civitai 上的最新版本，或无法在 Civitai 找到匹配记录。</div>": "<div style='color:#a5d6a7;font-size:12px;'>All LoRAs are already the latest version on Civitai, or no matching record was found on Civitai.</div>",
+    "  ·  Civitai 最新: ": " · Latest on Civitai: ",
+    "在 Civitai 查看 →": "View on Civitai →",
+    "处理中…": "Processing…",
+    "<div style='color:#888;font-size:12px;'>检测中…</div>": "<div style='color:#888;font-size:12px;'>Checking…</div>",
+    "<div style='color:#f44336;font-size:12px;'>重复检测失败：": "<div style='color:#f44336;font-size:12px;'>Duplicate check failed: ",
+    "<div style='color:#f44336;font-size:12px;'>更新检测失败：": "<div style='color:#f44336;font-size:12px;'>Update check failed: ",
+    "LoRA 检测: ": "LoRA Check: ",
+    "预设已保存": "Preset saved",
+    "模式切换": "Mode switch",
+    "布局样式": "Layout style",
+    "预设收藏": "Preset favorites",
+    "LoRA 加载模式": "LoRA Loading Mode",
+    "自适应模式": "Adaptive mode",
+    "自动检测模型类型并选择合适的加载模式（Klein→Nunchaku 原生 API，SDNQ→SDNQ，普通→标准；INT8/FP8 等量化模型走标准模式，由 ComfyUI 官方 model_patcher 自动处理）": "Auto-detects the model type and picks a loading mode (Klein→Nunchaku native API, SDNQ→SDNQ, normal→standard; quantized models like INT8/FP8 use standard, handled natively by ComfyUI's model_patcher)",
+    "默认模式（标准 LoRA）": "Default mode (standard LoRA)",
+    "使用 ComfyUI 标准 LoRA 加载方式，适用于所有模型类型（官方 model_patcher.py 已原生支持 INT8/FP8/INT4 等量化权重的 LoRA 应用）": "Uses ComfyUI's standard LoRA loading, works for every model type (official model_patcher.py natively supports LoRA on INT8/FP8/INT4 weights)",
+    "tonera-Klein-Nunchaku LoRA 模式": "tonera-Klein-Nunchaku LoRA mode",
+    "专用于 tonera/FLUX.2-klein-9B-Nunchaku 量化模型的原生 LoRA 加载（普通 Klein 模型请用默认模式）": "Native LoRA loading dedicated to tonera/FLUX.2-klein-9B-Nunchaku quantized models (use default mode for normal Klein models)",
+    "tonera-Klein-Nunchaku 模式": "tonera-Klein-Nunchaku mode",
+    "使用 Nunchaku 原生 LoRA API（update_lora_params）加载 tonera FLUX.2-klein-9B-Nunchaku 专用 LoRA": "Uses Nunchaku's native LoRA API (update_lora_params) to load the dedicated tonera FLUX.2-klein-9B-Nunchaku LoRA",
+    "SDNQ LoRA 模式": "SDNQ LoRA mode",
+    "选择 SDNQ 量化模型（DiffusionPipeline）的 LoRA 加载方式": "Choose how LoRAs are loaded for SDNQ quantized models (DiffusionPipeline)",
+    "SDNQ 模式": "SDNQ mode",
+    "使用 diffusers PEFT adapter 系统加载 LoRA，支持多个 LoRA 并行应用，适用于 SDNQ 量化模型（DiffusionPipeline）": "Uses the diffusers PEFT adapter system, supports multiple parallel LoRAs, for SDNQ quantized models (DiffusionPipeline)",
+    "权重控件样式": "Weight control style",
+    "选择 LoRA 列表中权重调节控件的样式。滑条模式下可直接拖动调整权重，数值仍可点击编辑。": "Choose the weight control style in the LoRA list. In slider mode drag to adjust; the number remains click-to-edit.",
+    "箭头按钮": "Arrow buttons",
+    "左右两个箭头按钮，每次点击 ±0.01；中间数字可点击直接输入。": "Left/right arrow buttons, each click ±0.01; the middle number is click-to-type.",
+    "滑条（默认）": "Slider (default)",
+    "水平滑条拖动调整权重；右侧显示当前数值，数值仍可点击编辑。": "Drag a horizontal slider to adjust the weight; the current value shows on the right and is click-to-edit.",
+    "▸ 滑条参数": "▸ Slider options",
+    "滑条参数": "Slider options",
+    "列表显示": "List display",
+    "预设与收藏备份": "Preset and Favorites Backup",
+    "导出会把所有预设、分类、排序和收藏夹保存为一个 JSON 文件；导入会用文件内容覆盖当前预设与收藏，导入前会自动下载当前数据备份。": "Export saves all presets, categories, ordering and favorites into one JSON file; import overwrites the current presets and favorites with the file content and downloads a backup of the current data first.",
+    "导入会覆盖当前所有预设与收藏。当前数据已自动下载为备份文件，继续导入吗？": "Import will overwrite all current presets and favorites. Current data was downloaded as a backup; continue importing?",
+    "继续导入": "Import Anyway",
+    "已取消导入": "Import cancelled",
+    "LoRA预设": "LoRA Presets",
+    "暂无预设": "No presets yet",
+    "发送到节点": "Send to node",
+    "加载预设失败: ": "Failed to load presets: ",
+    "画布里的引用（LORA串/子图/节点控件，修复后自动清错误标记并保存工作流）": "Canvas references (LoRA strings / subgraphs / node widgets; error marks are cleared and the workflow saved after repair)",
+    "扫描失败，且当前画布上没有引用旧名的节点。": "Scan failed, and the current canvas has no nodes referencing the old name.",
+    "没有在任何工作流/预设/当前画布里找到这个旧名字的引用（可能已经修好了）。": "No references to this old name were found in any workflow/preset/current canvas (it may already be fixed).",
+    "\n⚠ 磁盘扫描失败，下面只列出了画布里的引用。": "\n⚠ Disk scan failed; only canvas references are listed below.",
+    "磁盘已替换 ": "Replaced on disk: ",
+    " 处引用（": " reference(s) (",
+    " 个文件）。": " file(s)).",
+    "\n备份在：": "\nBackup at: ",
+    "失败 ": "Failed ",
+    " 个：": " item(s): ",
+    "当前画布上的 ": "On the current canvas, ",
+    " 处引用已同步修复，红框会消失，面板会自动重扫。": " reference(s) were synced and fixed; red boxes will disappear and the panel rescans automatically.",
+    "⚠ 画布条目勾选了但没能写入（值可能只在未实例化的子图定义里）。磁盘文件已替换成功；请点「重新扫描」，若还报缺失，打开那个子图后再对本条执行一次替换。": "⚠ Canvas item checked but could not be written (the value may only exist in an uninstantiated subgraph definition). The disk files were replaced; click Rescan, and if still reported missing, open that subgraph and run replace again for this item.",
+    "读取失败: ": "Read failed: ",
+    "　· 版本: ": "　· version: ",
+    "直下": "Direct",
+    "RED站": "RED",
+    "C站": "Civitai",
+    "本机名字最像的文件（词重叠度高，但不是精确同名，也不是自动匹配结果）——自己核对是不是同一个": "Closest local filename by word overlap, but not an exact match and not an automatic match — verify it yourself",
+    "本机已有同名/高相似文件": "Local files with identical/similar names already exist",
+    "把引用换成这个本地文件（权重不变）": "Replace the reference with this local file (weight unchanged)",
+    "这是近似匹配（不是同名文件），改之前请自己确认一下": "This is an approximate match (not the same filename); verify before applying",
+    "只支持带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json": "Only images with LoRA info (PNG / WebP / JPG) or workflow .json are supported",
+    "已添加 MA 加载器到画布": "Added MA Loader to the canvas",
+    "全部扫描：包含未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型": "Scan all: include unloaded (unchecked), unlinked, ignored (ignored group/disabled row) and muted models",
+    "RED/C站": "Civitai",
+    "魔塔": "ModelScope",
+    "抱脸": "Hugging Face",
+    "（有 ": "(there are ",
+    " 个只是名字相似，点它那行的「本地匹配」手动确认）": " that only have similar names; click Local match on that row to confirm manually)",
+    " 个节点改不动请手动处理": " node(s) cannot be edited automatically; handle them manually",
+    "；还剩 ": "; still missing ",
+    " 个缺失模型": " model(s)",
+    "，其中 ": ", of which ",
+    " 个是名字相似但不同名，需手动确认": " have similar but different names and need manual confirmation",
+    "。关闭面板时统一更新（只保存一次、只刷一次节点定义）。": ". Updated together when the panel closes (saved once, node definitions refreshed once).",
+    "把这个加载器的模型名改成上面的本地文件": "Change this loader's model name to the local file above",
+    "　·　扫描：图 ": "　·　Scan: images ",
+    " / 引用 ": " / refs ",
+    " / 命中缺失 ": " / missing hits ",
+    "（其中 ": "(of which ",
+    " 个是画布扫描没算到、从 ComfyUI 官方缺失清单补进来的，同样可一键修复）": " came from ComfyUI's official missing list rather than the canvas scan; they can also be fixed in one click)",
+    "全部扫描：未加载（未勾选）、未连线、已忽略（群组忽略/行停用）、已静音的模型也算进来了；候选仍按底模家族筛选（XL/光辉同系）": "Scan all: unloaded (unchecked), unlinked, ignored (ignored group/disabled row) and muted models are included; candidates are still filtered by base-model family (XL / Illustrious = same family)",
+    "只算真正参与运行的加载器，子图里的也算，静音/旁路/没接线的/被忽略的不算；候选已按底模家族筛选（XL/光辉同系）": "Counts only loaders that really run, including those in subgraphs; muted/bypassed/unlinked/ignored ones are excluded. Candidates are filtered by base-model family (XL / Illustrious = same family)",
+    "画布上缺 ": "Canvas is missing ",
+    "）。每个只给 1 条候选。": "). Only 1 candidate per item.",
+    "画布上没有缺失的模型 🎉（本次扫到 ": "No missing models on the canvas 🎉 (this scan found ",
+    " 个模型引用；若你确认还缺，点「重新扫描」或按 Ctrl+F5 再试）": " model references; if you believe some are still missing, click Rescan or press Ctrl+F5)",
+    "Checkpoint / Diffusion 清单与信息": "Checkpoint / Diffusion list & info",
+    "LoRA 模型": "LoRA Models",
+    "浏览、添加或替换 LoRA": "Browse, add or replace LoRAs",
+    "粘贴 <lora:名称:M:C> 串，或拖入图片/工作流": "Paste a <lora:name:M:C> string, or drop an image / workflow",
+    "扫画布上真正在用的加载器，逐个给下载候选": "Scan loaders actually used on the canvas and give download candidates",
+    "画廊、筛选与视图开关": "Gallery, filters and view toggles",
+    "已复制": "Copied",
+    "打开失败：": "Open failed: ",
+    "替换封面（本地图片）": "Replace cover (local image)",
+    "上传封面（本地图片）": "Upload cover (local image)",
+    "打开所在文件夹": "Open containing folder",
+    "复制文件路径": "Copy file path",
+    "正在爬取： ": "Fetching: ",
+    "已获取：": "Fetched: ",
+    "（按名字匹配，请核对）": "(matched by name; please verify)",
+    "没找到：": "Not found: ",
+    "Civitai 上没有这个模型": "This model is not on Civitai",
+    "爬取失败：": "Fetch failed: ",
+    "封面已更新": "Cover updated",
+    "文件名": "File name",
+    "位置": "Location",
+    "未知": "Unknown",
+    "备注已保存（LoRA Manager 已同步）": "Notes saved (synced with LoRA Manager)",
+    "备注已保存": "Notes saved",
+    "备注保存失败：": "Notes save failed: ",
+    "信息来自 Civitai，已写入同名 sidecar（与 Lora Manager 通用）。": "Info came from Civitai, written to the same-name sidecar (shared with Lora Manager).",
+    "还没有 Civitai 信息，点右下角「爬取信息」下载。": "No Civitai info yet; click Fetch Info at the bottom right to download.",
+    "这个模型还没有 Civitai 信息": "This model has no Civitai info yet",
+    "信息已写入 sidecar": "Info written to sidecar",
+    "下载失败：": "Download failed: ",
+    "没有拿到 Civitai 信息": "No Civitai info obtained",
+    "🏠 根目录": "🏠 Root folder",
+    "按名称": "By name",
+    "按修改时间": "By modified time",
+    "所有基础模型的信息都已齐全": "All base models already have complete info",
+    "下载中断：": "Download interrupted: ",
+    "跟随全局": "Follow global",
+    "改动全局默认颜色时，本条会一起变化": "Changes when the global default color changes",
+    "独立固定": "Fixed",
+    "本条使用自己的颜色，不受全局改动影响": "This row uses its own color and ignores global changes",
+    "步数": "Steps",
+    "重绘幅度": "Denoise",
+    "采样器": "Sampler",
+    "调度器": "Scheduler",
+    "起始步": "Start step",
+    "结束步": "End step",
+    "加噪": "Add noise",
+    "LoRA图片列表已加载，共": "LoRA image list loaded, ",
+    "个LoRA": " LoRA(s)",
+    "一键补全": "One-Click Fill",
+    "（拖到右侧可生成文件夹，单击直接放入节点）": "(drag right to create a folder, click to add directly to the node)",
+    "输入新的预设名称：": "Enter the new preset name: ",
+    "保存为预设": "Save as Preset",
+    "预设名称：": "Preset name: ",
+    "给这个分类起个名字：": "Name this category: ",
+    "　已有 ": "　Existing ",
+    " 组": " group(s)",
+    "　位置 ": "　Position ",
+    "CLIP 跟随模型权重\n右键改为自定义": "CLIP follows model weight\nRight-click to customize",
+    "CLIP 自定义权重\n右键恢复跟随": "Custom CLIP weight\nRight-click to follow model weight",
+    "单击修改模型权重": "Click to edit model weight",
+    "（未定位保留，运行时提示缺失）": "(kept unresolved; reported missing at runtime)",
+    "网络没有更贴近的候选（上面那条本地匹配已经更像，直接用它即可）": "No closer candidate online (the local match above is closer; use it directly)",
+    "提示词（拖入图片抓取 · 来源：": "Prompts (fetched from dropped image · source: ",
+    "图片元数据": "Image metadata",
+    "【第": "[Sampling pass ",
+    "段采样 · ": " · ",
+    "[整图描述] ": "[Overall description] ",
+    "[框": "[Box ",
+    "正向提示词（MOSS 工作流 JSON 还原）": "Positive prompt (restored from MOSS workflow JSON)",
+    "正向原文（进 CLIP 的画框载荷）": "Positive source (frame payload fed to CLIP)",
+    "正向提示词": "Positive prompt",
+    "画框元素清单（": "Frame element list (",
+    " 项 · 从正向里的画框 JSON 渲染）": " items · rendered from the frame JSON in the positive prompt)",
+    "负向提示词": "Negative prompt",
+    "采样参数（拖入图片抓取 · 来源：": "Sampling parameters (fetched from dropped image · source: ",
+    "图里抓到 ": "Found ",
+    " 段采样，每段独立勾选是否同步（画布有该节点才写得进）；种子可单独不套用；底模只展示不套用。": " sampling pass(es) in the image; each can be checked independently for syncing (only written if the canvas has that node); the seed can be opted out; the base model is display-only.",
+    "勾选要同步的参数后点下方按钮；种子可单独不套用；底模只展示不套用。": "Check the parameters to sync and click the button below; the seed can be opted out; the base model is display-only.",
+    "一段（主采样）": "Pass 1 (main)",
+    "二段（二采）": "Pass 2 (second pass)",
+    "第 ": "Pass ",
+    " 段": " segment",
+    "⚠ 画布没有可配对的采样节点": "⚠ No matching sampler node on the canvas",
+    "画布上没有任何采样节点能配对这一段，勾了也写不进去": "No sampler node on the canvas matches this pass; checking it will not write anything",
+    "⚠ 底模家族不同（图：": "⚠ Different base-model families (image: ",
+    " · 画布：": " · canvas: ",
+    "），采样参数不建议直接套用": "); sampling parameters are not recommended to apply directly",
+    "MOSS 与 K2 这类不同底模家族的采样参数没有可比性，默认不勾选；确认要套用可手动勾选": "Sampling parameters across different base-model families such as MOSS and K2 are not comparable; unchecked by default. Check manually if you really want to apply.",
+    "✓ 将写入画布节点 #": "✓ Will write to canvas node #",
+    "按": "By ",
+    "节点号": "node ID",
+    "潜空间链阶段顺序（首采对首采、二采对二采）": "latent chain stage order (pass 1 to pass 1, pass 2 to pass 2)",
+    "类型与参数相似度": "type and parameter similarity",
+    "配对": "match",
+    "✓ 同族跨类型：关键参数已换算对应（画布 #": "✓ Same family, different type: key params converted (canvas #",
+    "图里这段与画布节点采样器类型不同，但属同族：种子/步数/CFG/采样器/调度器直接对应，重绘幅度与起止步自动换算": "This pass's sampler type differs from the canvas node but is in the same family: seed/steps/CFG/sampler/scheduler map directly; denoise and start/end steps are converted automatically",
+    "画布上没有匹配的采样节点（勾选的段对应的画布节点不存在），什么都没改。": "No matching sampler node on the canvas (the canvas node for the checked pass does not exist); nothing was changed.",
+    "写入 ": "Wrote ",
+    " 项": " item(s)",
+    " 项画布本来就是该值（未改动）": " item(s) already had that value on the canvas (unchanged)",
+    " 项被连线接管且追不到可写的值节点": " item(s) are driven by links and no writable value node could be traced",
+    " 项在画布节点上没有对应控件": " item(s) have no matching widget on the canvas node",
+    " 项写入未生效（该控件由内部状态接管，赋值被忽略）": " item(s) write had no effect (the widget is driven by internal state and ignored the assignment)",
+    "完成：": "Done: ",
+    "（涉及 ": "(involving ",
+    " 个采样节点）。": " sampler node(s)).",
+    "画布参数与图片完全一致，没有需要改动的地方（涉及 ": "Canvas parameters already match the image exactly; nothing to change (involving ",
+    "已就绪": "Ready",
+    "（无数据）": "(no data)",
+    "提示词抓取": "Prompt Fetch",
+    "采样参数抓取": "Sampling Params Fetch",
+    " 段）": " pass(es))",
+    "加入节点": "Add to Node",
+    "输入新的分类名称：": "Enter the new category name: ",
+    "我的收藏": "My Favorites",
+    "给这个收藏夹起个名字：": "Name this favorite list: ",
+    "输入新的收藏夹名称：": "Enter the new favorite list name: ",
+    "触发词正在输出。单击屏蔽所有触发词（不影响各行小开关的状态）": "Trigger words are being output. Click to hide all trigger words (per-row switches are unaffected)",
+    "所有触发词已被屏蔽。单击恢复输出（各行小开关状态保持不变）": "All trigger words are hidden. Click to restore output (per-row switches stay as they are)",
+    "本节点的所有输出都没连到下游，ComfyUI 不会执行它，在这里勾选/取消 LoRA 不会影响出图。": "None of this node's outputs are linked downstream, so ComfyUI will not execute it; toggling LoRAs here will not affect generation.",
+    "链末端需要 model 输入才会应用 LoRA；请把上游模型接到本节点的 model 输入。": "The terminal loader needs a model input to apply LoRAs; connect an upstream model to this node's model input.",
+    "本节点的 model 输出没有下游，LoRA 虽然会加载但不会传到采样器。": "This node's model output has no downstream node; LoRAs will load but will not reach the sampler.",
+    "本节点已接入工作流。": "This node is wired into the workflow.",
+    "点击打开所在文件夹": "Click to open the containing folder",
+    "未找到作者推荐权重，可手动填写": "No author-recommended weight found; you can enter it manually",
+    "推荐权重": "Recommended weight",
+    "触发词": "Trigger words",
+    "附加备注": "Additional notes",
+    "\n（改过后端的话需要重启 ComfyUI，再保存一次即可持久化）": "\n(if the backend was updated, restart ComfyUI and save once more to persist)",
+    "加载 LoRA 信息": "Load LoRA Info",
+    "批量加载 LoRA 信息（已选 ": "Batch load LoRA info (selected ",
+    "（来源请求受限，已暂停，可稍后重试）": "(source rate-limited; paused, retry later)",
+    "全部本地 LoRA": "All local LoRAs",
+    "当前节点全部 LoRA（含禁用项）": "All LoRAs in this node (incl. disabled)",
+    "全部本地基础模型（Checkpoint / Diffusion）": "All local base models (Checkpoint / Diffusion)",
+    "仅看待处理": "Pending only",
+    "所有本地缺项": "All locally missing items",
+    "未找到来源": "Source not found",
+    "全部状态": "All statuses",
+    "触发词 (.txt)": "Trigger words (.txt)",
+    "补全所选信息": "Fill Selected Info",
+    "重新检查来源": "Recheck Source",
+    "更新已有信息": "Update Existing Info",
+    "全选": "Select All",
+    "反选": "Invert",
+    "只选待补": "Pending Only",
+    "清空": "Clear",
+    "刷新列表": "Refresh List",
+    "当前范围": "In scope",
+    "已勾选": "Checked",
+    "将处理": "Will process",
+    "无需获取": "No fetch needed",
+    "本地异常": "Local error",
+    "只有当前范围和筛选结果中勾选的 LoRA 会被处理。": "Only checked LoRAs in the current scope and filter results are processed.",
+    "选择": "Selection",
+    "处理结果": "Results",
+    "已补充": "Filled",
+    "检查完成": "Checked",
+    "已整理": "Reviewed",
+    "已恢复": "Restored",
+    "已跳过": "Skipped",
+    "部分完成": "Partial",
+    "失败": "Failed",
+    "停止后续下载": "Stop remaining downloads",
+    "重试当前范围失败项": "Retry failed items in current scope",
+    "已有": "Present",
+    "待获取": "Pending",
+    "未提供": "Not provided",
+    "未匹配": "Unmatched",
+    "不可用": "Unavailable",
+    "不支持": "Unsupported",
+    "未提取": "Not extracted",
+    "读取异常": "Read error",
+    "预览": "Preview",
+    "缺": "Missing",
+    "暂无符合条件的基础模型": "No matching base models",
+    "暂无符合条件的 LoRA": "No matching LoRAs",
+    "更新所选类型的现有信息文件（含 .txt）；节点权重和自定义触发词保持不变。": "Update existing info files for the selected types (incl. .txt); node weights and custom trigger words stay unchanged.",
+    "覆盖所选信息文件，节点设置不变。": "Overwrite selected info files; node settings unchanged.",
+    "重查未提供、未匹配或未提取的所选字段，保留已有文件和节点设置。": "Re-query selected fields that are not provided, unmatched or not extracted; keep existing files and node settings.",
+    "重查缺项，保留已有内容。": "Re-query missing items; keep existing content.",
+    "补全未检查或获取失败的所选字段；已确认无内容的字段跳过，保留已有文件和节点设置。": "Fill selected fields that are unchecked or failed; fields confirmed empty are skipped; keep existing files and node settings.",
+    "补全待处理项，已确认空值不重复获取。": "Fill pending items; confirmed empty values are not fetched again.",
+    "将所选字段标记为用户已整理，普通补全跳过；不检查在线来源，可随时撤销。": "Mark selected fields as manually reviewed so normal fill skips them; no online source check; can be undone anytime.",
+    "人工标记已整理，不联网。": "Manually marked as reviewed; no network access.",
+    "仅撤销所选字段的人工整理标记，恢复原来的补全判断；不会立即获取在线信息。": "Only undo the manual review marks on selected fields and restore normal fill logic; no online info is fetched immediately.",
+    "撤销人工标记，不联网。": "Undo manual marks; no network access.",
+    "所有目录": "All folders",
+    "清单读取异常": "Failed to read the list",
+    "来源未提供": "Source not provided",
+    "全部启用": "Enable All",
+    "作者推荐权重范围 ": "Author recommended weight range ",
+    "作者推荐权重 ": "Author recommended weight ",
+    "\n⚠ 推荐值超出当前滑条上下限 [": "\n⚠ Recommended value exceeds the current slider limits [",
+    "]——请到 设置 → 布局样式 → 滑条参数 调高/调低 最大值、最小值": "] — adjust the min/max in Settings → Layout style → Slider options",
+    "\n单击套用到模型权重": "\nClick to apply to model weight",
+    "\n（当前已是推荐值）": "\n(already at the recommended value)",
+    "\n（范围滑块：按描述在区间内手动调整）": "\n(range slider: adjust manually within the range as described)",
+    "本条 LoRA 颜色": "This LoRA's color",
+    "选择颜色来源后，下方色块用于「独立固定」模式": "Choose the color source; the swatches below apply to Fixed mode",
+    "选中背景色": "Selected background",
+    "左侧色条": "Left color bar",
+    "文字色": "Text color",
+    "全局默认颜色": "Global default colors",
+    "跟随全局的 LoRA 使用此颜色；改动会同步到所有跟随全局的条目": "Used by LoRAs that follow global; changes sync to all items following global",
+    "本条文件夹颜色": "This folder's colors",
+    "无加载标题背景颜色": "Title background when not loading",
+    "加载时标题背景颜色": "Title background while loading",
+    "卡片背景": "Card background",
+    "全局默认文件夹颜色": "Global default folder colors",
+    "跟随全局的文件夹使用此颜色；改动会同步到所有跟随全局的文件夹": "Used by folders that follow global; changes sync to all folders following global",
+    "忽略时颜色": "Ignored color",
+    "未忽略颜色": "Normal color",
+    "保存配色预设": "Save color preset",
+    "我的配色": "My Palettes",
+    "给当前配色起个名字：": "Name the current palette: ",
+    "全部屏蔽": "Hide All",
+    "替换 LoRA": "Replace LoRA",
+    "编辑信息": "Edit Info",
+    "复制 LoRA": "Duplicate LoRA",
+    "单独复制此项": "Duplicate This Item Only",
+    "组成文件夹": "Make Group",
+    "额外群组（复制）": "Extra Group (Duplicate)",
+    "单独爬取": "Fetch This One",
+    "在 Civitai 打开": "Open on Civitai",
+    "颜色设置": "Color Settings",
+    "编辑信息/触发词": "Edit Info / Trigger Words",
+    "保存为预设组": "Save as Preset Group",
+    "保存当前 LORA 组为预设（同名会覆盖更新）": "Save the current LoRA group as a preset (same name overwrites)",
+    "\n当前分类：": "\nCurrent category: ",
+    "重命名": "Rename",
+    "重命名文件夹": "Rename folder",
+    "输入新的文件夹名称：": "Enter the new folder name: ",
+    "当前节点": "Current node",
+    "🧱 基础模型": "🧱 Base Models",
+    "替换": "Replace",
+    "组 ": "Group ",
+    "（本节点）": " (this node)",
+    "（预设组）": " (preset group)",
+    "新组": "New group",
+    "(根目录)": "(root)",
+    "类型": "Type",
+    "大小": "Size",
+    "标签": "Tags",
+    "信息来源": "Info source",
+    "Civitai（sidecar 已写入）": "Civitai (written to sidecar)",
+    "路径": "Path",
+    "已添加 MA 加载器，接着选中的 LoRA 会加进这个节点": "MA Loader added; LoRAs selected next will be added to this node",
+    "① 重复 LoRA（哈希相同）": "① Duplicate LoRAs (same hash)",
+    "② LoRA 更新（Civitai）": "② LoRA Updates (Civitai)",
+    " · 响应开头: ": " · Response starts with: ",
+    "<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 ": "<div style='color:#888;font-size:11px;margin-bottom:8px;'>This scan: ",
+    " 个 LoRA 路径，已读取 ": " LoRA path(s) in scope, ",
+    " 个文件。</div>": " file(s) read.</div>",
+    " 个文件，查询 Civitai 中…</div>": " file(s), querying Civitai…</div>",
+    "本地版本: ": "Local version: ",
+    "  ·  文件: ": " · File: ",
+    "步长": "Step",
+    "最小值": "Minimum",
+    "最大值": "Maximum",
+    "滑条宽度(px)": "Slider width (px)",
+    "滑条旁显示当前数值": "Show current value next to the slider",
+    "拖动时吸附 0（±0.02 范围内）": "Snap to 0 while dragging (within ±0.02)",
+    "隐藏 CLIP 权重列": "Hide CLIP weight column",
+    "隐藏推荐权重列": "Hide recommended weight column",
+    "导入失败：": "Import failed: ",
+    "导出预设和收藏": "Export Presets and Favorites",
+    "导出失败：": "Export failed: ",
+    "导入预设和收藏": "Import Presets and Favorites",
+    "个（与 LoRA Manager 同步）": " item(s) (synced with LoRA Manager)",
+    "完成：更新": "Done: updated",
+    "放大模型": "Upscale models",
+    "其他模型": "Other models",
+    "打开失败": "Failed to open",
+    "扫描失败": "Scan failed",
+    "替换失败": "Replace failed",
+    "文件内容不是有效的 JSON 对象": "File content is not a valid JSON object",
+    "文件里没有 presets 字段": "No \"presets\" field in file",
+    "JSON 里没找到 LoRA 节点或 <lora:…> 标签": "No LoRA nodes or <lora:...> tags found in JSON",
+    "读取图片元数据失败": "Failed to read image metadata",
+    "图里有生成参数，但没找到 LoRA": "Generation parameters found, but no LoRA",
 };
 
-// 语言判定：只有中文系统用中文，其它系统一律英文。可用 localStorage MPL_LANG 手动覆盖。
+
+
+// 模板字符串英文词典：键为各静态片段用 \u0001 连接（由 mplTF 还原）
+const MPL_I18N_TPL = {
+    "复制 LoRA（\u0001 个）": "Copy LoRA (\u0001)",
+    "本层 \u0001 个模型 · \u0001 个文件夹": "\u0001 models in this level · \u0001 folders",
+    "找到 \u0001 个模型": "Found \u0001 model(s)",
+    "下载信息 (\u0001)": "Download Info (\u0001)",
+    "下载中… \u0001/\u0001": "Downloading… \u0001/\u0001",
+    "CLIP 权重 \u0001（跟随模型权重）\n右键切换为自定义": "CLIP weight \u0001 (follows model weight)\nRight-click to customize",
+    "CLIP 权重 \u0001（自定义）\n左键修改 / 右键恢复跟随模型权重": "CLIP weight \u0001 (custom)\nLeft-click to edit / right-click to follow model weight",
+    "\u0001\n标题：\u0001": "\u0001\nTitle: \u0001",
+    "确定删除预设 \"\u0001\" 吗？": "Delete preset \"\u0001\"?",
+    "已解析 \u0001 个": "Parsed \u0001 item(s)",
+    "删除分类 \"\u0001\"？分类里的预设会移到「未分类」。": "Delete category \"\u0001\"? Presets in it move to Uncategorized.",
+    "删除收藏夹 \"\u0001\"？": "Delete favorite list \"\u0001\"?",
+    "⚠ \u0001 未接入：输出没有任何连线，改动不会执行": "⚠ \u0001 not connected: its output has no links, changes will not run",
+    "⚠ \u0001 未连接 model 输入，无法加载 LoRA": "⚠ \u0001 has no model input connected; cannot load LoRA",
+    "⚠ \u0001 model 输出未连接，LoRA 不会进采样器": "⚠ \u0001 model output is not connected; LoRA will not reach the sampler",
+    "\n                    <span style=\"font-size: 14px;\">&#x1F31F;</span>\n                    <span style=\"flex: 1;\">\n                        已检测到 Klein 模型，请前往 <b>&#x2699;&#xFE0F;设置 &rarr; LoRA 加载模式</b>\n                        启用 <b>tonera-Klein-Nunchaku</b> 模式以正确加载 LoRA\n                    </span>\n                    <button\n                        style=\"background:#2e7d32;border:1px solid #4CAF50;color:#a5d6a7;border-radius:3px;padding:2px 8px;cursor:pointer;font-size:11px;flex-shrink:0;\"\n                    >前往设置</button>\n                ": "\n                    <span style=\"font-size: 14px;\">&#x1F31F;</span>\n                    <span style=\"flex: 1;\">\n                        Klein model detected. Go to <b>&#x2699;&#xFE0F;Settings &rarr; LoRA Loading Mode</b>\n                        and enable <b>tonera-Klein-Nunchaku</b> mode to load LoRA correctly\n                    </span>\n                    <button\n                        style=\"background:#2e7d32;border:1px solid #4CAF50;color:#a5d6a7;border-radius:3px;padding:2px 8px;cursor:pointer;font-size:11px;flex-shrink:0;\"\n                    >Go to Settings</button>\n                ",
+    "编辑 LoRA 内容: \u0001": "Edit LoRA content: \u0001",
+    "加载中 \u0001/\u0001：\u0001": "Loading \u0001/\u0001: \u0001",
+    "完成：处理 \u0001 个（触发词 \u0001 个、推荐权重 \u0001 个、预览 \u0001 个），失败 \u0001 个": "Done: processed \u0001 (trigger words \u0001, recommended weight \u0001, preview \u0001), failed \u0001",
+    "部分失败：": "Partially failed: ",
+    "将强制重新爬取当前工作流中 \u0001 个 LoRA 的信息（触发词+预览图），\n并把结果更新到所有已成型组里。\n\n本地自命名、来源查不到的 LoRA 会跳过，保持原样。\n\n开始吗？": "This will force re-fetch info (trigger words + preview) for \u0001 LoRA(s) in the current workflow,\nand write the results back to every formed group.\n\nLocally named LoRAs without a known source are skipped and left unchanged.\n\nStart?",
+    "共 \u0001 个 LoRA · 强制重爬并回填到所有组": "\u0001 LoRA(s) total · force re-fetch and write back to all groups",
+    "处理中 \u0001/\u0001：\u0001": "Processing \u0001/\u0001: \u0001",
+    "完成：触发词 \u0001 个 · 推荐权重 \u0001 个 · 来源未找到 \u0001 个 · 失败 \u0001 个 \u0001": "Done: trigger words \u0001 · recommended weight \u0001 · source not found \u0001 · failed \u0001 \u0001",
+    "作者推荐权重 \u0001\u0001，已保存到信息管理": "Author recommended weight \u0001\u0001, saved to Info Manager",
+    "【触发词\u0001】\u0001\n右键选择全部屏蔽或单项屏蔽": "[Triggers \u0001] \u0001\nRight-click to hide all or individual triggers",
+    "【触发词开】\u0001\n右键切换触发词开/关": "[Triggers ON] \u0001\nRight-click to toggle triggers on/off",
+    "【触发词全部屏蔽】\u0001 个已隐藏\n右键选择单项启用或全部启用": "[All Triggers Hidden] \u0001 hidden\nRight-click to enable one or all",
+    "触发词（\u0001 个）": "Trigger words (\u0001)",
+    "(未命名 \u0001)": "(Unnamed \u0001)",
+    "跳转到节点：\u0001": "Jump to node: \u0001",
+    "已选择 \u0001 个 LoRA": "\u0001 LoRA(s) selected",
+    "已导出 \u0001 个预设、\u0001 个收藏夹": "Exported \u0001 preset(s), \u0001 favorite list(s)",
+    "\u0001 (\u0001个LoRA)": "\u0001 (\u0001 LoRA)",
+    "确定要删除预设 \"\u0001\" 吗？": "Delete preset \"\u0001\"?",
+};// 语言判定：跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language。
+// 可用 localStorage MPL_LANG = "zh"/"en" 手动覆盖；取不到设置时默认英文。
 function mplGetCurrentLanguage() {
     try {
         const override = localStorage.getItem("MPL_LANG");
         if (override === "zh" || override === "en") return override;
     } catch (e) { /* ignore */ }
     try {
-        const nav = String(navigator.language || (navigator.languages && navigator.languages[0]) || "").toLowerCase();
-        return nav.startsWith("zh") ? "zh" : "en";
-    } catch (e) {
-        return "zh";
-    }
+        let locale = "";
+        const a = (typeof app !== "undefined" && app) ? app : null;
+        const settings = a && a.ui && a.ui.settings;
+        if (settings && typeof settings.getSettingValue === "function") {
+            locale = settings.getSettingValue("Comfy.Locale") || "";
+        }
+        if (!locale) {
+            try { locale = localStorage.getItem("Comfy.Locale") || ""; } catch (e) { /* ignore */ }
+        }
+        locale = String(locale || "").trim().toLowerCase();
+        if (locale.startsWith("zh")) return "zh";
+    } catch (e) { /* ignore */ }
+    return "en";
 }
 
 function mplTranslateText(text, lang) {
@@ -7729,6 +8531,23 @@ function mplTranslateText(text, lang) {
 
 function mplT(text) {
     return mplTranslateText(text, mplGetCurrentLanguage());
+}
+
+// 带插值的模板字符串：先查模板词典（\u0001 为占位符），否则按片段查普通词典
+function mplTF(strings, ...values) {
+    const lang = mplGetCurrentLanguage();
+    const joinVals = (parts, translate) => parts.reduce((s, p, i) => s + (translate ? mplTranslateText(p, lang) : p) + (i < values.length ? String(values[i] == null ? "" : values[i]) : ""), "");
+    if (lang === "zh") return joinVals(strings, false);
+    const tpl = MPL_I18N_TPL[strings.join("\u0001")];
+    if (tpl !== undefined) {
+        let i = 0;
+        return tpl.replace(/\u0001/g, () => {
+            const v = values[i];
+            i += 1;
+            return String(v == null ? "" : v);
+        });
+    }
+    return joinVals(strings, true);
 }
 
 let mplMetadataModal = null;
@@ -8808,10 +9627,10 @@ app.registerExtension({
                 };
                 footer.append(
                     createBtn("plus", mplT("添加"), "mpl-btn-add", () => this.showAddLoraModal()),
-                    createBtn("paste", "LORA串导入", "mpl-btn-lorastring", () => this.showLoraStringModal()),
+                    createBtn("paste", mplT("LORA串导入"), "mpl-btn-lorastring", () => this.showLoraStringModal()),
                     createBtn("folderPlus", mplT("空预设"), "mpl-btn-preset", () => this.addFolder()),
                     createBtn("download", mplT("信息下载"), "mpl-btn-metadata", () => this.showBatchMetadataModal()),
-                    createBtn("refresh", "一键补全", "mpl-btn-metadata", () => this.fetchAllLoraMetadata()),
+                    createBtn("refresh", mplT("一键补全"), "mpl-btn-metadata", () => this.fetchAllLoraMetadata()),
                     createBtn("palette", mplT("颜色"), "mpl-btn-icon", () => this.showColorPresetModal()),
                     createBtn("settings", mplT("设置"), "mpl-btn-icon", () => this.showSettingsModal())
                 );
@@ -8967,7 +9786,7 @@ app.registerExtension({
                     el.classList.toggle("mpl-sidebar-collapsed", collapsed);
                 });
                 document.querySelectorAll(".mpl-sidebar-toggle").forEach(t => {
-                    t.title = mplT(collapsed ? "展开侧边栏" : "收起侧边栏");
+                    t.title = mplT(collapsed ? mplT("展开侧边栏") : mplT("收起侧边栏"));
                     t.setAttribute("aria-expanded", String(!collapsed));
                 });
             }
@@ -9000,8 +9819,8 @@ app.registerExtension({
                     sec.appendChild(list);
                     return { sec, list };
                 };
-                const presets = mkSection(mplT("预设分类"), () => this._mplNewPresetCategory(), "新建预设分类");
-                const favors = mkSection(mplT("LORA收藏夹"), () => this._mplNewFavoriteCollection(), "新建收藏夹");
+                const presets = mkSection(mplT("预设分类"), () => this._mplNewPresetCategory(), mplT("新建预设分类"));
+                const favors = mkSection(mplT("LORA收藏夹"), () => this._mplNewFavoriteCollection(), mplT("新建收藏夹"));
                 presets.sec.classList.add("mpl-side-section-presets");
                 favors.sec.classList.add("mpl-side-section-favors");
                 presets.list.addEventListener("dragover", (e) => e.preventDefault());
@@ -9155,14 +9974,14 @@ app.registerExtension({
                 });
                 const presetItem = (n) => ({
                     label: n,
-                    title: n + "（拖到右侧可生成文件夹，单击直接放入节点）",
+                    title: n + mplT("（拖到右侧可生成文件夹，单击直接放入节点）"),
                     kind: "preset",
                     payload: { kind: "mpl-preset", name: n },
                     onClick: () => this._mplApplyPreset(n),
                     onContext: (e) => this._mplPresetMenu(n, e.clientX, e.clientY),
                 });
                 this._presetListEl.appendChild(this._mplSideGroup({
-                    label: "全部分类", count: presetNames.length, key: "preset:all", defaultOpen: false, groupKey: "all:presets",
+                    label: mplT("全部分类"), count: presetNames.length, key: "preset:all", defaultOpen: false, groupKey: "all:presets",
                     items: presetNames.map(presetItem),
                 }));
                 const dropIntoCategory = (category) => (e) => this._mplDropFolderAsPreset(e, category);
@@ -9175,7 +9994,7 @@ app.registerExtension({
                     }));
                 });
                 this._presetListEl.appendChild(this._mplSideGroup({
-                    label: "未分类", count: uncat.length, key: "preset:uncat", defaultOpen: true, groupKey: "cat:",
+                    label: mplT("未分类"), count: uncat.length, key: "preset:uncat", defaultOpen: true, groupKey: "cat:",
                     items: uncat.map(presetItem),
                     onDrop: dropIntoCategory(""),
                 }));
@@ -9196,7 +10015,7 @@ app.registerExtension({
                     onContext: cname ? () => this._mplRemoveFavorite(n, cname) : null,
                 });
                 this._favListEl.appendChild(this._mplSideGroup({
-                    label: "全部收藏夹", count: allItems.length, key: "fav:all", defaultOpen: false, groupKey: "all:fav",
+                    label: mplT("全部收藏夹"), count: allItems.length, key: "fav:all", defaultOpen: false, groupKey: "all:fav",
                     items: allItems.map(x => favItem(x.n, "")),
                 }));
                 st.favorites.forEach(c => {
@@ -9477,7 +10296,7 @@ app.registerExtension({
             // ---------- 预设操作 ----------
             nodeType.prototype._mplApplyPreset = function(name, drop) {
                 const folders = mplPresetFolders(MPL_SIDEBAR.presets[name]);
-                if (!folders.length) { void mplAlert("该预设没有可用的 LoRA"); return; }
+                if (!folders.length) { void mplAlert(mplT("该预设没有可用的 LoRA")); return; }
                 const added = [];
                 folders.forEach(f => {
                     const copy = JSON.parse(JSON.stringify(f));
@@ -9503,8 +10322,8 @@ app.registerExtension({
 
             nodeType.prototype._mplPresetMenu = function(name, x, y) {
                 this._mplSideMenu(x || 200, y || 200, [{
-                    label: "重命名预设", fn: async () => {
-                        const nn = await mplAsk("重命名预设", name, { message: "输入新的预设名称：" });
+                    label: mplT("重命名预设"), fn: async () => {
+                        const nn = await mplAsk(mplT("重命名预设"), name, { message: mplT("输入新的预设名称：") });
                         if (!nn || !nn.trim() || nn.trim() === name) return;
                         const newName = nn.trim();
                         try {
@@ -9514,18 +10333,18 @@ app.registerExtension({
                             });
                             const rj = await resp.json();
                             if (!rj || rj.status !== "success") {
-                                await mplAlert("重命名失败：" + ((rj && rj.message) || "未知错误"));
+                                await mplAlert(mplT("重命名失败：") + ((rj && rj.message) || mplT("未知错误")));
                                 return;
                             }
                             await mplLoadSidebar(true);
                             mplRefreshAllSidebars();
                         } catch (e) {
-                            await mplAlert("重命名失败：" + e);
+                            await mplAlert(mplT("重命名失败：") + e);
                         }
                     }
                 }, {
-                    label: "删除预设：" + name, danger: true, fn: async () => {
-                        if (!(await mplConfirm(`确定删除预设 "${name}" 吗？`, { danger: true, okText: "删除" }))) return;
+                    label: mplT("删除预设：") + name, danger: true, fn: async () => {
+                        if (!(await mplConfirm(mplTF`确定删除预设 "${name}" 吗？`, { danger: true, okText: mplT("删除") }))) return;
                         await api.fetchApi("/malora/lora/delete_preset", {
                             method: "POST", headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ name }),
@@ -9565,8 +10384,8 @@ app.registerExtension({
                 const folder = (this.loraData.folders || []).find(f => this._uidFor(f) === uid);
                 if (!folder) return;
                 const def = folder.name || "预设";
-                const name = await mplAsk("保存为预设", def, {
-                    message: category ? `保存到分类「${category}」，预设名称：` : "预设名称：",
+                const name = await mplAsk(mplT("保存为预设"), def, {
+                    message: category ? `保存到分类「${category}」，预设名称：` : mplT("预设名称："),
                 });
                 if (!name || !name.trim()) return;
                 const content = { folders: [JSON.parse(JSON.stringify(folder))] };
@@ -9576,11 +10395,11 @@ app.registerExtension({
                     method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ name, content, category }),
                 }).then(() => mplLoadSidebar(true)).then(() => mplRefreshAllSidebars())
-                  .catch((err) => mplAlert("保存预设失败: " + err));
+                  .catch((err) => mplAlert(mplT("保存预设失败: ") + err));
             };
 
             nodeType.prototype._mplNewPresetCategory = async function() {
-                const name = await mplAsk("新建预设分类", "", { message: "给这个分类起个名字：" });
+                const name = await mplAsk(mplT("新建预设分类"), "", { message: mplT("给这个分类起个名字：") });
                 if (!name || !name.trim()) return;
                 const n = name.trim();
                 if (!MPL_SIDEBAR.categories.includes(n)) MPL_SIDEBAR.categories.push(n);
@@ -9604,13 +10423,13 @@ app.registerExtension({
                 dlg.className = "mpl-lorastring-dialog";
                 dlg.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:18px 20px;width:min(780px,92vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.65);color:#e8e8ee;font-size:13px;";
                 const head = document.createElement("div");
-                head.textContent = "LORA 串导入（模型权重 / CLIP 权重）";
+                head.textContent = mplT("LORA 串导入（模型权重 / CLIP 权重）");
                 head.style.cssText = "font-size:16px;font-weight:700;color:#f2f3f7;margin-bottom:12px;cursor:move;user-select:none;";
                 const body = document.createElement("div");
                 body.style.cssText = "min-height:0;display:flex;flex-direction:column;gap:10px;";
 
                 const tip = document.createElement("div");
-                tip.textContent = "整段粘贴 <lora:名称:模型权重:CLIP权重> 即可；名称会按本机 LoRA 文件自动补全路径。单击 M / C 可改权重。";
+                tip.textContent = mplT("整段粘贴 <lora:名称:模型权重:CLIP权重> 即可；名称会按本机 LoRA 文件自动补全路径。单击 M / C 可改权重。");
                 tip.style.cssText = "color:#929ca9;font-size:12px;line-height:1.5;";
                 body.appendChild(tip);
 
@@ -9622,7 +10441,7 @@ app.registerExtension({
                 dropIcon.textContent = "⇪";
                 dropIcon.style.cssText = "font-size:28px;color:#8b9bff;line-height:1;";
                 const dropText = document.createElement("span");
-                dropText.textContent = "拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件";
+                dropText.textContent = mplT("拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件");
                 dropText.style.cssText = "flex:1;min-width:0;font-size:14px;font-weight:700;color:#e7ebfa;line-height:1.6;letter-spacing:.2px;";
                 const dropStatus = document.createElement("span");
                 dropStatus.style.cssText = "color:#9aa3b2;font-size:12px;font-weight:600;white-space:nowrap;";
@@ -9642,7 +10461,7 @@ app.registerExtension({
                 const nameRow = document.createElement("div");
                 nameRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
                 const nameLab = document.createElement("span");
-                nameLab.textContent = "预设名称";
+                nameLab.textContent = mplT("预设名称");
                 nameLab.style.cssText = "color:#929ca9;";
                 const nameInput = document.createElement("input");
                 nameInput.type = "text";
@@ -9658,7 +10477,7 @@ app.registerExtension({
                     const targetRow = document.createElement("div");
                     targetRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
                     const targetLab = document.createElement("span");
-                    targetLab.textContent = "添加到";
+                    targetLab.textContent = mplT("添加到");
                     targetLab.style.cssText = "color:#929ca9;";
                     const sel = document.createElement("select");
                     sel.style.cssText = "flex:1;min-width:180px;background:#15161c;border:1px solid #3b3d49;border-radius:7px;color:#e8e8ee;padding:6px 9px;";
@@ -9669,10 +10488,10 @@ app.registerExtension({
                         const nm = String(n.title || "").trim();
                         const groups = ((n.loraData && n.loraData.folders) || []).length;
                         op.value = String(i);
-                        op.textContent = "MA 加载器 #" + (n.id == null ? "?" : n.id)
+                        op.textContent = mplT("MA 加载器 #") + (n.id == null ? "?" : n.id)
                             + (nm ? "（" + nm + "）" : "")
-                            + (groups ? "　已有 " + groups + " 组" : "")
-                            + (pos ? "　位置 " + Math.round(pos[0]) + "," + Math.round(pos[1]) : "");
+                            + (groups ? mplT("　已有 ") + groups + mplT(" 组") : "")
+                            + (pos ? mplT("　位置 ") + Math.round(pos[0]) + "," + Math.round(pos[1]) : "");
                         if (n === this) op.selected = true;
                         sel.appendChild(op);
                     });
@@ -9701,22 +10520,22 @@ app.registerExtension({
                 count.style.cssText = "color:#9aa3b2;font-size:12px;flex:1;min-width:0;";
                 // 本机补丁：缺失 LoRA 一键抓 C站/RED站链接按钮（放在统计文字同行右侧空白处）
                 const findLinksBtn = document.createElement("button");
-                findLinksBtn.textContent = "🔗 查找缺失 LoRA 链接";
-                findLinksBtn.title = "对本机未定位的 LoRA 自动搜索 C站/RED站，按 LoRA 分组给出链接，点开即可下载";
+                findLinksBtn.textContent = mplT("🔗 查找缺失 LoRA 链接");
+                findLinksBtn.title = mplT("对本机未定位的 LoRA 自动搜索 C站/RED站，按 LoRA 分组给出链接，点开即可下载");
                 findLinksBtn.style.cssText = "flex:none;padding:3px 8px;border:1px solid #4a6ca8;border-radius:5px;background:#1c2740;color:#9fc0ff;font:11px system-ui,sans-serif;cursor:pointer;white-space:nowrap;";
                 findLinksBtn.style.display = "none";  // 有缺失时才显示
                 // 本机补丁（12/05）：抓取提示词 / 抓取采样参数（在「查找缺失」左边空白处，拖入图片后出现）
                 const metaBtnCss = "flex:none;padding:3px 8px;border:1px solid #3d6b52;border-radius:5px;background:#16281f;color:#8fe3b0;font:11px system-ui,sans-serif;cursor:pointer;white-space:nowrap;";
                 const promptBtn = document.createElement("button");
                 promptBtn.type = "button";
-                promptBtn.textContent = "📝 提示词抓取";
-                promptBtn.title = "从拖入的图片 / 工作流里抓取正向、负向提示词，弹窗展示供复制（拖入后自动抓取，点开即看）";
+                promptBtn.textContent = mplT("📝 提示词抓取");
+                promptBtn.title = mplT("从拖入的图片 / 工作流里抓取正向、负向提示词，弹窗展示供复制（拖入后自动抓取，点开即看）");
                 promptBtn.style.cssText = metaBtnCss;
                 promptBtn.style.display = "none";
                 const paramBtn = document.createElement("button");
                 paramBtn.type = "button";
-                paramBtn.textContent = "⚙ 采样参数抓取";
-                paramBtn.title = "从拖入的图片 / 工作流里抓取采样参数（Seed / 步数 / CFG / 采样器 / 调度器 / 模型等），可一键同步到画布采样节点（拖入后自动抓取，点开即看）";
+                paramBtn.textContent = mplT("⚙ 采样参数抓取");
+                paramBtn.title = mplT("从拖入的图片 / 工作流里抓取采样参数（Seed / 步数 / CFG / 采样器 / 调度器 / 模型等），可一键同步到画布采样节点（拖入后自动抓取，点开即看）");
                 paramBtn.style.cssText = metaBtnCss;
                 paramBtn.style.display = "none";
                 countRow.appendChild(count);
@@ -9749,8 +10568,8 @@ app.registerExtension({
                             el.className = "mpl-lorastring-weight";
                             el.textContent = label + " " + Number(value).toFixed(2);
                             el.title = key === "clipWeight"
-                                ? (mplClipFollowsWeight(it) ? "CLIP 跟随模型权重\n右键改为自定义" : "CLIP 自定义权重\n右键恢复跟随")
-                                : "单击修改模型权重";
+                                ? (mplClipFollowsWeight(it) ? mplT("CLIP 跟随模型权重\n右键改为自定义") : mplT("CLIP 自定义权重\n右键恢复跟随"))
+                                : mplT("单击修改模型权重");
                             el.style.cssText = "color:" + color + ";min-width:60px;text-align:right;cursor:pointer;";
                             el.onclick = async () => {
                                 const v = await mplEditValueAt(el, value, { label: key === "weight" ? "M" : "C" });
@@ -9782,8 +10601,8 @@ app.registerExtension({
                     });
                     const ok = parsed.filter(x => x._found).length;
                     const miss = missingNow().length;
-                    count.textContent = "解析 " + parsed.length + " · 本机 " + ok + " · 缺失 " + miss +
-                        (miss ? "（未定位保留，运行时提示缺失）" : "");
+                    count.textContent = mplT("解析 ") + parsed.length + mplT(" · 本机 ") + ok + mplT(" · 缺失 ") + miss +
+                        (miss ? mplT("（未定位保留，运行时提示缺失）") : "");
                     updateFindLinksBtn();
                 };
                 // 按钮状态跟着预搜索走：解析出缺失就自动开查，查完直接显示“候选已就绪”，
@@ -9797,18 +10616,18 @@ app.registerExtension({
                     if (ready) {
                         const hit = ready.filter(r => (r.candidates && r.candidates.length)
                             || (r.localNear && r.localNear.length)).length;
-                        findLinksBtn.textContent = "🔗 LoRA缺失查找已就绪" + (hit ? "（" + hit + "/" + miss.length + "）" : "");
-                        findLinksBtn.title = "候选已按 LoRA 分组准备好，点击打开查看";
+                        findLinksBtn.textContent = mplT("🔗 LoRA缺失查找已就绪") + (hit ? "（" + hit + "/" + miss.length + "）" : "");
+                        findLinksBtn.title = mplT("候选已按 LoRA 分组准备好，点击打开查看");
                         findLinksBtn.style.borderColor = "#3f8f6b";
                         findLinksBtn.style.background = "#12301f";
                         findLinksBtn.style.color = "#8fe3b2";
                     } else if (prefetch.running && prefetch.key === key) {
-                        findLinksBtn.textContent = "🔗 正在查找候选…（" + miss.length + " 项）";
+                        findLinksBtn.textContent = mplT("🔗 正在查找候选…（") + miss.length + mplT(" 项）");
                         findLinksBtn.style.borderColor = "#4a6ca8";
                         findLinksBtn.style.background = "#1c2740";
                         findLinksBtn.style.color = "#9fc0ff";
                     } else {
-                        findLinksBtn.textContent = "🔗 查找缺失 LoRA 链接";
+                        findLinksBtn.textContent = mplT("🔗 查找缺失 LoRA 链接");
                         findLinksBtn.style.borderColor = "#4a6ca8";
                         findLinksBtn.style.background = "#1c2740";
                         findLinksBtn.style.color = "#9fc0ff";
@@ -9917,11 +10736,11 @@ app.registerExtension({
                     const box = document.createElement("div");
                     box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;width:min(820px,92vw);max-height:82vh;overflow:auto;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
                     const h = document.createElement("div");
-                    h.textContent = "缺失 LoRA 下载入口（本机未定位 " + count + " 个）";
+                    h.textContent = mplT("缺失 LoRA 下载入口（本机未定位 ") + count + mplT(" 个）");
                     h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:10px;color:#f2f3f7;";
                     box.appendChild(h);
                     const hint = document.createElement("div");
-                    hint.textContent = "下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度（按整个文件名逐字比对，只有文件名完全一致才是 100%；同一系列的不同作品会明显更低），后面是实际下载文件名。先查档案站（civitaiarchive.com）的精确同名文件——它按文件名检索，命中给 RED 模型页；档案站没有才回落到 C站/RED 标题搜索（文件名 100% 命中即停）。跨底座家族的候选已过滤（XL/光辉视为同系，文件名里能认出底座时优先按它筛）。按相似度只留最像的 1 条（其它相近名字不再列）。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。";
+                    hint.textContent = mplT("下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度（按整个文件名逐字比对，只有文件名完全一致才是 100%；同一系列的不同作品会明显更低），后面是实际下载文件名。先查档案站（civitaiarchive.com）的精确同名文件——它按文件名检索，命中给 RED 模型页；档案站没有才回落到 C站/RED 标题搜索（文件名 100% 命中即停）。跨底座家族的候选已过滤（XL/光辉视为同系，文件名里能认出底座时优先按它筛）。按相似度只留最像的 1 条（其它相近名字不再列）。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。");
                     hint.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:12px;line-height:1.5;";
                     box.appendChild(hint);
                     const stemOf = (v) => String(v || "").replace(/\\/g, "/").split("/").pop()
@@ -9958,7 +10777,7 @@ app.registerExtension({
                         const localHit = mplBestLocalMatch(r.raw || r.name, localList, _mplStringImportFams);
                         if (localHit) g.appendChild(mplBuildLocalInfoRow(localHit, (n) => {
                             const cnt = applyLocalFixInString(r.raw || r.name, n);
-                            if (!cnt) void mplAlert("文本里没找到「" + (r.raw || r.name) + "」，请手动改");
+                            if (!cnt) void mplAlert(mplT("文本里没找到「") + (r.raw || r.name) + mplT("」，请手动改"));
                         }));
                         const cands = mplDropApproxWhenBetterCands((r.candidates || []).map(c => Object.assign({}, c, {
                             _sim: c.error ? 0 : mplCandidateSim(c, r.query || r.raw || r.name),
@@ -9968,13 +10787,13 @@ app.registerExtension({
                         const nearRows = localHit ? [] : (r.localNear || []);
                         const appendNear = () => nearRows.forEach(l => g.appendChild(mplBuildLocalInfoRow(l, (n) => {
                             const cnt = applyLocalFixInString(r.raw || r.name, n);
-                            if (!cnt) void mplAlert("文本里没找到「" + (r.raw || r.name) + "」，请手动改");
+                            if (!cnt) void mplAlert(mplT("文本里没找到「") + (r.raw || r.name) + mplT("」，请手动改"));
                         })));
                         if (!cands.length) {
                             const none = document.createElement("div");
                             none.textContent = localHit
-                                ? "网络没有更贴近的候选（上面那条本地匹配已经更像，直接用它即可）"
-                                : "未找到候选（可尝试用更短的名字在 RED/C站 手动搜）";
+                                ? mplT("网络没有更贴近的候选（上面那条本地匹配已经更像，直接用它即可）")
+                                : mplT("未找到候选（可尝试用更短的名字在 RED/C站 手动搜）");
                             none.style.cssText = "color:#9aa3b2;font-size:12px;";
                             g.appendChild(none);
                             appendNear();
@@ -9986,15 +10805,15 @@ app.registerExtension({
                         const sr = document.createElement("div");
                         sr.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0 1px;border-top:1px dashed #3a3d4a;margin-top:4px;";
                         const sl = document.createElement("span");
-                        sl.textContent = "各站搜索：";
+                        sl.textContent = mplT("各站搜索：");
                         sl.style.cssText = "color:#8b93a3;font-size:11px;";
                         sr.appendChild(sl);
                         // 各站搜索是手动入口：只去 .safetensors 后缀和路径，保留版本号/词根
                         const eq = encodeURIComponent(mplSiteSearchTerm(r.raw || r.name));
                         [
-                            ["RED/C站", "https://civitai.red/search/models?query=" + eq],
-                            ["魔塔", "https://www.modelscope.cn/models?name=" + eq],
-                            ["抱脸", "https://huggingface.co/models?search=" + eq],
+                            [mplT("RED/C站"), "https://civitai.red/search/models?query=" + eq],
+                            [mplT("魔塔"), "https://www.modelscope.cn/models?name=" + eq],
+                            [mplT("抱脸"), "https://huggingface.co/models?search=" + eq],
                             ["civarchive", "https://civitaiarchive.com/search?q=" + eq],
                         ].forEach(([label, href]) => {
                             sr.appendChild(mplMakeLinkButton(label, href, false));
@@ -10007,7 +10826,7 @@ app.registerExtension({
                     const foot = document.createElement("div");
                     foot.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;";
                     const close = document.createElement("button");
-                    close.textContent = "关闭";
+                    close.textContent = mplT("关闭");
                     close.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
                     const back = () => { ov.remove(); if (typeof o.onClose === "function") o.onClose(); };
                     close.onclick = back;
@@ -10015,7 +10834,7 @@ app.registerExtension({
                     if (typeof o.onAdd === "function") {
                         const add = document.createElement("button");
                         add.type = "button";
-                        add.textContent = "确认加入";
+                        add.textContent = mplT("确认加入");
                         add.style.cssText = "padding:6px 16px;border-radius:7px;border:1px solid #c9a23f;background:#332a12;color:#ffd479;cursor:pointer;font-size:12.5px;font-weight:700;";
                         add.onclick = () => { ov.remove(); o.onAdd(); };
                         foot.appendChild(add);
@@ -10030,22 +10849,22 @@ app.registerExtension({
                     const oldTxt = findLinksBtn.textContent;
                     // 先实扫本机再判定缺失：下载完放回目录、但面板还没重新识别的情况很常见，
                     // 不重扫会把已经下好的模型也拉去搜网（网络候选本身仍走缓存）
-                    findLinksBtn.textContent = "检查本机…";
+                    findLinksBtn.textContent = mplT("检查本机…");
                     await mplRescanLoraNames();
                     reparseKeepEnabled();
                     const missing = missingNow();
                     if (!missing.length) {
                         findLinksBtn.disabled = false;
                         findLinksBtn.textContent = oldTxt;
-                        void mplAlert("本机已经都有：刚下载的 LoRA 已被识别，没有未定位的项");
+                        void mplAlert(mplT("本机已经都有：刚下载的 LoRA 已被识别，没有未定位的项"));
                         return;
                     }
-                    findLinksBtn.textContent = prefetch.done ? "打开…" : "搜索中…";
+                    findLinksBtn.textContent = prefetch.done ? mplT("打开…") : mplT("搜索中…");
                     const results = await ensureMissingResults();
                     findLinksBtn.disabled = false;
                     // 按当前预搜索状态刷新按钮（已就绪 → 绿色“候选已就绪”）
                     try { updateFindLinksBtn(); } catch (e) { findLinksBtn.textContent = oldTxt; }
-                    if (!results.length) { void mplAlert("没有可显示的结果"); return; }
+                    if (!results.length) { void mplAlert(mplT("没有可显示的结果")); return; }
                     // 这里预览时也提供金色「确认加入」：直接写入节点并关闭导入窗口
                     openMissingLinksOverlay(results, missing.length, {
                         onAdd: async () => {
@@ -10129,7 +10948,7 @@ app.registerExtension({
                         b.style.cssText = "padding:6px 14px;border-radius:8px;font-size:12.5px;cursor:pointer;border:1px solid " + (primary ? "#6c8cff" : "#3b3d49") + ";background:" + (primary ? "#6c8cff" : "#26272d") + ";color:" + (primary ? "#fff" : "#c8cad6") + ";";
                         return b;
                     };
-                    const closeBtn = mkFootBtn("关闭", false);
+                    const closeBtn = mkFootBtn(mplT("关闭"), false);
                     const p = {
                         overlay, box, mid, foot,
                         close: () => { overlay.remove(); document.removeEventListener("keydown", escHandler, true); },
@@ -10145,11 +10964,11 @@ app.registerExtension({
                     return p;
                 };
                 const openPromptsPanel = () => {
-                    if (metaCache.running) { void mplAlert("正在从这张图里抓取提示词，请稍候（通常一两百毫秒）。"); return; }
+                    if (metaCache.running) { void mplAlert(mplT("正在从这张图里抓取提示词，请稍候（通常一两百毫秒）。")); return; }
                     const info = metaInfoNow();
-                    if (!info) { void mplAlert("请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「提示词抓取」。"); return; }
-                    if (!info.prompts && !info.moss) { void mplAlert("这张图里没抓到提示词（可能只有 LoRA/采样信息没有文本，或元数据被清理过）。"); return; }
-                    const p = mkMetaOverlay("提示词（拖入图片抓取 · 来源：" + (info.src || "图片元数据") + "）", 680);
+                    if (!info) { void mplAlert(mplT("请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「提示词抓取」。")); return; }
+                    if (!info.prompts && !info.moss) { void mplAlert(mplT("这张图里没抓到提示词（可能只有 LoRA/采样信息没有文本，或元数据被清理过）。")); return; }
+                    const p = mkMetaOverlay(mplT("提示词（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + "）", 680);
                     const mkSec = (label, text, extra) => {
                         const wrap = document.createElement("div");
                         wrap.style.cssText = "margin-bottom:14px;";
@@ -10166,9 +10985,9 @@ app.registerExtension({
                             cp.onclick = () => mplCopyMetaText(val, cp);
                             return cp;
                         };
-                        (extra && extra.length ? extra : [{ text: "复制", val: text || "" }]).forEach(b => hd.appendChild(mkCp(b.text, b.val)));
+                        (extra && extra.length ? extra : [{ text: mplT("复制"), val: text || "" }]).forEach(b => hd.appendChild(mkCp(b.text, b.val)));
                         const pre = document.createElement("pre");
-                        pre.textContent = text || "（空）";
+                        pre.textContent = text || mplT("（空）");
                         pre.style.cssText = "white-space:pre-wrap;word-break:break-word;background:#15161c;border:1px solid #33353f;border-radius:8px;padding:10px;margin:0;max-height:32vh;overflow:auto;font:12px/1.5 ui-monospace,monospace;color:#dfe3ee;";
                         wrap.append(hd, pre);
                         return wrap;
@@ -10178,26 +10997,26 @@ app.registerExtension({
                         let all = "", rawJson = "";
                         info.moss.forEach((r, i) => {
                             const lines = [];
-                            if (info.moss.length > 1) lines.push("【第" + (i + 1) + "段采样 · " + (r.sampler || "") + "】");
+                            if (info.moss.length > 1) lines.push(mplT("【第") + (i + 1) + mplT("段采样 · ") + (r.sampler || "") + "】");
                             const tr = (r.text || "").trim();
                             if (tr && !/^[\s,，、;；.。]+$/.test(tr)) lines.push(tr);
-                            if (r.caption) lines.push("[整图描述] " + r.caption);
-                            (r.boxes || []).forEach((b, j) => lines.push("[框" + (j + 1) + (b.role && b.role !== "obj" ? " " + b.role : "") + "] " + b.desc + " · bbox[yxyx 0-1000]=[" + b.bbox.join(",") + "]"));
+                            if (r.caption) lines.push(mplT("[整图描述] ") + r.caption);
+                            (r.boxes || []).forEach((b, j) => lines.push(mplT("[框") + (j + 1) + (b.role && b.role !== "obj" ? " " + b.role : "") + "] " + b.desc + " · bbox[yxyx 0-1000]=[" + b.bbox.join(",") + "]"));
                             const body = lines.join("\n");
                             all += (all ? "\n\n" : "") + body;
                             if (!rawJson && r.rawBoxes) rawJson = r.rawBoxes;
                         });
-                        const extra = [{ text: "复制还原结果", val: all }];
-                        if (rawJson) extra.push({ text: "复制画框 JSON（框框插件导入用）", val: rawJson });
-                        p.mid.appendChild(mkSec("正向提示词（MOSS 工作流 JSON 还原）", all, extra));
+                        const extra = [{ text: mplT("复制还原结果"), val: all }];
+                        if (rawJson) extra.push({ text: mplT("复制画框 JSON（框框插件导入用）"), val: rawJson });
+                        p.mid.appendChild(mkSec(mplT("正向提示词（MOSS 工作流 JSON 还原）"), all, extra));
                         // 正向原文（画框载荷进 CLIP 的那串，CMV 同款显示）
                         if (info.prompts && info.prompts.positive) {
-                            p.mid.appendChild(mkSec("正向原文（进 CLIP 的画框载荷）", info.prompts.positive));
+                            p.mid.appendChild(mkSec(mplT("正向原文（进 CLIP 的画框载荷）"), info.prompts.positive));
                         }
                     } else if (info.prompts && info.prompts.positive) {
-                        p.mid.appendChild(mkSec("正向提示词", info.prompts.positive));
+                        p.mid.appendChild(mkSec(mplT("正向提示词"), info.prompts.positive));
                     } else {
-                        p.mid.appendChild(mkSec("正向提示词", ""));
+                        p.mid.appendChild(mkSec(mplT("正向提示词"), ""));
                     }
                     // 链路诊断：正文抓不到时把正向链上每一步亮出来，结构一眼可辨（不再两头猜）
                     if (info.diagPos && info.diagPos.length && !(info.moss && info.moss.length) && !(info.prompts && info.prompts.positive)) {
@@ -10207,48 +11026,48 @@ app.registerExtension({
                             const strs = Object.entries(x.strs || {}).map(([k, v]) => k + ":«" + v + "…»").join(" | ");
                             return x.ct + (strs ? "（" + strs + "）" : "");
                         }).join("  →  ");
-                        d.textContent = "链路诊断（正向追链顺序）：" + chain;
+                        d.textContent = mplT("链路诊断（正向追链顺序）：") + chain;
                         p.mid.appendChild(d);
                     }
                     // 画框元素清单：正向原文里的画框 JSON 渲染成中文行（CMV 同款效果）
                     const framesTxt = (info.prompts && info.prompts.positive) ? mplRenderFrameItems(info.prompts.positive) : null;
                     if (framesTxt) {
-                        p.mid.appendChild(mkSec("画框元素清单（" + framesTxt.split("\n").length + " 项 · 从正向里的画框 JSON 渲染）", framesTxt));
+                        p.mid.appendChild(mkSec(mplT("画框元素清单（") + framesTxt.split("\n").length + mplT(" 项 · 从正向里的画框 JSON 渲染）"), framesTxt));
                     }
                     if (info.prompts && info.prompts.negative) {
-                        p.mid.appendChild(mkSec("负向提示词", info.prompts.negative));
+                        p.mid.appendChild(mkSec(mplT("负向提示词"), info.prompts.negative));
                     } else if (info.negZero) {
                         const d = document.createElement("div");
-                        d.textContent = "负向提示词：被 ConditioningZeroOut 置零，实际生效为空。";
+                        d.textContent = mplT("负向提示词：被 ConditioningZeroOut 置零，实际生效为空。");
                         d.style.cssText = "font-size:12px;color:#9aa3b2;margin-bottom:14px;";
                         p.mid.appendChild(d);
                     } else {
-                        p.mid.appendChild(mkSec("负向提示词", ""));
+                        p.mid.appendChild(mkSec(mplT("负向提示词"), ""));
                     }
                 };
                 const openSamplePanel = () => {
-                    if (metaCache.running) { void mplAlert("正在从这张图里抓取采样参数，请稍候（通常一两百毫秒）。"); return; }
+                    if (metaCache.running) { void mplAlert(mplT("正在从这张图里抓取采样参数，请稍候（通常一两百毫秒）。")); return; }
                     const info = metaInfoNow();
-                    if (!info) { void mplAlert("请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「采样参数抓取」。"); return; }
-                    if (!info.params || !info.params.length) { void mplAlert("这张图里没抓到采样参数（链上没找到采样节点，或元数据被清理过）。"); return; }
+                    if (!info) { void mplAlert(mplT("请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「采样参数抓取」。")); return; }
+                    if (!info.params || !info.params.length) { void mplAlert(mplT("这张图里没抓到采样参数（链上没找到采样节点，或元数据被清理过）。")); return; }
                     const segs = info.params;  // [{id, type, rows}] 按采样节点分段
                     const segFams = segs.map(seg2 => {
                         const mr = seg2.rows.find(r3 => r3.k === "_model");
                         return mr ? mplBaseFamilies(mr.v) : new Set();
                     });
                     const pairs = mplPairSegmentsToCanvas(segs, segFams);   // 段 ↔ 画布采样节点配对（含家族隔离）
-                    const p = mkMetaOverlay("采样参数（拖入图片抓取 · 来源：" + (info.src || "图片元数据") + "）", 640);
+                    const p = mkMetaOverlay(mplT("采样参数（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + "）", 640);
                     const multi = segs.length > 1;
                     const head = document.createElement("div");
                     head.textContent = multi
-                        ? "图里抓到 " + segs.length + " 段采样，每段独立勾选是否同步（画布有该节点才写得进）；种子可单独不套用；底模只展示不套用。"
-                        : "勾选要同步的参数后点下方按钮；种子可单独不套用；底模只展示不套用。";
+                        ? mplT("图里抓到 ") + segs.length + mplT(" 段采样，每段独立勾选是否同步（画布有该节点才写得进）；种子可单独不套用；底模只展示不套用。")
+                        : mplT("勾选要同步的参数后点下方按钮；种子可单独不套用；底模只展示不套用。");
                     head.style.cssText = "font-size:11.5px;color:#9aa3b2;margin-bottom:10px;";
                     p.mid.appendChild(head);
                     const segState = [];
                     pairs.forEach((pr, si) => {
                         const seg = pr.seg;
-                        const segName = si === 0 ? "一段（主采样）" : si === 1 ? "二段（二采）" : "第 " + (si + 1) + " 段";
+                        const segName = si === 0 ? mplT("一段（主采样）") : si === 1 ? mplT("二段（二采）") : mplT("第 ") + (si + 1) + mplT(" 段");
                         const box = document.createElement("div");
                         box.style.cssText = "border:1px solid #33353f;border-radius:8px;padding:8px 10px;margin-bottom:10px;";
                         const hd = document.createElement("div");
@@ -10269,26 +11088,26 @@ app.registerExtension({
                         segChk.checked = si === 0 && !famMismatch;   // 主段默认勾；底模家族不同时隔离默认不勾
                         segChk.style.cursor = "pointer";
                         const segLab = document.createElement("span");
-                        segLab.textContent = segName + " · " + (seg.type || "") + "（节点 #" + seg.id + "）";
+                        segLab.textContent = segName + " · " + (seg.type || "") + mplT("（节点 #") + seg.id + "）";
                         segLab.style.cssText = "font-size:12.5px;font-weight:700;color:#f2f3f7;cursor:pointer;flex:1;min-width:0;";
                         segLab.onclick = () => { segChk.checked = !segChk.checked; segChk.dispatchEvent(new Event("change")); };
                         const segTitle = (() => { try { return String(pr.node.title || "").trim(); } catch (e) { return ""; } })();
                         const tip = document.createElement("span");
                         let tipText, tipColor, tipTitle;
                         if (!pr.node) {
-                            tipText = "⚠ 画布没有可配对的采样节点"; tipColor = "#e0b46a";
-                            tipTitle = "画布上没有任何采样节点能配对这一段，勾了也写不进去";
+                            tipText = mplT("⚠ 画布没有可配对的采样节点"); tipColor = "#e0b46a";
+                            tipTitle = mplT("画布上没有任何采样节点能配对这一段，勾了也写不进去");
                         } else if (famMismatch) {
-                            tipText = "⚠ 底模家族不同（图：" + [...segFams].join("/") + " · 画布：" + [...canvasFams].join("/") + "），采样参数不建议直接套用";
+                            tipText = mplT("⚠ 底模家族不同（图：") + [...segFams].join("/") + mplT(" · 画布：") + [...canvasFams].join("/") + mplT("），采样参数不建议直接套用");
                             tipColor = "#e0b46a";
-                            tipTitle = "MOSS 与 K2 这类不同底模家族的采样参数没有可比性，默认不勾选；确认要套用可手动勾选";
+                            tipTitle = mplT("MOSS 与 K2 这类不同底模家族的采样参数没有可比性，默认不勾选；确认要套用可手动勾选");
                         } else if (!pr.cross) {
-                            tipText = "✓ 将写入画布节点 #" + pr.node.id + (segTitle ? "（" + segTitle + "）" : "");
-                            tipColor = "#8fe3b0"; tipTitle = "按" + (pr.how === "id" ? "节点号" : pr.how === "rank" ? "潜空间链阶段顺序（首采对首采、二采对二采）" : "类型与参数相似度") + "配对";
+                            tipText = mplT("✓ 将写入画布节点 #") + pr.node.id + (segTitle ? "（" + segTitle + "）" : "");
+                            tipColor = "#8fe3b0"; tipTitle = mplT("按") + (pr.how === "id" ? mplT("节点号") : pr.how === "rank" ? mplT("潜空间链阶段顺序（首采对首采、二采对二采）") : mplT("类型与参数相似度")) + mplT("配对");
                         } else {
-                            tipText = "✓ 同族跨类型：关键参数已换算对应（画布 #" + pr.node.id + " " + String(pr.node.type || "") + "）";
+                            tipText = mplT("✓ 同族跨类型：关键参数已换算对应（画布 #") + pr.node.id + " " + String(pr.node.type || "") + "）";
                             tipColor = "#8fe3b0";
-                            tipTitle = "图里这段与画布节点采样器类型不同，但属同族：种子/步数/CFG/采样器/调度器直接对应，重绘幅度与起止步自动换算";
+                            tipTitle = mplT("图里这段与画布节点采样器类型不同，但属同族：种子/步数/CFG/采样器/调度器直接对应，重绘幅度与起止步自动换算");
                         }
                         tip.textContent = tipText;
                         tip.style.cssText = "font-size:11px;color:" + tipColor + ";white-space:nowrap;";
@@ -10308,12 +11127,12 @@ app.registerExtension({
                                 const nm = document.createElement("span");
                                 nm.textContent = "🔖 " + r.label;
                                 nm.style.cssText = "min-width:150px;color:#e0b46a;font-size:12px;flex:none;";
-                                nm.title = "底模只展示不套用：你的画布不一定有这个底模，同步不会改模型选择";
+                                nm.title = mplT("底模只展示不套用：你的画布不一定有这个底模，同步不会改模型选择");
                                 const vv = document.createElement("span");
                                 vv.textContent = r.v;
                                 vv.style.cssText = "flex:1;min-width:0;word-break:break-all;color:#e8e8ee;font-size:12px;";
                                 const sr = document.createElement("span");
-                                sr.textContent = "仅展示 · 不套用";
+                                sr.textContent = mplT("仅展示 · 不套用");
                                 sr.style.cssText = "font-size:11px;color:#e0b46a;white-space:nowrap;";
                                 row.append(nm, vv, sr);
                             } else {
@@ -10329,9 +11148,9 @@ app.registerExtension({
                                 const nm = document.createElement("span");
                                 const crossNote = (tgtItems && tgtItems.length && !(tgtItems.length === 1 && tgtItems[0].wname === r.k))
                                     ? " → " + tgtItems.map(t2 => t2.wname + (String(t2.v) !== String(r.v) ? "=" + t2.v : "")).join(" / ") : "";
-                                nm.textContent = r.label + (isSeed ? "（种子）" : "") + crossNote;
+                                nm.textContent = r.label + (isSeed ? mplT("（种子）") : "") + crossNote;
                                 nm.style.cssText = "min-width:150px;color:" + (isSeed ? "#c6a9ff" : "#c8cad6") + ";font-size:12px;flex:none;" + (isSeed ? "cursor:help;" : "");
-                                if (isSeed) nm.title = "种子单独可选：不想覆盖画布当前种子就取消勾选";
+                                if (isSeed) nm.title = mplT("种子单独可选：不想覆盖画布当前种子就取消勾选");
                                 const vv = document.createElement("span");
                                 vv.textContent = r.v;
                                 vv.style.cssText = "flex:1;min-width:0;word-break:break-all;color:" + (tgtItems ? "#e8e8ee" : "#6f7583") + ";font-size:12px;";
@@ -10340,7 +11159,7 @@ app.registerExtension({
                                     // 画布节点上没有这个控件（类型不同且无换算 / 参数在画布侧不存在）：如实标注，不给勾
                                     chk.disabled = true; chk.checked = false;
                                     nm.style.color = "#6f7583";
-                                    sr.textContent = pr.node ? "画布节点无对应控件，不写" : "无配对节点";
+                                    sr.textContent = pr.node ? mplT("画布节点无对应控件，不写") : mplT("无配对节点");
                                     sr.style.cssText = "font-size:11px;color:#9aa3b2;white-space:nowrap;";
                                 } else {
                                     chk.checked = true; rst.on = true;
@@ -10359,48 +11178,48 @@ app.registerExtension({
                     // 用户层提醒：二采等段默认不勾（有二采才让用户选），不明显的缺省容易漏同步——
                     // 列出未勾选的段，琥珀色横条提示（12/05 九修）
                     (() => {
-                        const names = (i2) => i2 === 0 ? "一段（主采样）" : i2 === 1 ? "二段（二采）" : "第 " + (i2 + 1) + " 段";
+                        const names = (i2) => i2 === 0 ? mplT("一段（主采样）") : i2 === 1 ? mplT("二段（二采）") : mplT("第 ") + (i2 + 1) + mplT(" 段");
                         const unchecked = [];
                         segs.forEach((sg, i2) => { if (segState[i2] && !segState[i2].seg && segState[i2].rows.length) unchecked.push(names(i2)); });
                         if (!unchecked.length || segs.length < 2) return;
                         const warn = document.createElement("div");
-                        warn.textContent = "⚠ 提醒：「" + unchecked.join("」「") + "」默认未勾选，不会参与本次同步——需要套用它的采样参数请勾上该段标题左侧的复选框。";
+                        warn.textContent = mplT("⚠ 提醒：「") + unchecked.join("」「") + mplT("」默认未勾选，不会参与本次同步——需要套用它的采样参数请勾上该段标题左侧的复选框。");
                         warn.style.cssText = "font-size:11.5px;color:#e0b46a;background:#2b2415;border:1px solid #5c4d22;border-radius:6px;padding:6px 8px;margin:8px 0 0;";
                         p.mid.appendChild(warn);
                     })();
                     const note = document.createElement("div");
-                    note.textContent = "同步时遵守「连线优先」：采样节点上被连线接管的项会尝试追到上游值节点写入，写不动的会如实跳过并报告。";
+                    note.textContent = mplT("同步时遵守「连线优先」：采样节点上被连线接管的项会尝试追到上游值节点写入，写不动的会如实跳过并报告。");
                     note.style.cssText = "font-size:11.5px;color:#9aa3b2;margin:4px 0 0;";
                     p.mid.appendChild(note);
                     const syncBtn = document.createElement("button");
-                    syncBtn.type = "button"; syncBtn.textContent = "⇄ 同步勾选参数到画布";
+                    syncBtn.type = "button"; syncBtn.textContent = mplT("⇄ 同步勾选参数到画布");
                     syncBtn.style.cssText = "padding:6px 14px;border-radius:8px;font-size:12.5px;cursor:pointer;border:1px solid #6c8cff;background:#6c8cff;color:#fff;";
                     syncBtn.onclick = async () => {
                         const rows = [];
                         segState.forEach(s => { if (s.seg) s.rows.forEach(x => { if (x.r._st && x.r._st.on && x.r._tgt) rows.push(x.r); }); });
-                        if (!rows.length) { void mplAlert("没有勾选任何能写入的参数（未配对 / 无对应控件的项写不进）。"); return; }
+                        if (!rows.length) { void mplAlert(mplT("没有勾选任何能写入的参数（未配对 / 无对应控件的项写不进）。")); return; }
                         const seedN = rows.filter(r => /seed/i.test(r.k)).length;
-                        const okGo = await mplConfirm("将把勾选的 " + rows.length + " 项参数写入画布采样节点" + (seedN ? "（其中种子 " + seedN + " 项）" : "") + "。底模不会动。继续？", { okText: "同步" });
+                        const okGo = await mplConfirm(mplT("将把勾选的 ") + rows.length + mplT(" 项参数写入画布采样节点") + (seedN ? mplT("（其中种子 ") + seedN + mplT(" 项）") : "") + mplT("。底模不会动。继续？"), { okText: mplT("同步") });
                         if (!okGo) return;
-                        syncBtn.disabled = true; syncBtn.textContent = "同步中…";
+                        syncBtn.disabled = true; syncBtn.textContent = mplT("同步中…");
                         const r = await mplSyncSampleParamsToCanvas(rows);
                         p.close();
                         // 回执四分类，杜绝「写入 0 项」不知道发生了什么
                         let msg;
                         if (!r.nodes) {
-                            msg = "画布上没有匹配的采样节点（勾选的段对应的画布节点不存在），什么都没改。";
+                            msg = mplT("画布上没有匹配的采样节点（勾选的段对应的画布节点不存在），什么都没改。");
                         } else {
                             const parts = [];
-                            if (r.written) parts.push("写入 " + r.written + " 项");
-                            if (r.same) parts.push(r.same + " 项画布本来就是该值（未改动）");
-                            if (r.linked) parts.push(r.linked + " 项被连线接管且追不到可写的值节点");
-                            if (r.missed) parts.push(r.missed + " 项在画布节点上没有对应控件");
-                            if (r.failed) parts.push(r.failed + " 项写入未生效（该控件由内部状态接管，赋值被忽略）");
+                            if (r.written) parts.push(mplT("写入 ") + r.written + mplT(" 项"));
+                            if (r.same) parts.push(r.same + mplT(" 项画布本来就是该值（未改动）"));
+                            if (r.linked) parts.push(r.linked + mplT(" 项被连线接管且追不到可写的值节点"));
+                            if (r.missed) parts.push(r.missed + mplT(" 项在画布节点上没有对应控件"));
+                            if (r.failed) parts.push(r.failed + mplT(" 项写入未生效（该控件由内部状态接管，赋值被忽略）"));
                             msg = parts.length
-                                ? ("完成：" + parts.join("；") + "（涉及 " + r.nodes + " 个采样节点）。")
-                                : ("画布参数与图片完全一致，没有需要改动的地方（涉及 " + r.nodes + " 个采样节点）。");
+                                ? (mplT("完成：") + parts.join("；") + mplT("（涉及 ") + r.nodes + mplT(" 个采样节点）。"))
+                                : (mplT("画布参数与图片完全一致，没有需要改动的地方（涉及 ") + r.nodes + mplT(" 个采样节点）。"));
                         }
-                        void mplAlert(msg, "同步采样参数");
+                        void mplAlert(msg, mplT("同步采样参数"));
                     };
                     const footRow = document.createElement("div");
                     footRow.style.cssText = "display:flex;gap:8px;";
@@ -10418,16 +11237,16 @@ app.registerExtension({
                     const info = metaCache.done ? metaCache.info : null;
                     const paintOne = (btn, icon, name, ok, extra) => {
                         if (metaCache.running) {
-                            btn.textContent = icon + " 正在抓取" + name + "…";
+                            btn.textContent = icon + mplT(" 正在抓取") + name + "…";
                             btn.style.borderColor = "#3d6b52";
                             btn.style.background = "#16281f";
                             btn.style.color = "#7fb99a";
                             btn.style.cursor = "progress";
                         } else if (metaCache.done) {
                             btn.textContent = ok
-                                ? icon + " " + name + "已就绪" + (extra || "")
-                                : icon + " " + name + "（无数据）";
-                            btn.title = ok ? name + "已按这张图准备好，点击打开" : name + "：这张图里没有可抓的内容";
+                                ? icon + " " + name + mplT("已就绪") + (extra || "")
+                                : icon + " " + name + mplT("（无数据）");
+                            btn.title = ok ? name + mplT("已按这张图准备好，点击打开") : name + mplT("：这张图里没有可抓的内容");
                             btn.style.borderColor = ok ? "#3f8f6b" : "#4a5560";
                             btn.style.background = ok ? "#12301f" : "#22242b";
                             btn.style.color = ok ? "#8fe3b2" : "#8b8d9b";
@@ -10440,8 +11259,8 @@ app.registerExtension({
                             btn.style.cursor = "pointer";
                         }
                     };
-                    paintOne(promptBtn, "📝", "提示词抓取", metaHasPrompts(info), "");
-                    paintOne(paramBtn, "⚙", "采样参数抓取", metaHasParams(info), metaHasParams(info) ? "（" + info.params.length + " 段）" : "");
+                    paintOne(promptBtn, "📝", mplT("提示词抓取"), metaHasPrompts(info), "");
+                    paintOne(paramBtn, "⚙", mplT("采样参数抓取"), metaHasParams(info), metaHasParams(info) ? "（" + info.params.length + mplT(" 段）") : "");
                 };
                 metaStatePaint = paintMetaBtns;
                 const refreshMetaBtns = () => {
@@ -10464,14 +11283,14 @@ app.registerExtension({
                     if (/\.json$/i.test(fname) || file.type === "application/json") {
                         const text = await file.text();
                         const entries = mplLorasFromJsonText(text);
-                        if (!entries.length) throw new Error("JSON 里没找到 LoRA 节点或 <lora:…> 标签");
+                        if (!entries.length) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
                         // 本机补丁（12/05）：JSON 可能是 API prompt 或 UI workflow，两份都喂给元数据抓取（解析器各自认）
                         lastMediaMeta = { prompt: text, workflow: text, parameters: "", name: fname };
                         return { entries, fams: fileFamilies(text) };
                     }
                     const resp = await fetch("/malora/lora/string/media_meta", { method: "POST", body: file });
                     const data = await resp.json().catch(() => ({}));
-                    if (!data.success) throw new Error(data.error || "读取图片元数据失败");
+                    if (!data.success) throw new Error(data.error || mplT("读取图片元数据失败"));
                     // 本机补丁（12/05）：先存原文，供「抓取采样参数 / 抓取提示词」两个按钮使用
                     lastMediaMeta = { prompt: data.prompt || "", workflow: data.workflow || "", parameters: data.parameters || "", name: fname };
                     const entries = [];
@@ -10490,7 +11309,7 @@ app.registerExtension({
                         // Civitai-Saver / A1111 出的图只有哈希行，没有 <lora:…> 标签
                         entries.push(...mplLorasFromHashesText(data.parameters));
                     }
-                    if (!entries.length) throw new Error("图里有生成参数，但没找到 LoRA");
+                    if (!entries.length) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
                     const fams = fileFamilies(data.prompt || data.workflow);
                     return { entries, fams };
                 };
@@ -10498,7 +11317,7 @@ app.registerExtension({
                     const list = Array.from(files || []).filter(Boolean);
                     if (!list.length) return;
                     _mplStringImportFams = null;
-                    dropStatus.textContent = "解析中…";
+                    dropStatus.textContent = mplT("解析中…");
                     const collected = [];
                     const importFams = new Set();
                     const errors = [];
@@ -10514,7 +11333,7 @@ app.registerExtension({
                     const merged = mplMergeLoraEntries(collected);
                     if (!merged.length) {
                         dropStatus.textContent = "";
-                        void mplAlert(errors.length ? errors.join("\n") : "没找到 LoRA 信息");
+                        void mplAlert(errors.length ? errors.join("\n") : mplT("没找到 LoRA 信息"));
                         return;
                     }
                     _mplStringImportFams = importFams.size ? importFams : null;
@@ -10539,7 +11358,7 @@ app.registerExtension({
                         nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || "LORA串";
                     }
                     parseAndRender();
-                    dropStatus.textContent = `已解析 ${resolved.length} 个`;
+                    dropStatus.textContent = mplTF`已解析 ${resolved.length} 个`;
                     refreshMetaBtns();  // 本机补丁（12/05）：拖入成功后亮出「抓取提示词 / 抓取采样参数」
                     if (errors.length) void mplAlert(errors.join("\n"));
                 };
@@ -10592,7 +11411,7 @@ app.registerExtension({
                         delete c._matchCandidates;
                         return mplDecorateNewLora(c);
                     });
-                    if (!items.length) { void mplAlert("没有可加入的 LoRA"); return null; }
+                    if (!items.length) { void mplAlert(mplT("没有可加入的 LoRA")); return null; }
                     return items;
                 };
                 const addToNode = (presetName, items, target) => {
@@ -10606,8 +11425,8 @@ app.registerExtension({
                     try { tn.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
                     try { tn.graph?.setDirtyCanvas?.(true, true); } catch (e) { /* ignore */ }
                 };
-                btns.appendChild(mkBtn("取消", false, () => close()));
-                btns.appendChild(mkBtn("加入节点", true, async () => {
+                btns.appendChild(mkBtn(mplT("取消"), false, () => close()));
+                btns.appendChild(mkBtn(mplT("加入节点"), true, async () => {
                     const items = await collect(); if (!items) return;
                     const presetName = nameInput.value.trim() || "LORA串";
                     const target = targetSel ? targetList[Number(targetSel.value)] : this;
@@ -10707,8 +11526,8 @@ app.registerExtension({
             nodeType.prototype._mplCategoryMenu = function(e, name, isCat) {
                 const idx = MPL_SIDEBAR.categories.indexOf(name);
                 const items = [{
-                    label: "重命名分类", fn: async () => {
-                        const nn = await mplAsk("重命名分类", name, { message: "输入新的分类名称：" });
+                    label: mplT("重命名分类"), fn: async () => {
+                        const nn = await mplAsk(mplT("重命名分类"), name, { message: mplT("输入新的分类名称：") });
                         if (!nn || !nn.trim()) return;
                         const v = nn.trim();
                         MPL_SIDEBAR.categories[idx] = v;
@@ -10718,8 +11537,8 @@ app.registerExtension({
                         mplSavePresetMeta().then(() => mplRefreshAllSidebars());
                     }
                 }, {
-                    label: "删除分类（预设保留在未分类）", danger: true, fn: async () => {
-                        if (!(await mplConfirm(`删除分类 "${name}"？分类里的预设会移到「未分类」。`, { danger: true, okText: "删除" }))) return;
+                    label: mplT("删除分类（预设保留在未分类）"), danger: true, fn: async () => {
+                        if (!(await mplConfirm(mplTF`删除分类 "${name}"？分类里的预设会移到「未分类」。`, { danger: true, okText: mplT("删除") }))) return;
                         MPL_SIDEBAR.categories.splice(idx, 1);
                         Object.keys(MPL_SIDEBAR.assignments).forEach(k => {
                             if (MPL_SIDEBAR.assignments[k] === name) delete MPL_SIDEBAR.assignments[k];
@@ -10798,21 +11617,21 @@ app.registerExtension({
                 };
                 const cols = MPL_SIDEBAR.favorites;
                 if (cols.length === 0) {
-                    const col = { name: "我的收藏", items: [] };
+                    const col = { name: mplT("我的收藏"), items: [] };
                     MPL_SIDEBAR.favorites.push(col);
                     addTo(col);
                 } else if (cols.length === 1) {
                     addTo(cols[0]);
                 } else {
                     this._mplSideMenu(e.clientX, e.clientY, cols.map(c => ({
-                        label: "收藏到：" + c.name,
+                        label: mplT("收藏到：") + c.name,
                         fn: () => addTo(c),
                     })));
                 }
             };
 
             nodeType.prototype._mplNewFavoriteCollection = async function() {
-                const name = await mplAsk("新建收藏夹", "", { message: "给这个收藏夹起个名字：" });
+                const name = await mplAsk(mplT("新建收藏夹"), "", { message: mplT("给这个收藏夹起个名字：") });
                 if (!name || !name.trim()) return;
                 const n = name.trim();
                 if (!MPL_SIDEBAR.favorites.some(c => c.name === n)) {
@@ -10823,16 +11642,16 @@ app.registerExtension({
 
             nodeType.prototype._mplFavoriteMenu = function(e, name) {
                 const items = [{
-                    label: "重命名收藏夹", fn: async () => {
-                        const nn = await mplAsk("重命名收藏夹", name, { message: "输入新的收藏夹名称：" });
+                    label: mplT("重命名收藏夹"), fn: async () => {
+                        const nn = await mplAsk(mplT("重命名收藏夹"), name, { message: mplT("输入新的收藏夹名称：") });
                         if (!nn || !nn.trim()) return;
                         const col = MPL_SIDEBAR.favorites.find(c => c.name === name);
                         if (col) col.name = nn.trim();
                         mplSaveFavorites().then(() => mplRefreshAllSidebars());
                     }
                 }, {
-                    label: "删除收藏夹", danger: true, fn: async () => {
-                        if (!(await mplConfirm(`删除收藏夹 "${name}"？`, { danger: true, okText: "删除" }))) return;
+                    label: mplT("删除收藏夹"), danger: true, fn: async () => {
+                        if (!(await mplConfirm(mplTF`删除收藏夹 "${name}"？`, { danger: true, okText: mplT("删除") }))) return;
                         MPL_SIDEBAR.favorites = MPL_SIDEBAR.favorites.filter(c => c.name !== name);
                         mplSaveFavorites().then(() => mplRefreshAllSidebars());
                     }
@@ -12042,10 +12861,18 @@ app.registerExtension({
                         this.addInput("clip", "CLIP");
                     }
                 }
+                // 旧工作流里的中文输入端口名 → 英文端口名（slot 位置不变，连线按位置保留）
+                (this.inputs || []).forEach((inp) => {
+                    if (!inp) return;
+                    if (inp.name === "lora串接受") {
+                        inp.name = "lora_chain_in";
+                        if (!inp.label || inp.label === "lora串接受") inp.label = "lora_chain_in";
+                    }
+                });
                 const canonical = [
                     ["model", "MODEL"],
-                    ["触发词输出", "STRING"],
-                    ["lora串输出", "MAGIC_LORA_CHAIN"],
+                    ["trigger_words", "STRING"],
+                    ["lora_chain", "MAGIC_LORA_CHAIN"],
                     ["clip", "CLIP"],
                 ];
                 if (!Array.isArray(this.outputs)) return;
@@ -12069,7 +12896,11 @@ app.registerExtension({
                 canonical.forEach(([name, type]) => this.addOutput(name, type));
                 if (typeof this.connect === "function") {
                     // 旧端口名映射到新端口名，重命名后连线不丢
-                    const renameMap = { "tags_output": "触发词输出" };
+                    const renameMap = {
+                        "tags_output": "trigger_words",
+                        "触发词输出": "trigger_words",
+                        "lora串输出": "lora_chain",
+                    };
                     targets.forEach((t) => {
                         const targetName = renameMap[t.name] || t.name;
                         const idx = canonical.findIndex((c) => c[0] === targetName);
@@ -12421,9 +13252,9 @@ app.registerExtension({
                     const label = bar.querySelector(".mpl-ms-label");
                     if (label) {
                         if (n > 0) {
-                            label.innerHTML = '已启用 <span class="mpl-multisel-count">' + n + '</span> 个 LoRA';
+                            label.innerHTML = mplT('已启用 <span class="mpl-multisel-count">') + n + mplT('</span> 个 LoRA');
                         } else {
-                            label.innerHTML = '<span style="color:#8891a8;">未启用（不会加载）</span>';
+                            label.innerHTML = mplT('<span style="color:#8891a8;">未启用（不会加载）</span>');
                         }
                     }
                 }
@@ -12468,7 +13299,7 @@ app.registerExtension({
                     + '<path d="M9.1 2.4 L6.7 6 L9.1 9.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
                     + '</svg>';
                 const sideCollapsed = mplSidebarCollapsed();
-                sideToggle.title = mplT(sideCollapsed ? "展开侧边栏" : "收起侧边栏");
+                sideToggle.title = mplT(sideCollapsed ? mplT("展开侧边栏") : mplT("收起侧边栏"));
                 sideToggle.setAttribute("aria-expanded", String(!sideCollapsed));
                 sideToggle.addEventListener("pointerdown", (e) => e.stopPropagation());
                 sideToggle.onclick = (e) => {
@@ -12484,9 +13315,9 @@ app.registerExtension({
                 const label = document.createElement("span");
                 label.className = "mpl-ms-label";
                 if (n > 0) {
-                    label.innerHTML = '已启用 <span class="mpl-multisel-count">' + n + '</span> 个 LoRA';
+                    label.innerHTML = mplT('已启用 <span class="mpl-multisel-count">') + n + mplT('</span> 个 LoRA');
                 } else {
-                    label.innerHTML = '<span style="color:#8891a8;">未启用（不会加载）</span>';
+                    label.innerHTML = mplT('<span style="color:#8891a8;">未启用（不会加载）</span>');
                 }
                 bar.appendChild(label);
                 // 有缺失就在顶栏挂角标（工具条收起/整表折叠都不影响它）
@@ -12494,8 +13325,8 @@ app.registerExtension({
                 if (_barMissN > 0) {
                     const mb = document.createElement("span");
                     mb.className = "mpl-bar-missing";
-                    mb.textContent = "⚠ 缺 " + _barMissN;
-                    mb.title = "有 " + _barMissN + " 个 LoRA 本地找不到文件（列表中已标红那几条）";
+                    mb.textContent = mplT("⚠ 缺 ") + _barMissN;
+                    mb.title = mplT("有 ") + _barMissN + mplT(" 个 LoRA 本地找不到文件（列表中已标红那几条）");
                     const _stop = (e) => e.stopPropagation();
                     mb.addEventListener("click", _stop);
                     mb.addEventListener("pointerdown", _stop);
@@ -12509,8 +13340,8 @@ app.registerExtension({
                 masterBtn.className = "mpl-ms-master";
                 masterBtn.innerHTML = mplIcon("tag", 12) + '<span style="margin-left:5px;">' + mplT("触发词总开关：") + (masterOn ? mplT("开") : mplT("关")) + '</span>';
                 masterBtn.title = masterOn
-                    ? "触发词正在输出。单击屏蔽所有触发词（不影响各行小开关的状态）"
-                    : "所有触发词已被屏蔽。单击恢复输出（各行小开关状态保持不变）";
+                    ? mplT("触发词正在输出。单击屏蔽所有触发词（不影响各行小开关的状态）")
+                    : mplT("所有触发词已被屏蔽。单击恢复输出（各行小开关状态保持不变）");
                 masterBtn.style.cssText = "margin-left:auto;display:inline-flex;align-items:center;font-size:11px;padding:2px 9px;border-radius:999px;cursor:pointer;white-space:nowrap;" +
                     (masterOn
                         ? "background:rgba(108,140,255,0.16);border:1px solid rgba(108,140,255,0.5);color:#cfd8ff;"
@@ -12552,37 +13383,37 @@ app.registerExtension({
                 const idText = this.id === undefined ? "" : `#${this.id}`;
                 if (!anyOut) {
                     return {
-                        text: `⚠ ${idText} 未接入：输出没有任何连线，改动不会执行`,
+                        text: mplTF`⚠ ${idText} 未接入：输出没有任何连线，改动不会执行`,
                         color: "#ff8b8b",
                         detached: true,
                         activePeer,
-                        title: "本节点的所有输出都没连到下游，ComfyUI 不会执行它，在这里勾选/取消 LoRA 不会影响出图。" +
+                        title: mplT("本节点的所有输出都没连到下游，ComfyUI 不会执行它，在这里勾选/取消 LoRA 不会影响出图。") +
                             (peers > 0 ? `画布上还有 ${peers} 个同类加载器，请确认你改的是接到采样器的那个。` : ""),
                     };
                 }
                 if (!hasModelIn) {
                     return {
-                        text: `⚠ ${idText} 未连接 model 输入，无法加载 LoRA`,
+                        text: mplTF`⚠ ${idText} 未连接 model 输入，无法加载 LoRA`,
                         color: "#ff8b8b",
                         detached: true,
                         activePeer,
-                        title: "链末端需要 model 输入才会应用 LoRA；请把上游模型接到本节点的 model 输入。",
+                        title: mplT("链末端需要 model 输入才会应用 LoRA；请把上游模型接到本节点的 model 输入。"),
                     };
                 }
                 if (outCount(0) === 0) {
                     return {
-                        text: `⚠ ${idText} model 输出未连接，LoRA 不会进采样器`,
+                        text: mplTF`⚠ ${idText} model 输出未连接，LoRA 不会进采样器`,
                         color: "#ffc266",
                         detached: true,
                         activePeer,
-                        title: "本节点的 model 输出没有下游，LoRA 虽然会加载但不会传到采样器。",
+                        title: mplT("本节点的 model 输出没有下游，LoRA 虽然会加载但不会传到采样器。"),
                     };
                 }
                 return {
                     text: idText,
                     color: "#8891a8",
                     detached: false,
-                    title: peers > 0 ? `画布上一共有 ${peers + 1} 个同类加载器，本节点已接入工作流。` : "本节点已接入工作流。",
+                    title: peers > 0 ? `画布上一共有 ${peers + 1} 个同类加载器，本节点已接入工作流。` : mplT("本节点已接入工作流。"),
                 };
             };
 
@@ -12607,8 +13438,8 @@ app.registerExtension({
                         jump = document.createElement("button");
                         jump.className = "mpl-ms-jump";
                         jump.type = "button";
-                        jump.textContent = "定位生效节点 #" + st.activePeer.id;
-                        jump.title = "画布上还有一个已接入工作流的加载器，点这里选中并居中它";
+                        jump.textContent = mplT("定位生效节点 #") + st.activePeer.id;
+                        jump.title = mplT("画布上还有一个已接入工作流的加载器，点这里选中并居中它");
                         jump.style.cssText = "padding:2px 8px;font-size:11px;color:#ffd7d7;border-color:rgba(239,107,125,0.5);";
                         const peer = st.activePeer;
                         jump.onclick = (e) => {
@@ -12623,7 +13454,7 @@ app.registerExtension({
                         jump.addEventListener("pointerdown", (e) => e.stopPropagation());
                         target.insertBefore(jump, target.querySelector(".mpl-ms-master"));
                     }
-                    jump.textContent = "定位生效节点 #" + st.activePeer.id;
+                    jump.textContent = mplT("定位生效节点 #") + st.activePeer.id;
                 } else if (jump) {
                     jump.remove();
                 }
@@ -12967,7 +13798,7 @@ app.registerExtension({
                         ignoreBtn.className = "mpl-mini-btn mpl-folder-ignore" + (folder.ignored ? " active" : "");
                         // 未忽略＝圈里一只完整的眼睛；已忽略＝圈里只剩斜杠（眼睛本体去掉）
                         ignoreBtn.innerHTML = mplIcon(folder.ignored ? "slashOnly" : "eye", 14);
-                        ignoreBtn.title = folder.ignored ? "恢复此文件夹（重新参与加载）" : "忽略此文件夹（不参与加载，保留组内勾选状态）";
+                        ignoreBtn.title = folder.ignored ? mplT("恢复此文件夹（重新参与加载）") : mplT("忽略此文件夹（不参与加载，保留组内勾选状态）");
                         ignoreBtn.onclick = (e) => {
                             e.stopPropagation();
                             folder.ignored = !folder.ignored;
@@ -12984,7 +13815,7 @@ app.registerExtension({
                         const _fSelCount = _fLoras.filter(l => this._isMultiSelected(folder, l)).length;
                         folderToggle.checked = _fLoras.length > 0 && _fSelCount === _fLoras.length;
                         folderToggle.indeterminate = _fSelCount > 0 && _fSelCount < _fLoras.length;
-                        folderToggle.title = "启用/停用此文件夹内的全部 LoRA";
+                        folderToggle.title = mplT("启用/停用此文件夹内的全部 LoRA");
                         folderToggle.style.cssText = "width:16px;height:16px;cursor:pointer;margin-right:4px;margin-left:4px;";
                         folderToggle.onchange = (e) => {
                             e.stopPropagation();
@@ -13002,7 +13833,7 @@ app.registerExtension({
                         const title = document.createElement("span");
                         title.className = "mpl-folder-title";
                         title.textContent = folder.name;
-                        title.title = "左键折叠/展开 · 右键重命名";
+                        title.title = mplT("左键折叠/展开 · 右键重命名");
                         // 可直接把文件夹名字拖到左栏分类里生成预设
                         title.draggable = true;
                         title.ondragstart = (e) => {
@@ -13033,7 +13864,7 @@ app.registerExtension({
                             const missBadge = document.createElement("span");
                             missBadge.className = "mpl-folder-missing";
                             missBadge.textContent = "⚠" + _fMissN;
-                            missBadge.title = "此文件夹内有 " + _fMissN + " 个 LoRA 本地找不到文件（展开可见标红行）";
+                            missBadge.title = mplT("此文件夹内有 ") + _fMissN + mplT(" 个 LoRA 本地找不到文件（展开可见标红行）");
                             const _stopF = (e) => e.stopPropagation();
                             missBadge.addEventListener("pointerdown", _stopF);
                             missBadge.addEventListener("mousedown", _stopF);
@@ -13048,7 +13879,7 @@ app.registerExtension({
                         const titleSpace = document.createElement("div");
                         titleSpace.className = "mpl-folder-title-space";
                         titleSpace.style.cssText = "flex:1 1 auto; min-width:8px; align-self:stretch; cursor:move;";
-                        titleSpace.title = "拖动调整位置；单击折叠/展开";
+                        titleSpace.title = mplT("拖动调整位置；单击折叠/展开");
                         titleSpace.onclick = (e) => {
                             e.stopPropagation();
                             folder.collapsed = !folder.collapsed;
@@ -13062,10 +13893,10 @@ app.registerExtension({
                         const delBtn = document.createElement("button");
                         delBtn.className = "mpl-mini-btn del";
                         delBtn.innerHTML = mplIcon("close", 13);
-                        delBtn.title = "删除文件夹";
+                        delBtn.title = mplT("删除文件夹");
                         delBtn.onclick = async (e) => {
                             e.stopPropagation();
-                            if (await mplConfirm("Delete folder?", { danger: true, okText: "删除" })) {
+                            if (await mplConfirm("Delete folder?", { danger: true, okText: mplT("删除") })) {
                                 if (this._previewTimeout) { clearTimeout(this._previewTimeout); this._previewTimeout = null; }
                                 if (this._previewDiv) { this._previewDiv.remove(); this._previewDiv = null; }
                                 document.querySelectorAll('.mpl-lora-preview').forEach(p => p.remove());
@@ -13098,8 +13929,8 @@ app.registerExtension({
                                     console.warn("[MA Loader] LoRA 行渲染失败，已降级显示:", lora && lora.name, err);
                                     row = document.createElement("div");
                                     row.className = "mpl-lora-row mpl-row-render-fallback";
-                                    row.textContent = String(lora && lora.name || "（未命名 LoRA）") + " · 渲染异常";
-                                    row.title = "此行渲染出错，请反馈控制台日志；其它行不受影响";
+                                    row.textContent = String(lora && lora.name || mplT("（未命名 LoRA）")) + mplT(" · 渲染异常");
+                                    row.title = mplT("此行渲染出错，请反馈控制台日志；其它行不受影响");
                                 }
                                 row.querySelector(".del").onclick = () => {
                                     if (this._previewTimeout) { clearTimeout(this._previewTimeout); this._previewTimeout = null; }
@@ -13124,8 +13955,8 @@ app.registerExtension({
                             console.warn("[MA Loader] LoRA 行渲染失败，已降级显示:", lora && lora.name, err);
                             row = document.createElement("div");
                             row.className = "mpl-lora-row mpl-row-render-fallback";
-                            row.textContent = String(lora && lora.name || "（未命名 LoRA）") + " · 渲染异常";
-                            row.title = "此行渲染出错，请反馈控制台日志；其它行不受影响";
+                            row.textContent = String(lora && lora.name || mplT("（未命名 LoRA）")) + mplT(" · 渲染异常");
+                            row.title = mplT("此行渲染出错，请反馈控制台日志；其它行不受影响");
                         }
                         row.classList.add("root-item");
                         // 顶层排序：箭头占位已去掉，改由缩略图承担（同时保留拖到左栏收藏）
@@ -13411,7 +14242,7 @@ app.registerExtension({
                     gap: 8px;
                     flex-shrink: 0;
                 `;
-                banner.innerHTML = `
+                banner.innerHTML = mplTF`
                     <span style="font-size: 14px;">&#x1F31F;</span>
                     <span style="flex: 1;">
                         已检测到 Klein 模型，请前往 <b>&#x2699;&#xFE0F;设置 &rarr; LoRA 加载模式</b>
@@ -13553,7 +14384,7 @@ app.registerExtension({
                 `;
                 
                 const title = document.createElement("div");
-                title.textContent = `编辑 LoRA 内容: ${lora.name.split(/[/\\]/).pop()}`;
+                title.textContent = mplTF`编辑 LoRA 内容: ${lora.name.split(/[/\\]/).pop()}`;
                 title.style.cssText = `
                     font-size: 16px;
                     font-weight: 700;
@@ -13567,7 +14398,7 @@ app.registerExtension({
                 `;
                 
                 const deleteBtn = document.createElement("button");
-                deleteBtn.textContent = "删除";
+                deleteBtn.textContent = mplT("删除");
                 deleteBtn.style.cssText = `
                     padding: 6px 14px;
                     background: transparent;
@@ -13581,7 +14412,7 @@ app.registerExtension({
                     flex: none;
                 `;
                 deleteBtn.onclick = async () => {
-                    if (await mplConfirm("确定要删除这个 LoRA 及其所有相关文件吗？此操作不可恢复！", { danger: true, okText: "删除" })) {
+                    if (await mplConfirm(mplT("确定要删除这个 LoRA 及其所有相关文件吗？此操作不可恢复！"), { danger: true, okText: mplT("删除") })) {
                         try {
                             const response = await api.fetchApi('/malora/lora/delete_lora_complete', {
                                 method: 'POST',
@@ -13652,13 +14483,13 @@ app.registerExtension({
                                 }
                                 
                                 document.body.removeChild(overlay);
-                                void mplAlert(result.message || "删除成功");
+                                void mplAlert(result.message || mplT("删除成功"));
                             } else {
-                                void mplAlert(result.message || "删除失败");
+                                void mplAlert(result.message || mplT("删除失败"));
                             }
                         } catch (error) {
                             console.error("删除LoRA时出错:", error);
-                            void mplAlert("删除失败: " + error.message);
+                            void mplAlert(mplT("删除失败: ") + error.message);
                         }
                     }
                 };
@@ -13701,19 +14532,19 @@ app.registerExtension({
 
                 // 单击标题复制
                 title.style.cursor = "pointer";
-                title.title = (lmTitle || loraStem) + "\n单击复制";
+                title.title = (lmTitle || loraStem) + mplT("\n单击复制");
                 title.onclick = async (e) => {
                     e.stopPropagation();
                     if (dialog.__mplDragMoved) return;   // 刚才是在拖窗口，不是单击
                     const ok = await copyText(lmTitle || loraStem);
                     const prev = title.textContent;
-                    title.textContent = ok ? "✓ 已复制" : "复制失败";
+                    title.textContent = ok ? mplT("✓ 已复制") : mplT("复制失败");
                     setTimeout(() => { title.textContent = prev; }, 900);
                 };
 
                 const mkCopyBtn = (getText) => {                    const b = document.createElement("button");
                     b.type = "button";
-                    b.title = "复制";
+                    b.title = mplT("复制");
                     b.style.cssText = "flex:none;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;background:#20222b;border:1px solid #2f3340;border-radius:6px;color:#8b93a8;cursor:pointer;transition:all .12s;";
                     b.innerHTML = mplIcon("copy", 13) || "⧉";
                     b.onmouseenter = () => { b.style.borderColor = "#5a6da8"; b.style.color = "#c8d2ff"; };
@@ -13735,12 +14566,12 @@ app.registerExtension({
                 thumbPane.style.cssText = "flex:0 0 136px;width:136px;display:flex;flex-direction:column;gap:6px;";
                 const thumbBox = document.createElement("div");
                 thumbBox.style.cssText = "position:relative;width:136px;height:180px;border:1px dashed #3b3d49;border-radius:10px;background:#15161c;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:border-color .15s,background .15s;";
-                thumbBox.title = "点击选择图片，或把图片拖到这里上传";
+                thumbBox.title = mplT("点击选择图片，或把图片拖到这里上传");
                 const thumbImg = document.createElement("img");
                 thumbImg.alt = "";
                 thumbImg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;";
                 const thumbHint = document.createElement("div");
-                thumbHint.textContent = "点击或拖入图片\n上传预览图";
+                thumbHint.textContent = mplT("点击或拖入图片\n上传预览图");
                 thumbHint.style.cssText = "padding:12px;text-align:center;color:#8b93a8;font-size:12px;line-height:1.5;white-space:pre-line;pointer-events:none;";
                 const thumbStatus = document.createElement("div");
                 thumbStatus.style.cssText = "min-height:16px;text-align:center;color:#8b93a8;font-size:11px;";
@@ -13761,10 +14592,10 @@ app.registerExtension({
                 const uploadPreview = async (file) => {
                     if (!file) return;
                     if (!/^image\//i.test(file.type || "")) {
-                        void mplAlert("请选择图片文件");
+                        void mplAlert(mplT("请选择图片文件"));
                         return;
                     }
-                    thumbStatus.textContent = "上传中…";
+                    thumbStatus.textContent = mplT("上传中…");
                     try {
                         const buf = await file.arrayBuffer();
                         const resp = await api.fetchApi(`/malora/lora/upload_preview?name=${encodeURIComponent(loraName)}`, {
@@ -13778,14 +14609,14 @@ app.registerExtension({
                         refreshThumb(true);
                         // 换图了：LoRA 选择弹窗（画廊）那边也要丢掉旧图和版本号
                         mplNotifyPreviewUpdated(loraName);
-                        thumbStatus.textContent = "已更新";
+                        thumbStatus.textContent = mplT("已更新");
                         try { this.refreshLoraImageCache?.(loraName); } catch (e) {}
                         this.renderEmbeddedList?.();
                         this.updateWidget?.();
-                        setTimeout(() => { if (thumbStatus.textContent === "已更新") thumbStatus.textContent = ""; }, 1600);
+                        setTimeout(() => { if (thumbStatus.textContent === mplT("已更新")) thumbStatus.textContent = ""; }, 1600);
                     } catch (e) {
-                        thumbStatus.textContent = "上传失败";
-                        void mplAlert("上传预览图失败: " + (e?.message || e));
+                        thumbStatus.textContent = mplT("上传失败");
+                        void mplAlert(mplT("上传预览图失败: ") + (e?.message || e));
                     }
                 };
                 thumbBox.onclick = () => fileInput.click();
@@ -13830,7 +14661,7 @@ app.registerExtension({
                     if (opts.mono) val.style.fontFamily = "Consolas, 'Courier New', monospace";
                     if (opts.onClick) {
                         val.style.cursor = "pointer";
-                        val.title = opts.title || "点击打开";
+                        val.title = opts.title || mplT("点击打开");
                         val.onclick = opts.onClick;
                         val.onmouseenter = () => { val.style.borderColor = "#5a6da8"; val.style.background = "#20232d"; };
                         val.onmouseleave = () => { val.style.borderColor = "#2c2f3a"; val.style.background = "#1b1d24"; };
@@ -13861,7 +14692,7 @@ app.registerExtension({
                 actions.style.cssText = "display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap;";
                 const addNodeBtn = document.createElement("button");
                 addNodeBtn.type = "button";
-                addNodeBtn.textContent = "添加到节点";
+                addNodeBtn.textContent = mplT("添加到节点");
                 addNodeBtn.style.cssText = "padding:6px 13px;background:#6c8cff;border:none;color:#fff;border-radius:7px;cursor:pointer;font-size:12.5px;font-weight:600;";
                 addNodeBtn.onmouseenter = () => addNodeBtn.style.background = "#8098ff";
                 addNodeBtn.onmouseleave = () => addNodeBtn.style.background = "#6c8cff";
@@ -13886,7 +14717,7 @@ app.registerExtension({
                 actions.appendChild(addNodeBtn);
                 const civitaiBtn = document.createElement("button");
                 civitaiBtn.type = "button";
-                civitaiBtn.textContent = "在 CivitAI 查看";
+                civitaiBtn.textContent = mplT("在 CivitAI 查看");
                 civitaiBtn.style.cssText = "padding:6px 13px;background:#20222b;border:1px solid #2f3340;color:#c8cad6;border-radius:7px;cursor:pointer;font-size:12.5px;";
                 civitaiBtn.onmouseenter = () => { civitaiBtn.style.borderColor = "#5a6da8"; civitaiBtn.style.color = "#e8ecff"; };
                 civitaiBtn.onmouseleave = () => { civitaiBtn.style.borderColor = "#2f3340"; civitaiBtn.style.color = "#c8cad6"; };
@@ -13895,10 +14726,10 @@ app.registerExtension({
                 formPane.appendChild(actions);
 
                 // 只读信息
-                formPane.appendChild(infoRow("文件名", loraStem));
-                formPane.appendChild(infoRow("位置", dirPath || "—", {
+                formPane.appendChild(infoRow(mplT("文件名"), loraStem));
+                formPane.appendChild(infoRow(mplT("位置"), dirPath || "—", {
                     mono: true,
-                    title: "点击打开所在文件夹",
+                    title: mplT("点击打开所在文件夹"),
                     onClick: () => {
                         api.fetchApi("/malora/lora/open_folder", {
                             method: "POST",
@@ -13907,7 +14738,7 @@ app.registerExtension({
                         }).catch((e) => console.warn("[MA Loader] 打开文件夹失败:", e));
                     },
                 }));
-                formPane.appendChild(infoRow("基础模型", String(lmInfo.base_model || "").trim() || "—"));
+                formPane.appendChild(infoRow(mplT("基础模型"), String(lmInfo.base_model || "").trim() || "—"));
 
                 const _infoRecW = Number(lmInfo.recommended_weight);
                 const _infoText = (typeof lmInfo.recommended_weight_text === "string" && lmInfo.recommended_weight_text.trim())
@@ -13917,21 +14748,21 @@ app.registerExtension({
                 const recInput = document.createElement("input");
                 recInput.type = "text";
                 recInput.value = _infoText || (_hasInfoRec ? _infoRecW.toFixed(2) : "");
-                recInput.placeholder = "留空=自动解析；单值 0.70；范围 0.5~1.5 或 -4~4";
+                recInput.placeholder = mplT("留空=自动解析；单值 0.70；范围 0.5~1.5 或 -4~4");
                 recInput.title = _infoText
                     ? `作者推荐权重范围 ${_infoText}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
                     : (_hasInfoRec
                         ? `作者推荐权重 ${_infoRecW.toFixed(2)}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
-                        : "未找到作者推荐权重，可手动填写");
+                        : mplT("未找到作者推荐权重，可手动填写"));
                 recInput.style.cssText = "width:100%;padding:6px 10px;background:#15161c;border:1px solid #2f3340;border-radius:7px;color:#e6e8f0;font-size:12.5px;outline:none;box-sizing:border-box;line-height:18px;";
                 recInput.onfocus = () => recInput.style.borderColor = "#2196F3";
                 recInput.onblur = () => recInput.style.borderColor = "#2f3340";
                 recInput.addEventListener("keydown", (e) => e.stopPropagation());
                 recInput.addEventListener("pointerdown", (e) => e.stopPropagation());
                 let _prevRecRaw = recInput.value;
-                formPane.appendChild(fieldRow("推荐权重", recInput, false));
+                formPane.appendChild(fieldRow(mplT("推荐权重"), recInput, false));
                 const recHint = document.createElement("div");
-                recHint.textContent = "支持单值或范围；范围在节点上显示为「荐 0.5~1.5」，留空则下次爬取重新解析";
+                recHint.textContent = mplT("支持单值或范围；范围在节点上显示为「荐 0.5~1.5」，留空则下次爬取重新解析");
                 recHint.style.cssText = "margin:-4px 0 8px 74px;color:#6f778c;font-size:11.5px;line-height:16px;";
                 formPane.appendChild(recHint);
 
@@ -13939,47 +14770,47 @@ app.registerExtension({
                 const triggerInput = document.createElement("input");
                 triggerInput.type = "text";
                 triggerInput.value = fileContents.txt || "";
-                triggerInput.placeholder = "触发词，多个用逗号分隔";
+                triggerInput.placeholder = mplT("触发词，多个用逗号分隔");
                 triggerInput.style.cssText = "width:100%;padding:6px 10px;background:#15161c;border:1px solid #2f3340;border-radius:7px;color:#e6e8f0;font-size:12.5px;outline:none;box-sizing:border-box;line-height:18px;";
                 triggerInput.onfocus = () => triggerInput.style.borderColor = "#2196F3";
                 triggerInput.onblur = () => triggerInput.style.borderColor = "#2f3340";
                 triggerInput.addEventListener("keydown", (e) => e.stopPropagation());
                 triggerInput.addEventListener("pointerdown", (e) => e.stopPropagation());
-                formPane.appendChild(fieldRow("触发词", triggerInput));
+                formPane.appendChild(fieldRow(mplT("触发词"), triggerInput));
 
                 // 备注（可编辑）
                 const prevNote = String(lora.note || "");
                 const noteInput = document.createElement("input");
                 noteInput.type = "text";
                 noteInput.value = prevNote || mplNoteFor(loraName);
-                noteInput.placeholder = "在此添加你的备注...";
+                noteInput.placeholder = mplT("在此添加你的备注...");
                 noteInput.style.cssText = triggerInput.style.cssText;
                 noteInput.onfocus = () => noteInput.style.borderColor = "#2196F3";
                 noteInput.onblur = () => noteInput.style.borderColor = "#2f3340";
                 noteInput.addEventListener("keydown", (e) => e.stopPropagation());
                 noteInput.addEventListener("pointerdown", (e) => e.stopPropagation());
-                formPane.appendChild(fieldRow("附加备注", noteInput, false));
+                formPane.appendChild(fieldRow(mplT("附加备注"), noteInput, false));
 
                 // 底部按钮
                 const buttonContainer = document.createElement("div");
                 buttonContainer.style.cssText = "display:flex;gap:10px;justify-content:flex-end;margin-top:14px;padding-top:14px;border-top:1px solid #262a34;";
 
                 const cancelBtn = document.createElement("button");
-                cancelBtn.textContent = "取消";
+                cancelBtn.textContent = mplT("取消");
                 cancelBtn.style.cssText = "padding:8px 18px;background:#2a2d38;border:1px solid #3a3f4d;color:#cfd3de;border-radius:7px;cursor:pointer;font-size:13px;";
                 cancelBtn.onmouseenter = () => { cancelBtn.style.background = "#333744"; };
                 cancelBtn.onmouseleave = () => { cancelBtn.style.background = "#2a2d38"; };
                 cancelBtn.onclick = () => { document.body.removeChild(overlay); };
 
                 const fetchBtn = document.createElement("button");
-                fetchBtn.textContent = "爬取信息";
+                fetchBtn.textContent = mplT("爬取信息");
                 fetchBtn.style.cssText = "padding:8px 18px;background:#2196F3;border:none;color:#fff;border-radius:7px;cursor:pointer;font-size:13px;";
                 fetchBtn.onmouseenter = () => fetchBtn.style.background = "#42A5F5";
                 fetchBtn.onmouseleave = () => fetchBtn.style.background = "#2196F3";
                 fetchBtn.onclick = () => { this.showFetchModal(lora, [{ querySelector: () => triggerInput }], overlay); };
 
                 const saveBtn = document.createElement("button");
-                saveBtn.textContent = "保存";
+                saveBtn.textContent = mplT("保存");
                 saveBtn.style.cssText = "padding:8px 20px;background:#4CAF50;border:none;color:#fff;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;";
                 saveBtn.onmouseenter = () => saveBtn.style.background = "#5CBF60";
                 saveBtn.onmouseleave = () => saveBtn.style.background = "#4CAF50";
@@ -14002,7 +14833,7 @@ app.registerExtension({
                             }).then(r => r.json()));
                         }
                         if (!results.every(r => r && r.status === "success")) {
-                            void mplAlert("保存失败：" + results.map(r => (r && r.message) || "未知错误").join("\n"));
+                            void mplAlert(mplT("保存失败：") + results.map(r => (r && r.message) || mplT("未知错误")).join("\n"));
                             return;
                         }
                         // 12/08：推荐权重是「按文件」的全局值——界面先全局同步（所有行/侧栏一起变），
@@ -14012,7 +14843,7 @@ app.registerExtension({
                         if (recRaw !== String(_prevRecRaw || "").trim()) {
                             const parsed = mplParseWeightText(recRaw);
                             if (!parsed.ok) {
-                                void mplAlert("推荐权重格式不对：单值写 0.70；范围写 0.5~1.5 或 -4~4");
+                                void mplAlert(mplT("推荐权重格式不对：单值写 0.70；范围写 0.5~1.5 或 -4~4"));
                                 return;
                             }
                             _prevRecRaw = parsed.text || (parsed.weight !== null ? parsed.weight.toFixed(2) : "");
@@ -14028,10 +14859,10 @@ app.registerExtension({
                                 try { recResp = await recHttp.json(); } catch (e) { recResp = null; }
                             }
                             if (!recResp || recResp.status !== "success") {
-                                const why = (recResp && recResp.message) || (recHttp ? `HTTP ${recHttp.status}` : "请求失败");
+                                const why = (recResp && recResp.message) || (recHttp ? `HTTP ${recHttp.status}` : mplT("请求失败"));
                                 console.warn("[MA Loader] 推荐权重未写入 sidecar:", why);
-                                void mplAlert("推荐权重已在界面生效，但没写进 sidecar：" + why +
-                                    "\n（改过后端的话需要重启 ComfyUI，再保存一次即可持久化）");
+                                void mplAlert(mplT("推荐权重已在界面生效，但没写进 sidecar：") + why +
+                                    mplT("\n（改过后端的话需要重启 ComfyUI，再保存一次即可持久化）"));
                             } else {
                                 _recApplied = {
                                     weight: typeof recResp.recommended_weight === "number" ? recResp.recommended_weight : null,
@@ -14075,11 +14906,11 @@ app.registerExtension({
                         document.body.removeChild(overlay);
                     } catch (error) {
                         console.error("保存LoRA内容时出错:", error);
-                        void mplAlert("保存时发生错误：" + error.message);
+                        void mplAlert(mplT("保存时发生错误：") + error.message);
                     }
                 };
 
-                deleteBtn.title = "删除该 LoRA 及其相关文件";
+                deleteBtn.title = mplT("删除该 LoRA 及其相关文件");
                 const footerSpacer = document.createElement("div");
                 footerSpacer.style.cssText = "flex:1;";
                 buttonContainer.appendChild(deleteBtn);
@@ -14122,7 +14953,7 @@ app.registerExtension({
             // 批量编辑：为选中的多个 LoRA 批量写入触发词(txt)
             nodeType.prototype.showBatchEditModal = async function(fileList) {
                 const files = Array.from(fileList || []);
-                if (!files.length) { void mplAlert("请先选择要处理的 LoRA"); return; }
+                if (!files.length) { void mplAlert(mplT("请先选择要处理的 LoRA")); return; }
 
                 const fetchOverlay = document.createElement("div");
                 fetchOverlay.style.cssText = "position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:10020;display:flex;align-items:center;justify-content:center;";
@@ -14133,8 +14964,8 @@ app.registerExtension({
                 const title = document.createElement("div");
                 // 单条爬取（右键「单独爬取」）与批量共用同一个窗口，只换标题措辞
                 title.textContent = files.length === 1
-                    ? "加载 LoRA 信息"
-                    : ("批量加载 LoRA 信息（已选 " + files.length + " 个）");
+                    ? mplT("加载 LoRA 信息")
+                    : (mplT("批量加载 LoRA 信息（已选 ") + files.length + mplT(" 个）"));
                 title.style.cssText = "font-size:18px;font-weight:600;color:#fff;margin-bottom:12px;padding-bottom:16px;border-bottom:2px solid #333;cursor:move;user-select:none;";
                 fetchDialog.appendChild(title);
 
@@ -14146,7 +14977,7 @@ app.registerExtension({
 
                 // 固定全量下载，不再给选项；信息与 Lora-Manager 互通，LM 已有信息会自动复用
                 const infoLine = document.createElement("div");
-                infoLine.textContent = "将补全触发词与预览图，并检测作者推荐权重，保存到 LoRA 同目录；与 LoRA Manager 互通，已有信息不会重复下载。";
+                infoLine.textContent = mplT("将补全触发词与预览图，并检测作者推荐权重，保存到 LoRA 同目录；与 LoRA Manager 互通，已有信息不会重复下载。");
                 infoLine.style.cssText = "font-size:12px;color:#9aa0b5;line-height:1.6;background:#191a20;border:1px solid #3a3a3a;border-radius:6px;padding:8px 10px;margin-bottom:20px;";
                 fetchDialog.appendChild(infoLine);
 
@@ -14160,13 +14991,13 @@ app.registerExtension({
                 buttonContainer.style.cssText = "display:flex;gap:12px;justify-content:flex-end;margin-top:12px;padding-top:20px;border-top:2px solid #2a2a2a;";
 
                 const cancelFetchBtn = document.createElement("button");
-                cancelFetchBtn.textContent = "取消";
+                cancelFetchBtn.textContent = mplT("取消");
                 cancelFetchBtn.style.cssText = "padding:10px 24px;background:#3a3a3a;border:1px solid #555;color:#fff;border-radius:6px;cursor:pointer;font-size:14px;font-weight:500;transition:all 0.2s;";
                 cancelFetchBtn.onmouseenter = () => { cancelFetchBtn.style.background = "#555"; };
                 cancelFetchBtn.onmouseleave = () => { cancelFetchBtn.style.background = "#3a3a3a"; };
 
                 const fetchConfirmBtn = document.createElement("button");
-                fetchConfirmBtn.textContent = "开始加载";
+                fetchConfirmBtn.textContent = mplT("开始加载");
                 fetchConfirmBtn.style.cssText = "padding:10px 24px;background:#4CAF50;border:none;color:white;border-radius:6px;cursor:pointer;font-size:14px;font-weight:500;transition:all 0.2s;";
 
                 buttonContainer.appendChild(cancelFetchBtn);
@@ -14191,12 +15022,12 @@ app.registerExtension({
                     fetchConfirmBtn.disabled = true;
                     cancelFetchBtn.disabled = true;
                     fetchConfirmBtn.style.opacity = "0.6";
-                    fetchConfirmBtn.textContent = "加载中...";
+                    fetchConfirmBtn.textContent = mplT("加载中...");
                     // 并发抓取（每条 LoRA 独立请求），显著缩短批量耗时
                     let doneCount = 0;
                     const runOne = async (f) => {
                         const short = String(f).split(/[\\]/).pop();
-                        statusLine.textContent = `加载中 ${Math.min(doneCount + 1, files.length)}/${files.length}：${short}`;
+                        statusLine.textContent = mplTF`加载中 ${Math.min(doneCount + 1, files.length)}/${files.length}：${short}`;
                         try {
                             const response = await api.fetchApi('/malora/lora/fetch_metadata', {
                                 method: 'POST',
@@ -14242,8 +15073,8 @@ app.registerExtension({
                     // 刚抓到的预览图要能立刻出现在 LoRA 选择弹窗里
                     mplNotifyPreviewUpdated(files);
                     statusLine.style.color = "#8b8d9b";
-                    statusLine.textContent = `完成：处理 ${okCount} 个（触发词 ${tagCount} 个、推荐权重 ${recCount} 个、预览 ${imgCount} 个），失败 ${failCount} 个`;
-                    if (failCount) void mplAlert(`部分失败：` + String.fromCharCode(10) + errs.join(String.fromCharCode(10)));
+                    statusLine.textContent = mplTF`完成：处理 ${okCount} 个（触发词 ${tagCount} 个、推荐权重 ${recCount} 个、预览 ${imgCount} 个），失败 ${failCount} 个`;
+                    if (failCount) void mplAlert(mplTF`部分失败：` + String.fromCharCode(10) + errs.join(String.fromCharCode(10)));
                     await mplLoadExtraInfo(true);
                     if (this.renderEmbeddedList) this.renderEmbeddedList();
                     if (this.updateWidget) this.updateWidget();
@@ -14254,14 +15085,14 @@ app.registerExtension({
                     fetchConfirmBtn.disabled = false;
                     cancelFetchBtn.disabled = false;
                     fetchConfirmBtn.style.opacity = "1";
-                    fetchConfirmBtn.textContent = "完成";
+                    fetchConfirmBtn.textContent = mplT("完成");
                     setTimeout(closeFetch, 700);
                 };
             };
 
             nodeType.prototype.fetchAllLoraMetadata = async function() {
                 const origin = this;
-                if (this._mplFetchAllRunning) { void mplAlert("正在补全中，请稍候…"); return; }
+                if (this._mplFetchAllRunning) { void mplAlert(mplT("正在补全中，请稍候…")); return; }
                 const graphNodes = mplMetadataGraphNodes(origin);
                 const nameToNodes = new Map();
                 const names = [];
@@ -14273,8 +15104,8 @@ app.registerExtension({
                         nameToNodes.get(key).add(target);
                     }
                 }
-                if (!names.length) { void mplAlert("当前工作流的 LoRA 组里还没有 LoRA，请先添加"); return; }
-                if (!(await mplConfirm(`将强制重新爬取当前工作流中 ${names.length} 个 LoRA 的信息（触发词+预览图），\n并把结果更新到所有已成型组里。\n\n本地自命名、来源查不到的 LoRA 会跳过，保持原样。\n\n开始吗？`, { okText: "开始" }))) return;
+                if (!names.length) { void mplAlert(mplT("当前工作流的 LoRA 组里还没有 LoRA，请先添加")); return; }
+                if (!(await mplConfirm(mplTF`将强制重新爬取当前工作流中 ${names.length} 个 LoRA 的信息（触发词+预览图），\n并把结果更新到所有已成型组里。\n\n本地自命名、来源查不到的 LoRA 会跳过，保持原样。\n\n开始吗？`, { okText: mplT("开始") }))) return;
 
                 this._mplFetchAllRunning = true;
                 const overlay = document.createElement("div");
@@ -14282,10 +15113,10 @@ app.registerExtension({
                 const dlg = document.createElement("div");
                 dlg.style.cssText = "background:#1e1e1e;border:1px solid #3a3a3a;border-radius:12px;padding:22px 24px;min-width:440px;max-width:560px;width:90%;box-shadow:0 12px 40px rgba(0,0,0,0.9);color:#e6e8f0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;";
                 const ttl = document.createElement("div");
-                ttl.textContent = "一键补全成型组信息";
+                ttl.textContent = mplT("一键补全成型组信息");
                 ttl.style.cssText = "font-size:16px;font-weight:600;margin-bottom:6px;";
                 const sub = document.createElement("div");
-                sub.textContent = `共 ${names.length} 个 LoRA · 强制重爬并回填到所有组`;
+                sub.textContent = mplTF`共 ${names.length} 个 LoRA · 强制重爬并回填到所有组`;
                 sub.style.cssText = "font-size:12px;color:#9aa0b5;margin-bottom:16px;";
                 const cur = document.createElement("div");
                 cur.style.cssText = "font-size:12px;color:#c8cad6;margin-bottom:10px;min-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
@@ -14299,11 +15130,11 @@ app.registerExtension({
                 const btnRow = document.createElement("div");
                 btnRow.style.cssText = "display:flex;justify-content:flex-end;margin-top:16px;padding-top:14px;border-top:1px solid #2a2a2a;";
                 const stopBtn = document.createElement("button");
-                stopBtn.textContent = "停止";
+                stopBtn.textContent = mplT("停止");
                 stopBtn.type = "button";
                 stopBtn.style.cssText = "padding:7px 18px;background:#3a3a3a;border:1px solid #555;color:#fff;border-radius:6px;cursor:pointer;font-size:13px;";
                 const closeBtn = document.createElement("button");
-                closeBtn.textContent = "关闭";
+                closeBtn.textContent = mplT("关闭");
                 closeBtn.type = "button";
                 closeBtn.style.cssText = "padding:7px 18px;background:#4CAF50;border:none;color:#fff;border-radius:6px;cursor:pointer;font-size:13px;display:none;";
                 btnRow.appendChild(stopBtn); btnRow.appendChild(closeBtn);
@@ -14320,12 +15151,12 @@ app.registerExtension({
                     save_path: "same_dir", overwrite: true, update_existing: true, force_refresh: true,
                 };
                 const state = { running: false, cancelRequested: false, pauseResult: null };
-                stopBtn.onclick = () => { state.cancelRequested = true; stopBtn.disabled = true; stopBtn.textContent = "停止中…"; cur.textContent = "正在停止，等待当前文件完成…"; };
+                stopBtn.onclick = () => { state.cancelRequested = true; stopBtn.disabled = true; stopBtn.textContent = mplT("停止中…"); cur.textContent = mplT("正在停止，等待当前文件完成…"); };
                 let filled = 0, recFilled = 0, notFound = 0, failed = 0;
                 const affected = new Set(graphNodes);
                 try {
                     const results = await mplRunMetadataQueue(names, settings, state, ({ current, completed, total, result }) => {
-                        cur.textContent = `处理中 ${completed}/${total}：${String(current).split(/[\\/]/).pop()}`;
+                        cur.textContent = mplTF`处理中 ${completed}/${total}：${String(current).split(/[\\/]/).pop()}`;
                         bar.style.width = Math.round(completed / Math.max(1, total) * 100) + "%";
                         if (result) {
                             const w = String(result.data?.triggerWords || "").trim();
@@ -14358,9 +15189,9 @@ app.registerExtension({
                 }
                 bar.style.width = "100%";
                 bar.style.background = state.pauseResult ? "#EF6C00" : "#4CAF50";
-                const pauseNote = state.pauseResult ? "（来源请求受限，已暂停，可稍后重试）" : "";
-                stat.textContent = `完成：触发词 ${filled} 个 · 推荐权重 ${recFilled} 个 · 来源未找到 ${notFound} 个 · 失败 ${failed} 个 ${pauseNote}`;
-                cur.textContent = state.cancelRequested ? "已停止" : "已全部处理";
+                const pauseNote = state.pauseResult ? mplT("（来源请求受限，已暂停，可稍后重试）") : "";
+                stat.textContent = mplTF`完成：触发词 ${filled} 个 · 推荐权重 ${recFilled} 个 · 来源未找到 ${notFound} 个 · 失败 ${failed} 个 ${pauseNote}`;
+                cur.textContent = state.cancelRequested ? mplT("已停止") : mplT("已全部处理");
                 stopBtn.style.display = "none";
                 closeBtn.style.display = "inline-block";
                 this._mplFetchAllRunning = false;
@@ -14409,7 +15240,7 @@ app.registerExtension({
                 const _hdrIcon = el("span", "", "mpl-metadata-header-icon", header);
                 _hdrIcon.innerHTML = mplIcon("list", 16);
                 _hdrIcon.style.cssText = "display:inline-flex;color:#6c8cff;";
-                el("div", "LoRA 信息管理", "mpl-metadata-title", header);
+                el("div", mplT("LoRA 信息管理"), "mpl-metadata-title", header);
                 const headerCloseBtn = el("button", "×", "mpl-metadata-close", header);
                 headerCloseBtn.type = "button";
                 headerCloseBtn.setAttribute("aria-label", mplT("关闭"));
@@ -14418,7 +15249,7 @@ app.registerExtension({
                 const filters = el("div", "", "mpl-metadata-filters", body);
                 const filterRow = el("div", "", "mpl-metadata-filter-row", filters);
                 const scopeRow = el("label", "", "mpl-metadata-field mpl-metadata-scope", filterRow);
-                el("span", "下载范围", "", scopeRow);
+                el("span", mplT("下载范围"), "", scopeRow);
                 const scopeSelect = el("select", "", "", scopeRow);
                 scopeSelect.setAttribute("aria-label", mplT("下载范围"));
                 const addScope = (value, text, translate = true) => {
@@ -14426,15 +15257,15 @@ app.registerExtension({
                     option.value = value;
                     option.textContent = translate ? mplT(text) : text;
                 };
-                addScope("all", "全部本地 LoRA");
-                addScope("node", "当前节点全部 LoRA（含禁用项）");
-                addScope("base", "全部本地基础模型（Checkpoint / Diffusion）", false);
+                addScope("all", mplT("全部本地 LoRA"));
+                addScope("node", mplT("当前节点全部 LoRA（含禁用项）"));
+                addScope("base", mplT("全部本地基础模型（Checkpoint / Diffusion）"), false);
                 (node.loraData?.folders || []).forEach((folder, index) => {
                     addScope(`folder:${index}`, `${mplT("节点文件夹：")}${folder.name}`, false);
                 });
                 scopeSelect.value = "all";
                 const directoryRow = el("div", "", "mpl-metadata-field mpl-metadata-directory", filterRow);
-                el("span", "本地目录", "", directoryRow);
+                el("span", mplT("本地目录"), "", directoryRow);
                 const directorySelect = el("select", "", "", directoryRow);
                 directorySelect.setAttribute("aria-label", mplT("本地目录"));
                 const recursiveLabel = el("label", "", "mpl-metadata-check", filterRow);
@@ -14442,7 +15273,7 @@ app.registerExtension({
                 recursiveCheckbox.type = "checkbox";
                 recursiveCheckbox.checked = true;
                 recursiveCheckbox.setAttribute("aria-label", mplT("包含子目录"));
-                el("span", "包含子目录", "", recursiveLabel);
+                el("span", mplT("包含子目录"), "", recursiveLabel);
                 const searchRow = el("div", "", "mpl-metadata-filter-row mpl-metadata-search-row", filters);
                 const search = el("input", "", "mpl-metadata-search", searchRow);
                 search.type = "search";
@@ -14450,22 +15281,22 @@ app.registerExtension({
                 search.setAttribute("aria-label", mplT("搜索文件名、路径或标题…"));
                 const statusSelect = el("select", "", "mpl-metadata-status-filter", searchRow);
                 statusSelect.setAttribute("aria-label", mplT("信息状态筛选"));
-                for (const [value, label] of [["pending", "仅看待处理"], ["local_missing", "所有本地缺项"], ["not_found", "未找到来源"], ["all", "全部状态"]]) {
+                for (const [value, label] of [["pending", mplT("仅看待处理")], ["local_missing", mplT("所有本地缺项")], ["not_found", mplT("未找到来源")], ["all", mplT("全部状态")]]) {
                     const option = el("option", label, "", statusSelect);
                     option.value = value;
                 }
                 statusSelect.value = "pending";
                 const workspace = el("div", "", "mpl-metadata-workspace", body);
                 const settingsPanel = el("div", "", "mpl-metadata-settings", workspace);
-                const typeLabels = { download_txt: "触发词 (.txt)", download_image: "预览图像" };
-                const fixedInfo = el("div", "触发词 (.txt) + 预览图像固定全量下载，并检测作者推荐权重；与 LoRA Manager 互通，已有信息不会重复下载。",
+                const typeLabels = { download_txt: mplT("触发词 (.txt)"), download_image: mplT("预览图像") };
+                const fixedInfo = el("div", mplT("触发词 (.txt) + 预览图像固定全量下载，并检测作者推荐权重；与 LoRA Manager 互通，已有信息不会重复下载。"),
                     "mpl-metadata-hint", settingsPanel);
                 fixedInfo.style.cssText = "font-size:12px;color:#9aa0b5;line-height:1.6;";
                 const modeRow = el("label", "", "mpl-metadata-setting-group", settingsPanel);
-                el("span", "处理方式", "mpl-metadata-caption", modeRow);
+                el("span", mplT("处理方式"), "mpl-metadata-caption", modeRow);
                 const modeSelect = el("select", "", "", modeRow);
                 modeSelect.setAttribute("aria-label", mplT("处理方式"));
-                for (const [value, label] of [["missing", "补全所选信息"], ["recheck", "重新检查来源"], ["update", "更新已有信息"]]) {
+                for (const [value, label] of [["missing", mplT("补全所选信息")], ["recheck", mplT("重新检查来源")], ["update", mplT("更新已有信息")]]) {
                     const option = el("option", label, "", modeSelect);
                     option.value = value;
                 }
@@ -14476,42 +15307,42 @@ app.registerExtension({
                 const selectionRow = el("div", "", "mpl-metadata-selection", library);
                 // 12-12：拆成四个明确动作。之前只有「选择当前可见项」，我把它改成跳过「权重待补」后，
                 // 用户要点那些条目就只能一个个勾 —— 补上真正的全选与反选。
-                const selectVisibleBtn = el("button", "全选", "", selectionRow);
-                const invertBtn = el("button", "反选", "", selectionRow);
-                const needOnlyBtn = el("button", "只选待补", "", selectionRow);
-                const clearSelectionBtn = el("button", "清空", "", selectionRow);
-                const refreshInventoryBtn = el("button", "刷新列表", "mpl-metadata-refresh", searchRow);
+                const selectVisibleBtn = el("button", mplT("全选"), "", selectionRow);
+                const invertBtn = el("button", mplT("反选"), "", selectionRow);
+                const needOnlyBtn = el("button", mplT("只选待补"), "", selectionRow);
+                const clearSelectionBtn = el("button", mplT("清空"), "", selectionRow);
+                const refreshInventoryBtn = el("button", mplT("刷新列表"), "mpl-metadata-refresh", searchRow);
                 [selectVisibleBtn, invertBtn, needOnlyBtn, clearSelectionBtn, refreshInventoryBtn].forEach(button => { button.type = "button"; });
-                selectVisibleBtn.title = "勾选当前范围与筛选结果里的全部 LoRA（含「权重待补」的，点开始会重新爬）";
-                invertBtn.title = "当前可见项取反：勾上的取消、没勾的勾上";
-                needOnlyBtn.title = "只勾真正缺信息的；已有信息、仅推荐权重待补的不勾（避免重复下载）";
+                selectVisibleBtn.title = mplT("勾选当前范围与筛选结果里的全部 LoRA（含「权重待补」的，点开始会重新爬）");
+                invertBtn.title = mplT("当前可见项取反：勾上的取消、没勾的勾上");
+                needOnlyBtn.title = mplT("只勾真正缺信息的；已有信息、仅推荐权重待补的不勾（避免重复下载）");
                 const preflightRow = el("div", "", "mpl-metadata-counts", selectionRow);
                 const preflightCounters = {};
-                for (const [key, label] of [["scoped", "当前范围"], ["selected", "已勾选"], ["need", "将处理"], ["notFound", "未找到来源"], ["complete", "无需获取"], ["issues", "本地异常"]]) {
+                for (const [key, label] of [["scoped", mplT("当前范围")], ["selected", mplT("已勾选")], ["need", mplT("将处理")], ["notFound", mplT("未找到来源")], ["complete", mplT("无需获取")], ["issues", mplT("本地异常")]]) {
                     const stat = el("span", "", "", preflightRow);
                     el("span", label, "", stat);
                     preflightCounters[key] = el("span", "", "", stat);
                     preflightCounters[key].style.marginLeft = "4px";
                 }
-                el("div", "只有当前范围和筛选结果中勾选的 LoRA 会被处理。", "mpl-metadata-hint", library);
+                el("div", mplT("只有当前范围和筛选结果中勾选的 LoRA 会被处理。"), "mpl-metadata-hint", library);
                 const inventoryErrors = el("div", "", "mpl-metadata-warning", library);
                 const inventoryWrap = el("div", "", "mpl-metadata-inventory", library);
                 const inventoryTable = el("table", "", "mpl-metadata-table", inventoryWrap);
                 const head = el("thead", "", "", inventoryTable);
                 const headRow = el("tr", "", "", head);
                 const headCells = {};
-                for (const [key, label, width] of [["select", "选择", "42px"], ["file", "LoRA 文件", ""], ["info", "LoRA 信息", "96px"]]) {
+                for (const [key, label, width] of [["select", mplT("选择"), "42px"], ["file", mplT("LoRA 文件"), ""], ["info", mplT("LoRA 信息"), "96px"]]) {
                     const cell = el("th", label, "", headRow);
                     if (width) cell.style.width = width;
                     headCells[key] = cell;
                 }
                 const inventoryBody = el("tbody", "", "", inventoryTable);
                 const resultDetails = el("details", "", "mpl-metadata-results", library);
-                el("summary", "处理结果", "", resultDetails);
+                el("summary", mplT("处理结果"), "", resultDetails);
                 const stats = el("div", "", "mpl-metadata-stats", resultDetails);
                 const resultList = el("div", "", "mpl-metadata-result-list", resultDetails);
                 const progressPanel = el("div", "", "mpl-metadata-progress", dialog);
-                const phase = el("div", "准备就绪", "mpl-metadata-progress-text", progressPanel);
+                const phase = el("div", mplT("准备就绪"), "mpl-metadata-progress-text", progressPanel);
                 phase.setAttribute("aria-live", "polite");
                 const progressRow = el("div", "", "mpl-metadata-progress-row", progressPanel);
                 const progress = el("progress", "", "", progressRow);
@@ -14521,7 +15352,7 @@ app.registerExtension({
                 progressCount.textContent = "0 / 0";
                 const currentName = el("div", "", "mpl-metadata-current", progressPanel);
                 const counters = {};
-                const statusLabels = { success: "已补充", checked: "检查完成", reviewed: "已整理", restored: "已恢复", skipped: "已跳过", not_found: "未找到来源", partial: "部分完成", error: "失败" };
+                const statusLabels = { success: mplT("已补充"), checked: mplT("检查完成"), reviewed: mplT("已整理"), restored: mplT("已恢复"), skipped: mplT("已跳过"), not_found: mplT("未找到来源"), partial: mplT("部分完成"), error: mplT("失败") };
                 const statusCounts = Object.fromEntries(Object.keys(statusLabels).map(status => [status, 0]));
                 for (const [status, label] of Object.entries(statusLabels)) {
                     const stat = el("span", "", "", stats);
@@ -14531,12 +15362,12 @@ app.registerExtension({
                     counters[status].textContent = "0";
                 }
                 const footer = el("div", "", "mpl-metadata-footer", dialog);
-                const closeBtn = el("button", "关闭", "", footer);
+                const closeBtn = el("button", mplT("关闭"), "", footer);
                 el("div", "", "mpl-metadata-footer-spacer", footer);
-                const stopBtn = el("button", "停止后续下载", "", footer);
-                const retryBtn = el("button", "重试当前范围失败项", "", footer);
+                const stopBtn = el("button", mplT("停止后续下载"), "", footer);
+                const retryBtn = el("button", mplT("重试当前范围失败项"), "", footer);
                 retryBtn.title = mplT("仅重试当前可见且勾选的失败项，沿用上次处理方式和失败字段。");
-                const startBtn = el("button", "开始下载", "mpl-metadata-primary", footer);
+                const startBtn = el("button", mplT("开始下载"), "mpl-metadata-primary", footer);
                 [closeBtn, stopBtn, retryBtn, startBtn].forEach(button => { button.type = "button"; });
                 stopBtn.disabled = true;
                 retryBtn.disabled = true;
@@ -14597,8 +15428,8 @@ app.registerExtension({
                     }, readSettings(), metadata, fieldStates);
                     inventoryBody.replaceChildren();
                     inventoryCheckboxes = [];
-                    const _labels = { present: "已有", missing: "待获取", unavailable: "未提供", not_found: "未匹配", error: "失败", invalid: "不可用", unsupported: "不支持", unresolved: "未提取", local_error: "读取异常", user_skipped: "已整理" };
-                    const _typeLabels = { txt: "txt", image: "预览" };
+                    const _labels = { present: mplT("已有"), missing: mplT("待获取"), unavailable: mplT("未提供"), not_found: mplT("未匹配"), error: mplT("失败"), invalid: mplT("不可用"), unsupported: mplT("不支持"), unresolved: mplT("未提取"), local_error: mplT("读取异常"), user_skipped: mplT("已整理") };
+                    const _typeLabels = { txt: "txt", image: mplT("预览") };
                     let _i = 0;
                     const _buildRow = (name) => {
                         const key = mplMetadataNameKey(name);
@@ -14629,7 +15460,7 @@ app.registerExtension({
                         // 只在界面上标出来（12-12 用户要求：不改判定逻辑，让用户自己决定勾不勾）
                         const recPending = hasLm && metadata[key]?.recommended_weight_available === true;
                         const infoCell = el("td", "", "", row);
-                        const infoStatus = el("span", hasLm ? "已有" : "缺",
+                        const infoStatus = el("span", hasLm ? mplT("已有") : mplT("缺"),
                             "mpl-metadata-status " + (hasLm ? "mpl-metadata-present" : "mpl-metadata-missing"), infoCell);
                         infoStatus.title = hasLm
                             ? mplT("Lora Manager 已有该模型的完整信息")
@@ -14651,7 +15482,7 @@ app.registerExtension({
                         if (_i < visibleNames.length) requestAnimationFrame(_runBatch);
                         else if (!visibleNames.length) {
                             const row = el("tr", "", "", inventoryBody);
-                            const cell = el("td", inBaseScope ? "暂无符合条件的基础模型" : "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
+                            const cell = el("td", inBaseScope ? mplT("暂无符合条件的基础模型") : mplT("暂无符合条件的 LoRA"), "mpl-metadata-hint", row);
                             cell.style.textAlign = "center";
                             cell.style.padding = "20px";
                             cell.colSpan = 3;
@@ -14659,7 +15490,7 @@ app.registerExtension({
                     };
                     if (!visibleNames.length) {
                         const row = el("tr", "", "", inventoryBody);
-                        const cell = el("td", inBaseScope ? "暂无符合条件的基础模型" : "暂无符合条件的 LoRA", "mpl-metadata-hint", row);
+                        const cell = el("td", inBaseScope ? mplT("暂无符合条件的基础模型") : mplT("暂无符合条件的 LoRA"), "mpl-metadata-hint", row);
                         cell.style.textAlign = "center";
                         cell.style.padding = "20px";
                         cell.colSpan = 3;
@@ -14693,15 +15524,15 @@ app.registerExtension({
                 statusSelect.onchange = renderInventory;
                 const updateModeHelp = () => {
                     const help = {
-                        update: ["更新所选类型的现有信息文件（含 .txt）；节点权重和自定义触发词保持不变。", "覆盖所选信息文件，节点设置不变。"],
-                        recheck: ["重查未提供、未匹配或未提取的所选字段，保留已有文件和节点设置。", "重查缺项，保留已有内容。"],
-                        missing: ["补全未检查或获取失败的所选字段；已确认无内容的字段跳过，保留已有文件和节点设置。", "补全待处理项，已确认空值不重复获取。"],
-                        adopt: ["将所选字段标记为用户已整理，普通补全跳过；不检查在线来源，可随时撤销。", "人工标记已整理，不联网。"],
-                        restore: ["仅撤销所选字段的人工整理标记，恢复原来的补全判断；不会立即获取在线信息。", "撤销人工标记，不联网。"],
+                        update: [mplT("更新所选类型的现有信息文件（含 .txt）；节点权重和自定义触发词保持不变。"), mplT("覆盖所选信息文件，节点设置不变。")],
+                        recheck: [mplT("重查未提供、未匹配或未提取的所选字段，保留已有文件和节点设置。"), mplT("重查缺项，保留已有内容。")],
+                        missing: [mplT("补全未检查或获取失败的所选字段；已确认无内容的字段跳过，保留已有文件和节点设置。"), mplT("补全待处理项，已确认空值不重复获取。")],
+                        adopt: [mplT("将所选字段标记为用户已整理，普通补全跳过；不检查在线来源，可随时撤销。"), mplT("人工标记已整理，不联网。")],
+                        restore: [mplT("仅撤销所选字段的人工整理标记，恢复原来的补全判断；不会立即获取在线信息。"), mplT("撤销人工标记，不联网。")],
                     }[modeSelect.value];
                     modeHelp.title = mplT(help[0]);
                     modeHelp.textContent = mplT(help[1]);
-                    startBtn.textContent = mplT(modeSelect.value === "adopt" ? "保存整理标记" : modeSelect.value === "restore" ? "恢复自动补全" : "开始下载");
+                    startBtn.textContent = mplT(modeSelect.value === "adopt" ? mplT("保存整理标记") : modeSelect.value === "restore" ? mplT("恢复自动补全") : mplT("开始下载"));
                 };
                 modeSelect.onchange = () => {
                     statusSelect.value = modeSelect.value === "update" ? "all" : modeSelect.value === "recheck" ? "local_missing" : "pending";
@@ -14767,7 +15598,7 @@ app.registerExtension({
                         mplSetLoraNameList(localFiles);
                         const oldDirectory = directorySelect.value;
                         directorySelect.replaceChildren();
-                        for (const [value, label] of [["", "所有目录"], [".", "根目录"]]) {
+                        for (const [value, label] of [["", mplT("所有目录")], [".", mplT("根目录")]]) {
                             const option = el("option", label, "", directorySelect);
                             option.value = value;
                         }
@@ -14790,7 +15621,7 @@ app.registerExtension({
                         try { localStorage.setItem("MA_META_DIR", directorySelect.value); } catch(e) {}
                         inventoryErrors.replaceChildren();
                         if (Array.isArray(data.errors) && data.errors.length) {
-                            el("div", "清单读取异常", "", inventoryErrors);
+                            el("div", mplT("清单读取异常"), "", inventoryErrors);
                             for (const error of data.errors) {
                                 const errorLine = el("div", "", "", inventoryErrors);
                                 errorLine.textContent = `${error.path || ""}: ${error.error || ""}`;
@@ -14819,7 +15650,7 @@ app.registerExtension({
                 const rebuildDirectoryOptions = (files) => {
                     const oldDirectory = directorySelect.value;
                     directorySelect.replaceChildren();
-                    for (const [value, label] of [["", "所有目录"], [".", "根目录"]]) {
+                    for (const [value, label] of [["", mplT("所有目录")], [".", mplT("根目录")]]) {
                         const option = el("option", label, "", directorySelect);
                         option.value = value;
                     }
@@ -14840,8 +15671,8 @@ app.registerExtension({
                 };
                 const setScopeUi = (isBase) => {
                     inBaseScope = isBase;
-                    headCells.file.textContent = mplT(isBase ? "基础模型文件" : "LoRA 文件");
-                    headCells.info.textContent = mplT(isBase ? "模型信息" : "LoRA 信息");
+                    headCells.file.textContent = mplT(isBase ? mplT("基础模型文件") : mplT("LoRA 文件"));
+                    headCells.info.textContent = mplT(isBase ? mplT("模型信息") : mplT("LoRA 信息"));
                     fixedInfo.textContent = isBase
                         ? mplT("基础模型没有触发词；这里只下载 Civitai 的模型信息与预览图，与 LoRA Manager 同步。")
                         : mplT("触发词 (.txt) + 预览图像固定全量下载，并检测作者推荐权重；与 LoRA Manager 互通，已有信息不会重复下载。");
@@ -14935,16 +15766,16 @@ app.registerExtension({
                         recLine.style.color = "#81c784";
                         // 12/08：范围优先显示（0.5~1.5 / -4~4），与其他入口一致
                         const shown = recText || recW.toFixed(2);
-                        recLine.textContent = `作者推荐权重 ${shown}${result.data?.recommendedWeightSource ? "（" + result.data.recommendedWeightSource + "）" : ""}，已保存到信息管理`;
+                        recLine.textContent = mplTF`作者推荐权重 ${shown}${result.data?.recommendedWeightSource ? "（" + result.data.recommendedWeightSource + "）" : ""}，已保存到信息管理`;
                     } else if (result.data?.recommendedWeightSkipped === true) {
                         const recLine = el("div", "", "mpl-metadata-result-message", row);
                         recLine.style.color = "#9aa0b5";
-                        recLine.textContent = "该项无作者推荐权重信息，已跳过";
+                        recLine.textContent = mplT("该项无作者推荐权重信息，已跳过");
                     }
                     if (result.unavailable?.length) {
                         const unavailable = el("div", "", "mpl-metadata-result-message", row);
-                        const explanations = { unavailable: "来源未提供", not_found: "未找到来源", unsupported: "不支持", unresolved: "未提取" };
-                        unavailable.textContent = result.unavailable.map(type => `${mplT(typeLabels[`download_${type}`] || type)}: ${mplT(explanations[result.field_states?.[type]?.state] || "来源未提供")}`).join("; ");
+                        const explanations = { unavailable: mplT("来源未提供"), not_found: mplT("未找到来源"), unsupported: mplT("不支持"), unresolved: mplT("未提取") };
+                        unavailable.textContent = result.unavailable.map(type => `${mplT(typeLabels[`download_${type}`] || type)}: ${mplT(explanations[result.field_states?.[type]?.state] || mplT("来源未提供"))}`).join("; ");
                     }
                     const failureDetails = mplMetadataFailureDetails(result, typeLabels)
                         .map(detail => `${mplT(detail.label)}: ${detail.reason}`);
@@ -14983,7 +15814,7 @@ app.registerExtension({
                     progress.max = names.length;
                     progress.value = 0;
                     progressCount.textContent = `0 / ${names.length}`;
-                    phase.textContent = mplT(reviewed ? "正在保存整理标记…" : "正在恢复自动补全…");
+                    phase.textContent = mplT(reviewed ? mplT("正在保存整理标记…") : mplT("正在恢复自动补全…"));
                     updateControls();
                     try {
                         const response = await api.fetchApi("/malora/lora/local_metadata_review", {
@@ -15010,7 +15841,7 @@ app.registerExtension({
                                 failed++;
                                 updateResults({ name, status: "error", message: error });
                             } else {
-                                updateResults({ name, status: reviewed ? "reviewed" : "restored", message: mplT(reviewed ? "人工整理标记已保存，普通补全跳过所选缺项。" : "人工整理标记已撤销，未获取在线信息。") });
+                                updateResults({ name, status: reviewed ? "reviewed" : "restored", message: mplT(reviewed ? mplT("人工整理标记已保存，普通补全跳过所选缺项。") : mplT("人工整理标记已撤销，未获取在线信息。")) });
                             }
                         }
                         progress.value = names.length;
@@ -15018,7 +15849,7 @@ app.registerExtension({
                         await loadInventory(false, true);
                         phase.textContent = failed || result.errors.length || !response.ok || result.status === "error"
                             ? mplT("整理标记未全部完成，请查看结果。")
-                            : mplT(reviewed ? "整理标记已保存。" : "已恢复自动补全，尚未获取在线信息。");
+                            : mplT(reviewed ? mplT("整理标记已保存。") : mplT("已恢复自动补全，尚未获取在线信息。"));
                     } catch (error) {
                         for (const name of names) updateResults({ name, status: "error", message: error.message || String(error) });
                         phase.textContent = `${mplT("整理标记处理失败：")}${error.message || String(error)}`;
@@ -15096,7 +15927,7 @@ app.registerExtension({
                             const retryHint = retryAfter == null ? "" : ` ${mplT(/^\d+(\.\d+)?$/.test(String(retryAfter)) ? "重试等待秒数：" : "建议重试时间：")}${retryAfter}`;
                             phase.textContent = `${mplT("来源请求受限，已暂停后续处理：")}${state.pauseResult.message || mplT("请求失败")}${retryHint}`;
                         } else {
-                            phase.textContent = mplT(state.cancelRequested ? "已停止，当前文件已处理完成。" : "信息检查与补全完成");
+                            phase.textContent = mplT(state.cancelRequested ? mplT("已停止，当前文件已处理完成。") : mplT("信息检查与补全完成"));
                         }
                     } catch (error) {
                         phase.textContent = `${mplT("下载任务失败")}: ${error.message}`;
@@ -15186,7 +16017,7 @@ app.registerExtension({
                                 `${mplT("信息类型：")}${mplMetadataTypes(runSettings).map(type => mplT(typeLabels[`download_${type}`])).join(", ")}`,
                                 mplT("人工确认所选缺项暂不在线补全，不检查来源。可用“恢复自动补全”撤销。"),
                             ].join("\n");
-                            if (!(await mplConfirm(prompt, { okText: "继续" }))) return;
+                            if (!(await mplConfirm(prompt, { okText: mplT("继续") }))) return;
                         }
                         return runLocalReview(snapshot, runSettings);
                     }
@@ -15206,7 +16037,7 @@ app.registerExtension({
                             `${mplT("信息类型：")}${types.map(type => type === "image" ? mplT("预览图像") : `.${type}`).join(", ")}`,
                             mplT("会覆盖所选模型的已有信息文件，节点权重和自定义触发词保持不变。"),
                         ].join("\n");
-                        if (!(await mplConfirm(prompt, { okText: "继续" }))) return;
+                        if (!(await mplConfirm(prompt, { okText: mplT("继续") }))) return;
                     }
                     return run(snapshot, runSettings, clearResults);
                 };
@@ -15299,7 +16130,7 @@ app.registerExtension({
                 
                 // 标题栏（可拖拽）
                 const title = document.createElement("div");
-                title.textContent = "爬取 LoRA 信息";
+                title.textContent = mplT("爬取 LoRA 信息");
                 title.style.cssText = `
                     font-size: 18px;
                     font-weight: 600;
@@ -15313,7 +16144,7 @@ app.registerExtension({
                 
                 // 固定全量下载，不再给选项；信息与 Lora-Manager 互通，LM 已有信息会自动复用
                 const infoLine = document.createElement("div");
-                infoLine.textContent = "将补全触发词与预览图，并检测作者推荐权重，保存到 LoRA 同目录；与 LoRA Manager 互通，已有信息不会重复下载。";
+                infoLine.textContent = mplT("将补全触发词与预览图，并检测作者推荐权重，保存到 LoRA 同目录；与 LoRA Manager 互通，已有信息不会重复下载。");
                 infoLine.style.cssText = "font-size:12px;color:#9aa0b5;line-height:1.6;background:#191a20;border:1px solid #3a3a3a;border-radius:6px;padding:8px 10px;margin-bottom:20px;";
 
                 // 按钮容器
@@ -15329,7 +16160,7 @@ app.registerExtension({
                 
                 // 取消按钮
                 const cancelFetchBtn = document.createElement("button");
-                cancelFetchBtn.textContent = "取消";
+                cancelFetchBtn.textContent = mplT("取消");
                 cancelFetchBtn.style.cssText = `
                     padding: 10px 24px;
                     background: #3a3a3a;
@@ -15353,7 +16184,7 @@ app.registerExtension({
                 
                 // 爬取按钮
                 const fetchConfirmBtn = document.createElement("button");
-                fetchConfirmBtn.textContent = "开始爬取";
+                fetchConfirmBtn.textContent = mplT("开始爬取");
                 fetchConfirmBtn.style.cssText = `
                     padding: 10px 24px;
                     background: #4CAF50;
@@ -15370,7 +16201,7 @@ app.registerExtension({
                     const controls = [cancelFetchBtn];
                     controls.forEach(control => { control.disabled = true; });
                     fetchConfirmBtn.disabled = true;
-                    fetchConfirmBtn.textContent = "爬取中...";
+                    fetchConfirmBtn.textContent = mplT("爬取中...");
                     const editors = ["triggerWords"].map((field, index) => ({ field, textarea: contentAreas[index]?.querySelector('textarea') }));
                     const editorValues = new Map(editors.map(({ field, textarea }) => [field, textarea?.value || ""]));
                     
@@ -15440,14 +16271,14 @@ app.registerExtension({
                             
                             fetching = false;
                             closeFetch();
-                            const message = result.message || mplT(result.saved?.length ? "信息检查与补全完成" : "已检查，未新增信息。");
+                            const message = result.message || mplT(result.saved?.length ? mplT("信息检查与补全完成") : mplT("已检查，未新增信息。"));
                             void mplAlert(message + (result.record_warning ? `\n${mplT("检查记录未保存：")}${result.record_warning}` : ""));
                         } else {
                             void mplAlert((result.message || mplT("爬取失败")) + (result.record_warning ? `\n${mplT("检查记录未保存：")}${result.record_warning}` : ""));
                         }
                     } catch (error) {
                         console.error("爬取元数据时出错:", error);
-                        void mplAlert("爬取失败: " + error.message);
+                        void mplAlert(mplT("爬取失败: ") + error.message);
                     } finally {
                         fetching = false;
                         controls.forEach(control => { control.disabled = false; });
@@ -15609,17 +16440,17 @@ app.registerExtension({
                 
                 const row = document.createElement("div");
                 row.className = "mpl-lora-row";
-                row.title = mplLoraEnabled(lora) ? "已启用：参与加载（点击整行停用）" : "未启用：不会参与加载（点击整行启用）";
+                row.title = mplLoraEnabled(lora) ? mplT("已启用：参与加载（点击整行停用）") : mplT("未启用：不会参与加载（点击整行启用）");
                 if (!mplLoraEnabled(lora)) row.classList.add("mpl-disabled");
                 // 本机没有这个文件 → 整行标红，名称前挂一枚「⚠缺失」角标（独立元素：名称文字本身
                 // 是 .mpl-lora-name::before 渲染的 data-display-name，用伪元素会把它顶掉，只剩角标）
                 let missTag = null;
                 if (mplNameIsMissing(this, lora.name)) {
                     row.classList.add("mpl-missing-file");
-                    row.title = "本地找不到这个 LoRA：" + lora.name + "\n（用顶栏「模型缺失补全」找下载候选 / 本地同名文件）";
+                    row.title = mplT("本地找不到这个 LoRA：") + lora.name + mplT("\n（用顶栏「模型缺失补全」找下载候选 / 本地同名文件）");
                     missTag = document.createElement("span");
                     missTag.className = "mpl-miss-tag";
-                    missTag.textContent = "⚠缺失";
+                    missTag.textContent = mplT("⚠缺失");
                 }
                 row.dataset.selected = "false";
                 // 单条 LoRA 自定义选中色（独立固定模式才启用；跟随全局时忽略单条色）
@@ -15927,14 +16758,14 @@ app.registerExtension({
                     const _on = mplLoraEnabled(lora);
                     setSelected(_on);
                     row.classList.toggle("mpl-disabled", !_on);
-                    row.title = _on ? "已启用：参与加载（点击整行停用）" : "未启用：不会参与加载（点击整行启用）";
+                    row.title = _on ? mplT("已启用：参与加载（点击整行停用）") : mplT("未启用：不会参与加载（点击整行启用）");
                     try {
                         const lab = this.listContainer && this.listContainer.querySelector(".mpl-ms-label");
                         if (lab) {
                             const _n = this._getMultiSelectedLoras().length;
                             lab.innerHTML = _n > 0
-                                ? '已启用 <span class="mpl-multisel-count">' + _n + '</span> 个 LoRA'
-                                : '<span style="color:#8891a8;">未启用（不会加载）</span>';
+                                ? mplT('已启用 <span class="mpl-multisel-count">') + _n + mplT('</span> 个 LoRA')
+                                : mplT('<span style="color:#8891a8;">未启用（不会加载）</span>');
                         }
                     } catch (e) {}
                     this.updateWidget();
@@ -16013,7 +16844,7 @@ app.registerExtension({
                 noteInput.type = "text";
                 noteInput.className = "mpl-note-input";
                 noteInput.value = lora.note || "";
-                noteInput.placeholder = "备注...";
+                noteInput.placeholder = mplT("备注...");
                 noteInput.style.cssText = `
                     flex: 1;
                     min-width: 80px;
@@ -16105,7 +16936,7 @@ app.registerExtension({
                 `;
                 weightDisplay.onclick = async (e) => {
                     e.stopPropagation();
-                    const newVal = await mplEditValueAt(weightDisplay, lora.weight, { label: "权重" });
+                    const newVal = await mplEditValueAt(weightDisplay, lora.weight, { label: mplT("权重") });
                     if (newVal !== null) {
                         const numVal = parseFloat(newVal);
                         if (!isNaN(numVal)) {
@@ -16264,7 +17095,7 @@ app.registerExtension({
                     `;
                     valueDisplay.onclick = async (e) => {
                         e.stopPropagation();
-                        const newVal = await mplEditValueAt(valueDisplay, lora.weight, { label: "权重" });
+                        const newVal = await mplEditValueAt(valueDisplay, lora.weight, { label: mplT("权重") });
                         if (newVal !== null) {
                             const numVal = parseFloat(newVal);
                             if (!isNaN(numVal)) {
@@ -16359,17 +17190,17 @@ app.registerExtension({
                     tagBtn.dataset.label = label;
                     tagBtn.setAttribute("aria-label", label);
                     if (_trigWords.length >= 2) {
-                        const state = _trigPartial ? `部分屏蔽 ${_trigOffCount}/${_trigWords.length}` : "全部启用";
-                        tagBtn.title = `【触发词${state}】${_trigText}\n右键选择全部屏蔽或单项屏蔽`;
+                        const state = _trigPartial ? `部分屏蔽 ${_trigOffCount}/${_trigWords.length}` : mplT("全部启用");
+                        tagBtn.title = mplTF`【触发词${state}】${_trigText}\n右键选择全部屏蔽或单项屏蔽`;
                     } else {
-                        tagBtn.title = `【触发词开】${_trigText}\n右键切换触发词开/关`;
+                        tagBtn.title = mplTF`【触发词开】${_trigText}\n右键切换触发词开/关`;
                     }
                 } else if (_trigWords.length) {
-                    tagBtn.title = `【触发词全部屏蔽】${_trigWords.length} 个已隐藏\n右键选择单项启用或全部启用`;
+                    tagBtn.title = mplTF`【触发词全部屏蔽】${_trigWords.length} 个已隐藏\n右键选择单项启用或全部启用`;
                 } else {
                     // 没有触发词时留空框占位，不显示「触发词」文字；爬取到信息后自动同步
                     tagBtn.classList.add("mpl-trigger-empty");
-                    tagBtn.title = "暂无触发词（爬取信息后自动同步）\n右键切换开/关";
+                    tagBtn.title = mplT("暂无触发词（爬取信息后自动同步）\n右键切换开/关");
                 }
                 if (!_trigOn || (_trigWords.length && !_activeTrigWords.length)) tagBtn.classList.add("mpl-trigger-off");
                 if (_trigPartial) tagBtn.classList.add("mpl-trigger-partial");
@@ -16461,7 +17292,7 @@ app.registerExtension({
                         recPill.className = "mpl-rec-pill";
                         recBadge.appendChild(recPill);
                         const _same = _hasRec && Math.abs(mplLoraWeight(lora) - _recW) < 0.005;
-                        recPill.textContent = "荐 " + (_recText || _recW.toFixed(2));
+                        recPill.textContent = mplT("荐 ") + (_recText || _recW.toFixed(2));
                         const _src = lora.recommendedWeightSource || "作者推荐";
                         // 12/08：推荐值/范围超出滑条上下限 → 琥珀色提醒去设置调高/调低
                         const _ls = this.layoutSettings || {};
@@ -16476,10 +17307,10 @@ app.registerExtension({
                             return Number.isFinite(lo) && lo > 0 && lo <= 1;   // 0 基范围可套下限
                         })();
                         recPill.title = (_recText
-                            ? "作者推荐权重范围 " + _recText + "（" + _src + "）"
-                            : "作者推荐权重 " + _recW.toFixed(2) + "（" + _src + "）")
-                            + (_outOfBounds ? "\n⚠ 推荐值超出当前滑条上下限 [" + (Number.isFinite(_sMin) ? _sMin : "?") + ", " + (Number.isFinite(_sMax) ? _sMax : "?") + "]——请到 设置 → 布局样式 → 滑条参数 调高/调低 最大值、最小值" : "")
-                            + (_applyable ? "\n单击套用到模型权重" + (_same ? "\n（当前已是推荐值）" : "") : "\n（范围滑块：按描述在区间内手动调整）");
+                            ? mplT("作者推荐权重范围 ") + _recText + "（" + _src + "）"
+                            : mplT("作者推荐权重 ") + _recW.toFixed(2) + "（" + _src + "）")
+                            + (_outOfBounds ? mplT("\n⚠ 推荐值超出当前滑条上下限 [") + (Number.isFinite(_sMin) ? _sMin : "?") + ", " + (Number.isFinite(_sMax) ? _sMax : "?") + mplT("]——请到 设置 → 布局样式 → 滑条参数 调高/调低 最大值、最小值") : "")
+                            + (_applyable ? mplT("\n单击套用到模型权重") + (_same ? mplT("\n（当前已是推荐值）") : "") : mplT("\n（范围滑块：按描述在区间内手动调整）"));
                         recPill.style.cssText = (_outOfBounds
                             ? "border:1px solid #8a6d1f;background:linear-gradient(180deg,#413716,#332c11);color:#f2d071;"
                             : (_same
@@ -16534,7 +17365,7 @@ app.registerExtension({
                 const dlg = document.createElement("div");
                 dlg.style.cssText = "background:#1e1e1e;border:1px solid #3b3c46;border-radius:12px;padding:18px 20px;min-width:340px;color:#ddd;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,0.6);";
                 const title = document.createElement("div");
-                title.textContent = "颜色设置：" + (lora.name || "");
+                title.textContent = mplT("颜色设置：") + (lora.name || "");
                 title.style.cssText = "font-size:14px;font-weight:600;color:#fff;margin-bottom:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:380px;";
                 dlg.appendChild(title);
 
@@ -16583,12 +17414,12 @@ app.registerExtension({
                 };
 
                 // 本条 LoRA 颜色：开关放在区顶部，先声明回调（点击时才访问后面的色块）
-                const localSec = section("本条 LoRA 颜色", "选择颜色来源后，下方色块用于「独立固定」模式");
+                const localSec = section(mplT("本条 LoRA 颜色"), mplT("选择颜色来源后，下方色块用于「独立固定」模式"));
                 let applyLoraMode = () => {};
                 const modeSwitch = mplColorModeSwitch(localSec, initialMode, (mode) => applyLoraMode(mode));
-                const lbg = mkRow(localSec, "选中背景色", lcur.bg);
-                const lbar = mkRow(localSec, "左侧色条", lcur.bar);
-                const ltext = mkRow(localSec, "文字色", lcur.text);
+                const lbg = mkRow(localSec, mplT("选中背景色"), lcur.bg);
+                const lbar = mkRow(localSec, mplT("左侧色条"), lcur.bar);
+                const ltext = mkRow(localSec, mplT("文字色"), lcur.text);
 
                 const preview = document.createElement("div");
                 preview.style.cssText = "padding:7px 9px;border-radius:8px;font-size:12px;font-weight:600;margin:0 0 12px;";
@@ -16596,17 +17427,17 @@ app.registerExtension({
                     preview.style.background = lbg.value;
                     preview.style.borderLeft = "3px solid " + lbar.value;
                     preview.style.color = ltext.value;
-                    preview.textContent = "示例 LoRA 行（选中状态）";
+                    preview.textContent = mplT("示例 LoRA 行（选中状态）");
                 };
                 [lbg, lbar, ltext].forEach(i => i.addEventListener("input", renderPreview));
                 renderPreview();
                 dlg.appendChild(preview);
 
                 // 全局默认颜色
-                const globalSec = section("全局默认颜色", "跟随全局的 LoRA 使用此颜色；改动会同步到所有跟随全局的条目");
-                const gbg = mkRow(globalSec, "选中背景色", gcur.bg);
-                const gbar = mkRow(globalSec, "左侧色条", gcur.bar);
-                const gtext = mkRow(globalSec, "文字色", gcur.text);
+                const globalSec = section(mplT("全局默认颜色"), mplT("跟随全局的 LoRA 使用此颜色；改动会同步到所有跟随全局的条目"));
+                const gbg = mkRow(globalSec, mplT("选中背景色"), gcur.bg);
+                const gbar = mkRow(globalSec, mplT("左侧色条"), gcur.bar);
+                const gtext = mkRow(globalSec, mplT("文字色"), gcur.text);
 
                 // 模式切换：跟随全局时禁用本条色块并跟随全局值；独立固定时启用本条色块
                 applyLoraMode = (mode) => {
@@ -16628,7 +17459,7 @@ app.registerExtension({
                 const btnRow = document.createElement("div");
                 btnRow.style.cssText = "display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;";
                 const clearBtn = document.createElement("button");
-                clearBtn.textContent = "清除本条色";
+                clearBtn.textContent = mplT("清除本条色");
                 clearBtn.style.cssText = "padding:6px 12px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;margin-right:auto;";
                 clearBtn.onclick = () => {
                     delete lora.color;
@@ -16637,7 +17468,7 @@ app.registerExtension({
                     overlay.remove();
                 };
                 const resetBtn = document.createElement("button");
-                resetBtn.textContent = "恢复默认颜色";
+                resetBtn.textContent = mplT("恢复默认颜色");
                 resetBtn.style.cssText = "padding:6px 12px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;";
                 resetBtn.onclick = () => {
                     gbg.value = DEF.bg; gbar.value = DEF.bar; gtext.value = DEF.text;
@@ -16647,11 +17478,11 @@ app.registerExtension({
                     }
                 };
                 const cancelBtn = document.createElement("button");
-                cancelBtn.textContent = "取消";
+                cancelBtn.textContent = mplT("取消");
                 cancelBtn.style.cssText = "padding:6px 14px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;";
                 cancelBtn.onclick = () => overlay.remove();
                 const okBtn = document.createElement("button");
-                okBtn.textContent = "确定";
+                okBtn.textContent = mplT("确定");
                 okBtn.style.cssText = "padding:6px 14px;background:#6c8cff;border:none;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;";
                 okBtn.onclick = () => {
                     // 模式持久化到对象：跟随全局则不存单条色，独立固定则写入本条色
@@ -16688,7 +17519,7 @@ app.registerExtension({
                 const dlg = document.createElement("div");
                 dlg.style.cssText = "background:#1e1e1e;border:1px solid #3b3c46;border-radius:12px;padding:18px 20px;min-width:360px;color:#ddd;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,0.6);";
                 const title = document.createElement("div");
-                title.textContent = "文件夹颜色设置：" + (folder.name || "");
+                title.textContent = mplT("文件夹颜色设置：") + (folder.name || "");
                 title.style.cssText = "font-size:14px;font-weight:600;color:#fff;margin-bottom:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:400px;";
                 dlg.appendChild(title);
 
@@ -16738,7 +17569,7 @@ app.registerExtension({
                     inp.style.cssText = "width:44px;height:26px;border:1px solid #444;border-radius:5px;background:#2a2a2a;cursor:pointer;";
                     const clearBtn = document.createElement("span");
                     clearBtn.textContent = "✕";
-                    clearBtn.title = "清除此项单独颜色（回退全局）";
+                    clearBtn.title = mplT("清除此项单独颜色（回退全局）");
                     clearBtn.style.cssText = "cursor:pointer;color:#8b8d9b;font-size:12px;padding:0 4px;";
                     w.appendChild(l); w.appendChild(inp); w.appendChild(clearBtn); parent.appendChild(w);
                     inp.__clearBtn = clearBtn;
@@ -16747,22 +17578,22 @@ app.registerExtension({
                     return inp;
                 };
 
-                const localSec = section("本条文件夹颜色", "选择颜色来源后，下方色块用于「独立固定」模式");
+                const localSec = section(mplT("本条文件夹颜色"), mplT("选择颜色来源后，下方色块用于「独立固定」模式"));
                 let applyFolderMode = () => {};
                 const modeSwitch = mplColorModeSwitch(localSec, initialMode, (mode) => applyFolderMode(mode));
-                const lInner = mkRow(localSec, "无加载标题背景颜色", lcur.inner);
-                const lLoaded = mkRow(localSec, "加载时标题背景颜色", lcur.loaded);
-                const lOuter = mkRow(localSec, "卡片背景", lcur.outer);
-                const lBar = mkRow(localSec, "左侧色条", lcur.bar);
+                const lInner = mkRow(localSec, mplT("无加载标题背景颜色"), lcur.inner);
+                const lLoaded = mkRow(localSec, mplT("加载时标题背景颜色"), lcur.loaded);
+                const lOuter = mkRow(localSec, mplT("卡片背景"), lcur.outer);
+                const lBar = mkRow(localSec, mplT("左侧色条"), lcur.bar);
 
                 const preview = document.createElement("div");
                 preview.style.cssText = "border-radius:8px;overflow:hidden;margin:0 0 12px;border:1px solid #3b3c46;";
                 const ph = document.createElement("div");
                 ph.style.cssText = "padding:6px 9px;font-size:12px;font-weight:600;";
-                ph.textContent = "文件夹标题";
+                ph.textContent = mplT("文件夹标题");
                 const pb = document.createElement("div");
                 pb.style.cssText = "padding:8px 9px;font-size:11px;color:#aaa;";
-                pb.textContent = "· 内含 LoRA 行区域";
+                pb.textContent = mplT("· 内含 LoRA 行区域");
                 preview.appendChild(ph); preview.appendChild(pb);
                 const renderPreview = () => {
                     preview.style.background = lOuter.value;
@@ -16774,13 +17605,13 @@ app.registerExtension({
                 renderPreview();
                 dlg.appendChild(preview);
 
-                const globalSec = section("全局默认文件夹颜色", "跟随全局的文件夹使用此颜色；改动会同步到所有跟随全局的文件夹");
-                const gInner = mkRow(globalSec, "无加载标题背景颜色", gcur.inner || DEF.inner);
-                const gLoaded = mkRow(globalSec, "加载时标题背景颜色", gcur.loaded || DEF.loaded);
-                const gOuter = mkRow(globalSec, "卡片背景", gcur.outer || DEF.outer);
-                const gBar = mkRow(globalSec, "左侧色条", gcur.bar || DEF.bar);
-                const gIgnore = mkRow(globalSec, "忽略时颜色", gcur.ignore || DEF.ignore);
-                const gNormal = mkRow(globalSec, "未忽略颜色", gcur.normal || DEF.normal);
+                const globalSec = section(mplT("全局默认文件夹颜色"), mplT("跟随全局的文件夹使用此颜色；改动会同步到所有跟随全局的文件夹"));
+                const gInner = mkRow(globalSec, mplT("无加载标题背景颜色"), gcur.inner || DEF.inner);
+                const gLoaded = mkRow(globalSec, mplT("加载时标题背景颜色"), gcur.loaded || DEF.loaded);
+                const gOuter = mkRow(globalSec, mplT("卡片背景"), gcur.outer || DEF.outer);
+                const gBar = mkRow(globalSec, mplT("左侧色条"), gcur.bar || DEF.bar);
+                const gIgnore = mkRow(globalSec, mplT("忽略时颜色"), gcur.ignore || DEF.ignore);
+                const gNormal = mkRow(globalSec, mplT("未忽略颜色"), gcur.normal || DEF.normal);
 
                 // 模式切换：跟随全局时禁用本条色块并跟随全局值；独立固定时启用本条色块
                 applyFolderMode = (mode) => {
@@ -16807,7 +17638,7 @@ app.registerExtension({
                 const btnRow = document.createElement("div");
                 btnRow.style.cssText = "display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;";
                 const clearBtn = document.createElement("button");
-                clearBtn.textContent = "清除本条色";
+                clearBtn.textContent = mplT("清除本条色");
                 clearBtn.style.cssText = "padding:6px 12px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;margin-right:auto;";
                 clearBtn.onclick = () => {
                     delete folder.color; delete folder.bgColor; delete folder.headBg; delete folder.loadedHeadBg;
@@ -16816,7 +17647,7 @@ app.registerExtension({
                     overlay.remove();
                 };
                 const resetBtn = document.createElement("button");
-                resetBtn.textContent = "恢复默认颜色";
+                resetBtn.textContent = mplT("恢复默认颜色");
                 resetBtn.style.cssText = "padding:6px 12px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;";
                 resetBtn.onclick = () => {
                     gOuter.value = DEF.outer; gInner.value = DEF.inner; gBar.value = DEF.bar;
@@ -16829,11 +17660,11 @@ app.registerExtension({
                     }
                 };
                 const cancelBtn = document.createElement("button");
-                cancelBtn.textContent = "取消";
+                cancelBtn.textContent = mplT("取消");
                 cancelBtn.style.cssText = "padding:6px 14px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;";
                 cancelBtn.onclick = () => overlay.remove();
                 const okBtn = document.createElement("button");
-                okBtn.textContent = "确定";
+                okBtn.textContent = mplT("确定");
                 okBtn.style.cssText = "padding:6px 14px;background:#6c8cff;border:none;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;";
                 okBtn.onclick = () => {
                     // 模式持久化到对象：跟随全局则不存单条色，独立固定则写入本条色
@@ -16874,16 +17705,16 @@ app.registerExtension({
             //      LoRA 选中底(selectBg) 中等明度、明显区别卡片底 → 选中文字(selectText) 近白亮色
             nodeType.prototype._builtinColorPresets = function() {
                 return [
-                    { name: "星夜紫蓝", lora: { selectBg: "#3d4d8c", selectBar: "#8ab4ff", selectText: "#f2f6ff" }, folder: { outer: "#1b1e2e", inner: "#272c44", bar: "#6c8cff" } },
-                    { name: "极夜青碧", lora: { selectBg: "#0f5148", selectBar: "#3ef0d4", selectText: "#eafffb" }, folder: { outer: "#0c1f1d", inner: "#13322e", bar: "#2fe0c8" } },
-                    { name: "暮色玫瑰", lora: { selectBg: "#5c2340", selectBar: "#ff8fc4", selectText: "#fff0f7" }, folder: { outer: "#241019", inner: "#3a1b2a", bar: "#ff7ab6" } },
-                    { name: "琥珀暖橙", lora: { selectBg: "#5c3a12", selectBar: "#ffb454", selectText: "#fff6e8" }, folder: { outer: "#241a0c", inner: "#3a2a13", bar: "#ffa94d" } },
-                    { name: "森野青绿", lora: { selectBg: "#1f5230", selectBar: "#6ff09a", selectText: "#eafff0" }, folder: { outer: "#101f15", inner: "#1b3322", bar: "#67d98b" } },
-                    { name: "深空靛蓝", lora: { selectBg: "#2e2a6e", selectBar: "#9a8bff", selectText: "#f1eeff" }, folder: { outer: "#14132b", inner: "#22204a", bar: "#8aa1ff" } },
-                    { name: "赤焰朱红", lora: { selectBg: "#5c1f28", selectBar: "#ff6b78", selectText: "#fff0f1" }, folder: { outer: "#241014", inner: "#3a1b20", bar: "#ff5f6d" } },
-                    { name: "薄荷清灰", lora: { selectBg: "#2b4a52", selectBar: "#8fe4ea", selectText: "#f0fdff" }, folder: { outer: "#171f22", inner: "#233036", bar: "#7fd4d8" } },
-                    { name: "葡萄奶紫", lora: { selectBg: "#432a66", selectBar: "#c79bff", selectText: "#f8f2ff" }, folder: { outer: "#1d1429", inner: "#2d2040", bar: "#b98bff" } },
-                    { name: "石墨单色", lora: { selectBg: "#3c414b", selectBar: "#aeb8c6", selectText: "#fafcff" }, folder: { outer: "#202329", inner: "#2c3037", bar: "#9aa4b2" } },
+                    { name: mplT("星夜紫蓝"), lora: { selectBg: "#3d4d8c", selectBar: "#8ab4ff", selectText: "#f2f6ff" }, folder: { outer: "#1b1e2e", inner: "#272c44", bar: "#6c8cff" } },
+                    { name: mplT("极夜青碧"), lora: { selectBg: "#0f5148", selectBar: "#3ef0d4", selectText: "#eafffb" }, folder: { outer: "#0c1f1d", inner: "#13322e", bar: "#2fe0c8" } },
+                    { name: mplT("暮色玫瑰"), lora: { selectBg: "#5c2340", selectBar: "#ff8fc4", selectText: "#fff0f7" }, folder: { outer: "#241019", inner: "#3a1b2a", bar: "#ff7ab6" } },
+                    { name: mplT("琥珀暖橙"), lora: { selectBg: "#5c3a12", selectBar: "#ffb454", selectText: "#fff6e8" }, folder: { outer: "#241a0c", inner: "#3a2a13", bar: "#ffa94d" } },
+                    { name: mplT("森野青绿"), lora: { selectBg: "#1f5230", selectBar: "#6ff09a", selectText: "#eafff0" }, folder: { outer: "#101f15", inner: "#1b3322", bar: "#67d98b" } },
+                    { name: mplT("深空靛蓝"), lora: { selectBg: "#2e2a6e", selectBar: "#9a8bff", selectText: "#f1eeff" }, folder: { outer: "#14132b", inner: "#22204a", bar: "#8aa1ff" } },
+                    { name: mplT("赤焰朱红"), lora: { selectBg: "#5c1f28", selectBar: "#ff6b78", selectText: "#fff0f1" }, folder: { outer: "#241014", inner: "#3a1b20", bar: "#ff5f6d" } },
+                    { name: mplT("薄荷清灰"), lora: { selectBg: "#2b4a52", selectBar: "#8fe4ea", selectText: "#f0fdff" }, folder: { outer: "#171f22", inner: "#233036", bar: "#7fd4d8" } },
+                    { name: mplT("葡萄奶紫"), lora: { selectBg: "#432a66", selectBar: "#c79bff", selectText: "#f8f2ff" }, folder: { outer: "#1d1429", inner: "#2d2040", bar: "#b98bff" } },
+                    { name: mplT("石墨单色"), lora: { selectBg: "#3c414b", selectBar: "#aeb8c6", selectText: "#fafcff" }, folder: { outer: "#202329", inner: "#2c3037", bar: "#9aa4b2" } },
                 ];
             };
 
@@ -16937,10 +17768,10 @@ app.registerExtension({
                 dlg.style.cssText = "background:#1e1e1e;border:1px solid #3b3c46;border-radius:12px;padding:18px 20px;width:520px;max-height:80vh;display:flex;flex-direction:column;color:#ddd;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,0.6);";
 
                 const title = document.createElement("div");
-                title.textContent = "颜色预设";
+                title.textContent = mplT("颜色预设");
                 title.style.cssText = "font-size:15px;font-weight:600;color:#fff;margin-bottom:4px;";
                 const sub = document.createElement("div");
-                sub.textContent = "点击套用整套配色（LoRA 选中色 + 文件夹默认色）。可另存当前配色为自定义预设。";
+                sub.textContent = mplT("点击套用整套配色（LoRA 选中色 + 文件夹默认色）。可另存当前配色为自定义预设。");
                 sub.style.cssText = "font-size:11px;color:#8b8d9b;margin-bottom:12px;";
                 dlg.appendChild(title); dlg.appendChild(sub);
 
@@ -16961,7 +17792,7 @@ app.registerExtension({
                     ph.textContent = preset.name;
                     const pl = document.createElement("div");
                     pl.style.cssText = "margin:6px;padding:4px 7px;border-radius:6px;font-size:11px;background:" + (l.selectBg || "#2b3b5e") + ";color:" + (l.selectText || "#eef1ff") + ";border-left:3px solid " + (l.selectBar || "#6c8cff") + ";";
-                    pl.textContent = "LoRA 行（选中）";
+                    pl.textContent = mplT("LoRA 行（选中）");
                     pv.appendChild(ph); pv.appendChild(pl);
                     card.appendChild(pv);
 
@@ -16974,7 +17805,7 @@ app.registerExtension({
                     if (isCustom) {
                         const del = document.createElement("span");
                         del.textContent = "✕";
-                        del.title = "删除该自定义预设";
+                        del.title = mplT("删除该自定义预设");
                         del.style.cssText = "cursor:pointer;color:#ef6b7d;font-size:12px;padding:0 4px;";
                         del.onclick = (e) => {
                             e.stopPropagation();
@@ -16998,10 +17829,10 @@ app.registerExtension({
                 const btnRow = document.createElement("div");
                 btnRow.style.cssText = "display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;";
                 const saveBtn = document.createElement("button");
-                saveBtn.textContent = "另存当前配色为预设";
+                saveBtn.textContent = mplT("另存当前配色为预设");
                 saveBtn.style.cssText = "padding:6px 12px;background:#00897b;border:none;color:#fff;border-radius:6px;cursor:pointer;font-weight:600;margin-right:auto;";
                 saveBtn.onclick = async () => {
-                    const name = await mplAsk("保存配色预设", "我的配色", { message: "给当前配色起个名字：" });
+                    const name = await mplAsk(mplT("保存配色预设"), mplT("我的配色"), { message: mplT("给当前配色起个名字：") });
                     if (!name || !name.trim()) return;
                     const cs = this.colorSettings || {};
                     const fs = this.folderColorSettings || {};
@@ -17017,7 +17848,7 @@ app.registerExtension({
                     this.showColorPresetModal();
                 };
                 const closeBtn = document.createElement("button");
-                closeBtn.textContent = "关闭";
+                closeBtn.textContent = mplT("关闭");
                 closeBtn.style.cssText = "padding:6px 14px;background:#3a3a3a;border:1px solid #555;color:#ddd;border-radius:6px;cursor:pointer;";
                 closeBtn.onclick = () => overlay.remove();
                 btnRow.appendChild(saveBtn); btnRow.appendChild(closeBtn);
@@ -17064,7 +17895,7 @@ app.registerExtension({
                 });
                 if (!picked.length && fallbackLora) {
                     if (this._mplLoraInIgnoredFolder(fallbackLora)) {
-                        void mplAlert("该 LoRA 所在群组已被忽略，不参与分组；请先取消忽略。");
+                        void mplAlert(mplT("该 LoRA 所在群组已被忽略，不参与分组；请先取消忽略。"));
                         return;
                     }
                     const tok = "l:" + this._uidFor(fallbackLora);
@@ -17134,7 +17965,7 @@ app.registerExtension({
                 });
                 if (!picked.length && fallbackLora) {
                     if (this._mplLoraInIgnoredFolder(fallbackLora)) {
-                        void mplAlert("该 LoRA 所在群组已被忽略，不参与额外群组；请先取消忽略。");
+                        void mplAlert(mplT("该 LoRA 所在群组已被忽略，不参与额外群组；请先取消忽略。"));
                         return;
                     }
                     picked.push({ lora: fallbackLora, tok: "l:" + this._uidFor(fallbackLora) });
@@ -17219,7 +18050,7 @@ app.registerExtension({
                 menu.style.top = y + "px";
 
                 const head = document.createElement("div");
-                head.textContent = `触发词（${words.length} 个）`;
+                head.textContent = mplTF`触发词（${words.length} 个）`;
                 head.style.cssText = "padding:5px 10px 7px;color:#9aa3b2;border-bottom:1px solid #33353f;margin-bottom:4px;";
                 menu.appendChild(head);
 
@@ -17238,11 +18069,11 @@ app.registerExtension({
                     };
                     menu.appendChild(it);
                 };
-                mkAction("全部启用", false, () => {
+                mkAction(mplT("全部启用"), false, () => {
                     lora.triggerEnabled = true;
                     lora.triggerDisabled = [];
                 });
-                mkAction("全部屏蔽", true, () => {
+                mkAction(mplT("全部屏蔽"), true, () => {
                     lora.triggerEnabled = false;
                 });
 
@@ -17309,50 +18140,50 @@ app.registerExtension({
                     menu.appendChild(it);
                     return it;
                 };
-                mkItem("替换 LoRA", () => {
+                mkItem(mplT("替换 LoRA"), () => {
                     this.showAddLoraModal({ mode: 'replace', replaceTarget: { type, fIdx, lIdx } });
                 }, false, 'refresh');
-                mkItem("编辑信息", () => {
+                mkItem(mplT("编辑信息"), () => {
                     this.showLoraEditModal(lora, type, fIdx, lIdx);
                 }, false, 'edit');
                 // 选中（=已启用）多条时统一操作多条，否则只操作右键这一条
                 const selectedLoras = this._getMultiSelectedLoras();
                 const actionLoras = selectedLoras.length > 1 ? selectedLoras : [lora];
                 const many = actionLoras.length > 1;
-                mkItem(many ? `复制 LoRA（${actionLoras.length} 个）` : "复制 LoRA", () => {
+                mkItem(many ? mplTF`复制 LoRA（${actionLoras.length} 个）` : mplT("复制 LoRA"), () => {
                     this._mplDuplicateLoras(actionLoras);
                 }, false, 'copy');
                 if (many) {
-                    mkItem("单独复制此项", () => {
+                    mkItem(mplT("单独复制此项"), () => {
                         this._mplDuplicateLoras([lora]);
                     }, false, 'copy');
                 }
                 const selectedCount = selectedLoras.length;
-                mkItem(selectedCount ? `组成文件夹（选中 ${selectedCount} 个）` : "组成文件夹", () => {
+                mkItem(selectedCount ? `组成文件夹（选中 ${selectedCount} 个）` : mplT("组成文件夹"), () => {
                     this._mplGroupSelectedIntoFolder(lora);
                 }, false, 'folderPlus');
-                mkItem(selectedCount ? `额外群组（复制 ${selectedCount} 个）` : "额外群组（复制）", () => {
+                mkItem(selectedCount ? `额外群组（复制 ${selectedCount} 个）` : mplT("额外群组（复制）"), () => {
                     this._mplCopyIntoNewFolder(lora);
                 }, false, 'layers');
                 const fetchTargets = actionLoras.filter(l => l && l.name).map(l => l.name);
                 if (fetchTargets.length) {
-                    mkItem(many ? `爬取信息（${fetchTargets.length} 个）` : "爬取信息", () => {
+                    mkItem(many ? `爬取信息（${fetchTargets.length} 个）` : mplT("爬取信息"), () => {
                         this.showBatchEditModal(fetchTargets);
                     }, false, 'download');
                 }
                 // 选中多条时，仍可只爬右键的这一条
                 if (many && lora && lora.name) {
-                    mkItem("单独爬取", () => {
+                    mkItem(mplT("单独爬取"), () => {
                         this.showBatchEditModal([lora.name]);
                     }, false, 'download');
                 }
-                mkItem("在 Civitai 打开", () => {
+                mkItem(mplT("在 Civitai 打开"), () => {
                     this.openLoraCivitai(lora && lora.name);
                 }, false, 'link');
-                mkItem("颜色设置", () => {
+                mkItem(mplT("颜色设置"), () => {
                     this.showLoraColorModal(lora);
                 }, false, 'palette');
-                mkItem("删除", () => {
+                mkItem(mplT("删除"), () => {
                     if (type === 'root') this.loraData.loras.splice(lIdx, 1);
                     else if (type === 'folder' && this.loraData.folders[fIdx]) this.loraData.folders[fIdx].loras.splice(lIdx, 1);
                     this.renderEmbeddedList(); this.updateWidget();
@@ -17467,14 +18298,14 @@ app.registerExtension({
                 };
                 const targets = (Array.isArray(fetchTargets) ? fetchTargets : []).filter(Boolean);
                 if (targets.length) {
-                    mkItem(targets.length > 1 ? `爬取信息（已选 ${targets.length} 个）` : "爬取信息", () => {
+                    mkItem(targets.length > 1 ? `爬取信息（已选 ${targets.length} 个）` : mplT("爬取信息"), () => {
                         this.showBatchEditModal(targets);
                     }, false, 'download');
                 }
-                mkItem("在 Civitai 打开", () => {
+                mkItem(mplT("在 Civitai 打开"), () => {
                     this.openLoraCivitai(loraName);
                 }, false, 'link');
-                mkItem("编辑信息/触发词", () => {
+                mkItem(mplT("编辑信息/触发词"), () => {
                     this._editCardLora(loraName);
                 }, false, 'edit');
 
@@ -17511,7 +18342,7 @@ app.registerExtension({
             nodeType.prototype.openLoraCivitai = async function(loraName) {
                 const toast = document.createElement("div");
                 toast.style.cssText = "position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:10080;background:#2b2b2b;border:1px solid #4a515a;color:#e8e8ee;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,0.6);";
-                toast.textContent = "正在查询 Civitai…";
+                toast.textContent = mplT("正在查询 Civitai…");
                 document.body.appendChild(toast);
                 try {
                     const resp = await api.fetchApi("/malora/lora/civitai_url", {
@@ -17522,13 +18353,13 @@ app.registerExtension({
                     let data = {};
                     try { data = await resp.json(); } catch (e) {}
                     if (data && data.ok && data.url) {
-                        toast.textContent = "已打开 Civitai";
+                        toast.textContent = mplT("已打开 Civitai");
                         window.open(data.url, "_blank", "noopener,noreferrer");
                     } else {
-                        toast.textContent = "未找到 Civitai 地址：" + ((data && data.error) || ("HTTP " + resp.status));
+                        toast.textContent = mplT("未找到 Civitai 地址：") + ((data && data.error) || ("HTTP " + resp.status));
                     }
                 } catch (e) {
-                    toast.textContent = "查询失败：" + (e && e.message ? e.message : e);
+                    toast.textContent = mplT("查询失败：") + (e && e.message ? e.message : e);
                 }
                 setTimeout(() => toast.remove(), 2600);
             };
@@ -17559,7 +18390,7 @@ app.registerExtension({
                     input.addEventListener("input", (e) => { onChange(input.value); });
                     const clearBtn = document.createElement("span");
                     clearBtn.textContent = "✕";
-                    clearBtn.title = "清除";
+                    clearBtn.title = mplT("清除");
                     clearBtn.style.cssText = "cursor:pointer;color:#8b8d9b;font-size:12px;padding:0 3px;";
                     clearBtn.onclick = (ev) => { ev.stopPropagation(); onClear(); };
                     right.appendChild(input);
@@ -17579,11 +18410,11 @@ app.registerExtension({
                     it.onclick = (ev) => { ev.stopPropagation(); menu.remove(); fn(); };
                     menu.appendChild(it);
                 };
-                mkItem("保存为预设组", async () => {
+                mkItem(mplT("保存为预设组"), async () => {
                     const defName = String(folder.name || "预设").trim() || "预设";
                     const oldCat = (MPL_SIDEBAR.assignments && MPL_SIDEBAR.assignments[defName]) || "";
-                    const name = await mplAsk("保存为预设组", defName, {
-                        message: "保存当前 LORA 组为预设（同名会覆盖更新）" + (oldCat ? "\n当前分类：" + oldCat : ""),
+                    const name = await mplAsk(mplT("保存为预设组"), defName, {
+                        message: mplT("保存当前 LORA 组为预设（同名会覆盖更新）") + (oldCat ? mplT("\n当前分类：") + oldCat : ""),
                     });
                     if (!name || !name.trim()) return;
                     const nm = name.trim();
@@ -17596,21 +18427,21 @@ app.registerExtension({
                         body: JSON.stringify({ name: nm, content, category }),
                     }).then(r => r.json()).then(res => {
                         if (res && res.status === "error") {
-                            void mplAlert("保存预设失败：" + ((res && res.message) || "未知错误"));
+                            void mplAlert(mplT("保存预设失败：") + ((res && res.message) || mplT("未知错误")));
                             return;
                         }
                         return mplLoadSidebar(true).then(() => mplRefreshAllSidebars());
-                    }).catch(err => void mplAlert("保存预设失败: " + err));
+                    }).catch(err => void mplAlert(mplT("保存预设失败: ") + err));
                 }, false, 'save');
-                mkItem("颜色设置", () => {
+                mkItem(mplT("颜色设置"), () => {
                     this.showFolderColorModal(folder, fDiv);
                 }, false, 'palette');
-                mkItem("重命名", async () => {
-                    const newName = await mplAsk("重命名文件夹", folder.name, { message: "输入新的文件夹名称：" });
+                mkItem(mplT("重命名"), async () => {
+                    const newName = await mplAsk(mplT("重命名文件夹"), folder.name, { message: mplT("输入新的文件夹名称：") });
                     if (newName && newName.trim()) { folder.name = newName.trim(); this.renderEmbeddedList(); this.updateWidget(); }
                 }, false, 'edit');
-                mkItem("删除文件夹", async () => {
-                    if (await mplConfirm("Delete folder?", { danger: true, okText: "删除" })) {
+                mkItem(mplT("删除文件夹"), async () => {
+                    if (await mplConfirm("Delete folder?", { danger: true, okText: mplT("删除") })) {
                         if (this._previewTimeout) { clearTimeout(this._previewTimeout); this._previewTimeout = null; }
                         if (this._previewDiv) { this._previewDiv.remove(); this._previewDiv = null; }
                         document.querySelectorAll('.mpl-lora-preview').forEach(p => p.remove());
@@ -17663,7 +18494,7 @@ app.registerExtension({
                 img.decoding = "async";
                 img.src = api.apiURL(`/malora/lora/image?name=${encodeURIComponent(lora.name)}${mplBustSuffix(lora.name)}`);
                 img.style.cssText = "max-width:80vw;max-height:80vh;object-fit:contain;border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,0.8);background:#222;";
-                img.onerror = () => { overlay.innerHTML = '<div style="color:#ccc;font-size:16px;">无预览图</div>'; };
+                img.onerror = () => { overlay.innerHTML = mplT('<div style="color:#ccc;font-size:16px;">无预览图</div>'); };
                 overlay.appendChild(img);
                 overlay.onclick = () => overlay.remove();
                 document.body.appendChild(overlay);
@@ -17726,7 +18557,7 @@ app.registerExtension({
                 // 单一窗口：窗口内用「➕ 添加 / 🔁 替换」切换；右键入口带 replaceTarget 时默认进入替换态
                 const replaceTarget = opts.replaceTarget || null; // {type, fIdx, lIdx}
                 const fromTopbar = opts.fromTopbar === true;
-                const targetNodeLabel = String(this.title || this.type || "当前节点");
+                const targetNodeLabel = String(this.title || this.type || mplT("当前节点"));
                 try {
                     // 网格卡片图片由 /malora/lora/image?name=...&w= 按需加载，不依赖图片映射表，
                     // 所以这里不再 await loadLoraImageList()，避免打开弹窗被遍历扫描拖慢。
@@ -17906,7 +18737,7 @@ app.registerExtension({
                     header.style.cssText = "padding:12px 16px;border-bottom:1px solid #3b3c46;display:flex;gap:10px;align-items:center;background:linear-gradient(180deg,rgba(255,255,255,0.05),transparent);cursor:move;user-select:none;";
                     
                     const title = document.createElement("div");
-                    title.textContent = "添加或替换 LoRA";
+                    title.textContent = mplT("添加或替换 LoRA");
                     title.style.cssText = "color:#e8e8ee;font-weight:700;font-size:14.5px;letter-spacing:.01em;white-space:nowrap;flex:1;";
                     
                     header.appendChild(title);
@@ -17931,7 +18762,7 @@ app.registerExtension({
                             else currentPath = depth === 0 ? [] : currentPath.slice(0, depth);
                             renderContent();
                         };
-                        pathDisplay.appendChild(makeChip(baseMode ? "🧱 基础模型" : "🏠 根目录", () => go(0)));
+                        pathDisplay.appendChild(makeChip(baseMode ? mplT("🧱 基础模型") : mplT("🏠 根目录"), () => go(0)));
                         (baseMode ? basePath : currentPath).forEach((name, index) => {
                             const sep = document.createElement("span");
                             sep.textContent = "›";
@@ -17971,7 +18802,7 @@ app.registerExtension({
                         };
                         return b;
                     };
-                    const baseSegBtn = mkSegBtn("基础模型", true);
+                    const baseSegBtn = mkSegBtn(mplT("基础模型"), true);
                     const loraSegBtn = mkSegBtn("LoRA", false);
                     const syncSeg = () => {
                         baseSegBtn.style.background = baseMode ? "#6c8cff" : "transparent";
@@ -17991,7 +18822,7 @@ app.registerExtension({
                     
                     // 搜索框（缩小）
                     const search = document.createElement("input");
-                    search.placeholder = "🔍 搜索当前文件夹（含子文件夹）...";
+                    search.placeholder = mplT("🔍 搜索当前文件夹（含子文件夹）...");
                     search.style.cssText = "flex:1;min-width:180px;max-width:420px;padding:8px 11px;background:#191a20;color:#e8e8ee;border:1px solid #3b3c46;border-radius:8px;outline:none;font-size:12.5px;transition:border-color .13s,box-shadow .13s;";
                     search.addEventListener("keydown", (e) => { e.stopPropagation(); });
                     search.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
@@ -18000,17 +18831,17 @@ app.registerExtension({
                     const sortContainer = document.createElement("div");
                     sortContainer.style.cssText = "display:flex;align-items:center;gap:6px;";
                     const sortLabel = document.createElement("span");
-                    sortLabel.textContent = "排序:";
+                    sortLabel.textContent = mplT("排序:");
                     sortLabel.style.cssText = "color:#8b8d9b;font-size:12px;";
                     const sortSelect = document.createElement("select");
                     sortSelect.style.cssText = "padding:8px 10px;background:#191a20;color:#e8e8ee;border:1px solid #3b3c46;border-radius:8px;outline:none;font-size:12px;cursor:pointer;";
-                    sortSelect.innerHTML = '<option value="name">按字母</option><option value="time">按修改时间</option>';
+                    sortSelect.innerHTML = mplT('<option value="name">按字母</option><option value="time">按修改时间</option>');
                     sortSelect.value = sortMode;
                     const sortDirBtn = document.createElement("button");
                     sortDirBtn.type = "button";
                     sortDirBtn.style.cssText = "padding:8px 10px;background:#191a20;color:#e8e8ee;border:1px solid #3b3c46;border-radius:8px;cursor:pointer;font-size:12px;min-width:70px;transition:border-color .13s;";
                     const _syncSortDirBtn = () => {
-                        sortDirBtn.textContent = sortDir === "desc" ? "↓ 倒序" : "↑ 正序";
+                        sortDirBtn.textContent = sortDir === "desc" ? mplT("↓ 倒序") : mplT("↑ 正序");
                     };
                     _syncSortDirBtn();
                     sortDirBtn.onmouseenter = () => { sortDirBtn.style.borderColor = "rgba(108,140,255,0.5)"; };
@@ -18038,8 +18869,8 @@ app.registerExtension({
                         b.style.cssText = "padding:8px 12px;background:transparent;color:#8b8d9b;border:1px solid #3b3c46;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap;transition:all .13s;display:inline-flex;align-items:center;";
                         return b;
                     };
-                    const addModeBtn = mkModeBtn("plus", "添加");
-                    const replaceModeBtn = mkModeBtn("refresh", "替换");
+                    const addModeBtn = mkModeBtn("plus", mplT("添加"));
+                    const replaceModeBtn = mkModeBtn("refresh", mplT("替换"));
                     modeWrap.appendChild(addModeBtn);
                     modeWrap.appendChild(replaceModeBtn);
                     toolbar.appendChild(modeWrap);
@@ -18048,18 +18879,18 @@ app.registerExtension({
                     const replaceTargetWrap = document.createElement("div");
                     replaceTargetWrap.style.cssText = "display:none;align-items:center;gap:6px;";
                     const replaceTargetLabel = document.createElement("span");
-                    replaceTargetLabel.textContent = "替换目标:";
+                    replaceTargetLabel.textContent = mplT("替换目标:");
                     replaceTargetLabel.style.cssText = "color:#8b8d9b;font-size:12px;white-space:nowrap;";
                     const replaceTargetSelect = document.createElement("select");
                     replaceTargetSelect.style.cssText = "padding:8px 10px;background:#191a20;color:#e8e8ee;border:1px solid #3b3c46;border-radius:8px;outline:none;font-size:12px;cursor:pointer;max-width:260px;";
                     const collectReplaceTargets = () => {
                         const out = [];
                         (this.loraData.loras || []).forEach((l, lIdx) => {
-                            out.push({ label: l.name || `(未命名 ${lIdx})`, target: { type: 'root', lIdx } });
+                            out.push({ label: l.name || mplTF`(未命名 ${lIdx})`, target: { type: 'root', lIdx } });
                         });
                         (this.loraData.folders || []).forEach((f, fIdx) => {
                             (f.loras || []).forEach((l, lIdx) => {
-                                out.push({ label: (f.name ? f.name + " / " : "") + (l.name || `(未命名 ${lIdx})`), target: { type: 'folder', fIdx, lIdx } });
+                                out.push({ label: (f.name ? f.name + " / " : "") + (l.name || mplTF`(未命名 ${lIdx})`), target: { type: 'folder', fIdx, lIdx } });
                             });
                         });
                         return out;
@@ -18068,7 +18899,7 @@ app.registerExtension({
                     replaceTargetSelect.innerHTML = "";
                     if (!replaceTargets.length) {
                         const op = document.createElement("option");
-                        op.value = ""; op.textContent = "（节点内暂无 LoRA）";
+                        op.value = ""; op.textContent = mplT("（节点内暂无 LoRA）");
                         replaceTargetSelect.appendChild(op);
                     } else {
                         replaceTargets.forEach((t, i) => {
@@ -18093,11 +18924,11 @@ app.registerExtension({
                     const addTargetWrap = document.createElement("div");
                     addTargetWrap.style.cssText = "display:flex;align-items:center;gap:6px;";
                     const addTargetLabel = document.createElement("span");
-                    addTargetLabel.textContent = "加入位置:";
+                    addTargetLabel.textContent = mplT("加入位置:");
                     addTargetLabel.style.cssText = "color:#8b8d9b;font-size:12px;white-space:nowrap;";
                     const addTargetSelect = document.createElement("select");
                     addTargetSelect.style.cssText = "padding:8px 10px;background:#191a20;color:#e8e8ee;border:1px solid #3b3c46;border-radius:8px;outline:none;font-size:12px;cursor:pointer;max-width:250px;";
-                    addTargetSelect.title = "添加 LoRA 时归入的节点组或预设组";
+                    addTargetSelect.title = mplT("添加 LoRA 时归入的节点组或预设组");
                     const buildAddTargetOptions = () => {
                         const prev = addTargetSelect.value;
                         addTargetSelect.innerHTML = "";
@@ -18107,11 +18938,11 @@ app.registerExtension({
                         };
                         mkOpt("root", `📂 ${targetNodeLabel}（不分组）`);
                         (this.loraData.folders || []).forEach((f, i) => {
-                            mkOpt("f:" + i, "📁 " + (f.name || ("组 " + (i + 1))) + "（本节点）");
+                            mkOpt("f:" + i, "📁 " + (f.name || (mplT("组 ") + (i + 1))) + mplT("（本节点）"));
                         });
                         Object.keys(MPL_SIDEBAR.presets || {}).forEach(n => {
                             const cat = (MPL_SIDEBAR.assignments && MPL_SIDEBAR.assignments[n]) || "";
-                            mkOpt("p:" + n, "⭐ " + n + (cat ? "（" + cat + "）" : "（预设组）"));
+                            mkOpt("p:" + n, "⭐ " + n + (cat ? "（" + cat + "）" : mplT("（预设组）")));
                         });
                         try {
                             const saved = localStorage.getItem("MA_ADD_TARGET") || "root";
@@ -18123,8 +18954,8 @@ app.registerExtension({
                     addTargetSelect.onchange = () => { try { localStorage.setItem("MA_ADD_TARGET", addTargetSelect.value); } catch (e) {} };
                     const jumpToNodeBtn = document.createElement("button");
                     jumpToNodeBtn.type = "button";
-                    jumpToNodeBtn.innerHTML = mplIcon("target", 14) + '<span style="margin-left:5px;">定位</span>';
-                    jumpToNodeBtn.title = fromTopbar ? `跳转到节点：${targetNodeLabel}` : "仅从顶部 MA 按钮打开时可用";
+                    jumpToNodeBtn.innerHTML = mplIcon("target", 14) + mplT('<span style="margin-left:5px;">定位</span>');
+                    jumpToNodeBtn.title = fromTopbar ? mplTF`跳转到节点：${targetNodeLabel}` : mplT("仅从顶部 MA 按钮打开时可用");
                     jumpToNodeBtn.disabled = !fromTopbar;
                     jumpToNodeBtn.style.cssText = "height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;flex:0 0 auto;transition:background .15s,border-color .15s,color .15s;" +
                         (fromTopbar
@@ -18160,7 +18991,7 @@ app.registerExtension({
                         if (val.indexOf("f:") === 0) {
                             const idx = parseInt(val.slice(2), 10);
                             let f = (this.loraData.folders || [])[idx];
-                            if (!f) { f = { name: "新组", loras: [] }; this.loraData.folders.push(f); }
+                            if (!f) { f = { name: mplT("新组"), loras: [] }; this.loraData.folders.push(f); }
                             return (f.loras = f.loras || []);
                         }
                         if (val.indexOf("p:") === 0) {
@@ -18206,8 +19037,8 @@ app.registerExtension({
                     // 刷新：重新扫描 LoRA 目录（本地新拷贝进来的文件无需重开窗口）
                     const refreshBtn = document.createElement("button");
                     refreshBtn.type = "button";
-                    refreshBtn.innerHTML = mplIcon("refresh", 14) + '<span style="margin-left:5px;">刷新</span>';
-                    refreshBtn.title = "重新扫描 LoRA 目录，显示新加入的本地文件";
+                    refreshBtn.innerHTML = mplIcon("refresh", 14) + mplT('<span style="margin-left:5px;">刷新</span>');
+                    refreshBtn.title = mplT("重新扫描 LoRA 目录，显示新加入的本地文件");
                     refreshBtn.style.cssText = "padding:8px 12px;background:#191a20;color:#c8cad6;border:1px solid #3b3c46;border-radius:8px;cursor:pointer;font-size:12px;white-space:nowrap;transition:all .13s;display:inline-flex;align-items:center;";
                     refreshBtn.onmouseenter = () => { if (!refreshBtn.disabled) refreshBtn.style.borderColor = "rgba(108,140,255,0.5)"; };
                     refreshBtn.onmouseleave = () => { refreshBtn.style.borderColor = "#3b3c46"; };
@@ -18216,11 +19047,11 @@ app.registerExtension({
                         if (refreshBtn.disabled) return;
                         refreshBtn.disabled = true;
                         const label = refreshBtn.querySelector("span");
-                        if (label) label.textContent = "扫描中…";
+                        if (label) label.textContent = mplT("扫描中…");
                         try { await refreshFileList(); }
                         finally {
                             refreshBtn.disabled = false;
-                            if (label) label.textContent = "刷新";
+                            if (label) label.textContent = mplT("刷新");
                         }
                     };
                     toolbar.appendChild(refreshBtn);
@@ -18276,13 +19107,13 @@ app.registerExtension({
                     
                     const selectedCount = document.createElement("div");
                     selectedCount.style.cssText = "color:#8b8d9b;font-size:12.5px;";
-                    selectedCount.textContent = "已选择 0 个 LoRA";
+                    selectedCount.textContent = mplT("已选择 0 个 LoRA");
                     
                     const footerButtons = document.createElement("div");
                     footerButtons.style.cssText = "display:flex;gap:8px;align-items:center;";
                     
                     const addBtn = document.createElement("button");
-                    addBtn.textContent = "添加选中 LoRA";
+                    addBtn.textContent = mplT("添加选中 LoRA");
                     addBtn.style.cssText = "padding:8px 16px;background:#6c8cff;border:none;color:#fff;border-radius:8px;cursor:pointer;font-size:12.5px;font-weight:600;box-shadow:0 2px 10px rgba(108,140,255,0.3);transition:background .13s;";
                     addBtn.onmouseenter = () => { if (baseMode) return; addBtn.style.background = "#8098ff"; };
                     addBtn.onmouseleave = () => { if (baseMode) return; addBtn.style.background = "#6c8cff"; };
@@ -18297,7 +19128,7 @@ app.registerExtension({
                         addTargetWrap.style.display = (baseMode || ephemeral) ? "none" : "flex";
                         if (baseMode) {
                             replaceTargetWrap.style.display = "none";
-                            addBtn.textContent = "基础模型不能添加";
+                            addBtn.textContent = mplT("基础模型不能添加");
                             addBtn.disabled = true;
                             addBtn.style.background = "#3a3c46";
                             addBtn.style.boxShadow = "none";
@@ -18306,14 +19137,14 @@ app.registerExtension({
                         } else if (ephemeral) {
                             // 画布上没有加载器：这个按钮就是「新建一个 MA 加载器」
                             replaceTargetWrap.style.display = "none";
-                            addBtn.textContent = "添加 MA 加载器到画布";
+                            addBtn.textContent = mplT("添加 MA 加载器到画布");
                             addBtn.disabled = false;
                             addBtn.style.background = "#6c8cff";
                             addBtn.style.boxShadow = "0 2px 10px rgba(108,140,255,0.3)";
                             addBtn.style.cursor = "pointer";
                             addBtn.style.color = "#fff";
                         } else {
-                            addBtn.textContent = "添加选中 LoRA";
+                            addBtn.textContent = mplT("添加选中 LoRA");
                             addBtn.disabled = false;
                             addBtn.style.boxShadow = "0 2px 10px rgba(108,140,255,0.3)";
                             addBtn.style.cursor = "pointer";
@@ -18323,7 +19154,7 @@ app.registerExtension({
                     };
                     
                     const closeBtn = document.createElement("button");
-                    closeBtn.textContent = "关闭";
+                    closeBtn.textContent = mplT("关闭");
                     closeBtn.style.cssText = "padding:8px 14px;background:transparent;border:1px solid #3b3c46;color:#8b8d9b;border-radius:8px;cursor:pointer;font-size:12.5px;transition:all .13s;";
                     closeBtn.onmouseenter = () => { closeBtn.style.background = "#2a2b34"; closeBtn.style.color = "#e8e8ee"; };
                     closeBtn.onmouseleave = () => { closeBtn.style.background = "transparent"; closeBtn.style.color = "#8b8d9b"; };
@@ -18339,14 +19170,14 @@ app.registerExtension({
                         replaceTargetWrap.style.display = isRep ? "flex" : "none";
                     };
                     const updateAddBtn = () => {
-                        if (baseMode) { addBtn.textContent = "基础模型不能添加"; return; }
-                        if (this.__mplEphemeral === true) { addBtn.textContent = "添加 MA 加载器到画布"; return; }
+                        if (baseMode) { addBtn.textContent = mplT("基础模型不能添加"); return; }
+                        if (this.__mplEphemeral === true) { addBtn.textContent = mplT("添加 MA 加载器到画布"); return; }
                         if (actionMode === "replace" && pendingReplace) {
-                            addBtn.textContent = selectedFiles.size > 0 ? "确认替换 LoRA" : "选择要替换成的 LoRA";
+                            addBtn.textContent = selectedFiles.size > 0 ? mplT("确认替换 LoRA") : mplT("选择要替换成的 LoRA");
                         } else if (actionMode === "replace") {
-                            addBtn.textContent = "请先在上方选替换目标";
+                            addBtn.textContent = mplT("请先在上方选替换目标");
                         } else {
-                            addBtn.textContent = "添加选中 LoRA";
+                            addBtn.textContent = mplT("添加选中 LoRA");
                         }
                     };
                     addModeBtn.onclick = (e) => {
@@ -18512,7 +19343,7 @@ app.registerExtension({
                         const head = document.createElement("div");
                         head.style.cssText = "padding:12px 16px;border-bottom:1px solid #3b3c46;display:flex;align-items:center;gap:10px;";
                         const titleEl = document.createElement("div");
-                        titleEl.textContent = item.model_name || item.file_name || "基础模型";
+                        titleEl.textContent = item.model_name || item.file_name || mplT("基础模型");
                         titleEl.style.cssText = "flex:1;color:#e8e8ee;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
                         const closeX = document.createElement("button");
                         closeX.type = "button";
@@ -18564,20 +19395,20 @@ app.registerExtension({
                             r.appendChild(v);
                             fields.appendChild(r);
                         };
-                        row("文件名", item.file_name);
-                        row("位置", item.folder || "(根目录)");
-                        row("类型", item.sub_type === "checkpoint" ? "Checkpoint" : (item.sub_type === "diffusion_model" ? "Diffusion Model" : (item.sub_type || "")));
-                        row("基础模型", item.base_model);
-                        if (item.file_size) row("大小", (Number(item.file_size) / (1024 ** 3)).toFixed(2) + " GB");
-                        if (Array.isArray(item.tags) && item.tags.length) row("标签", item.tags.join(", "));
-                        if (item.notes) row("备注", item.notes);
+                        row(mplT("文件名"), item.file_name);
+                        row(mplT("位置"), item.folder || mplT("(根目录)"));
+                        row(mplT("类型"), item.sub_type === "checkpoint" ? "Checkpoint" : (item.sub_type === "diffusion_model" ? "Diffusion Model" : (item.sub_type || "")));
+                        row(mplT("基础模型"), item.base_model);
+                        if (item.file_size) row(mplT("大小"), (Number(item.file_size) / (1024 ** 3)).toFixed(2) + " GB");
+                        if (Array.isArray(item.tags) && item.tags.length) row(mplT("标签"), item.tags.join(", "));
+                        if (item.notes) row(mplT("备注"), item.notes);
                         if (item.civitai_name) row("Civitai", item.civitai_name);
                         else if (item.civitai && (item.civitai.name || item.civitai.model_name)) row("Civitai", item.civitai.name || item.civitai.model_name);
-                        if (item.from_civitai) row("信息来源", "Civitai（sidecar 已写入）");
-                        row("路径", item.file_path);
+                        if (item.from_civitai) row(mplT("信息来源"), mplT("Civitai（sidecar 已写入）"));
+                        row(mplT("路径"), item.file_path);
 
                         const note = document.createElement("div");
-                        note.textContent = "基础模型没有触发词，也不提供“添加到节点”。";
+                        note.textContent = mplT("基础模型没有触发词，也不提供“添加到节点”。");
                         note.style.cssText = "margin-top:4px;color:#6f7482;font-size:11.5px;";
 
                         body.appendChild(imgWrap);
@@ -18791,7 +19622,7 @@ app.registerExtension({
                         content.innerHTML = "";
                         pathPersist();
                         const filter = search.value.trim().toLowerCase();
-                        search.placeholder = baseMode ? "🔍 搜索基础模型（含子目录）..." : "🔍 搜索当前文件夹（含子文件夹）...";
+                        search.placeholder = baseMode ? mplT("🔍 搜索基础模型（含子目录）...") : mplT("🔍 搜索当前文件夹（含子文件夹）...");
                         updatePathDisplay();
 
                         // 基础模型页复用同一套目录/排序/懒加载，只是换了数据源和卡片
@@ -18872,7 +19703,7 @@ app.registerExtension({
                     
                     // 更新选中数量
                     const updateSelectedCount = () => {
-                        selectedCount.textContent = `已选择 ${selectedFiles.size} 个 LoRA`;
+                        selectedCount.textContent = mplTF`已选择 ${selectedFiles.size} 个 LoRA`;
                     };
                     
                     // 搜索功能
@@ -18889,14 +19720,14 @@ app.registerExtension({
                             if (this.__mplEphemeral === true) return;   // 放不进画布就别继续
                             try { applyBaseUi(); updateAddBtn(); } catch (e) { /* ignore */ }
                             if (!selectedFiles.size) {
-                                mplFlash("已添加 MA 加载器，接着选中的 LoRA 会加进这个节点", 3600);
+                                mplFlash(mplT("已添加 MA 加载器，接着选中的 LoRA 会加进这个节点"), 3600);
                                 return;
                             }
                         }
                         if (actionMode === "replace") {
-                            if (!pendingReplace) { void mplAlert("请先在上方【替换目标】里选择要替换的 LoRA"); return; }
+                            if (!pendingReplace) { void mplAlert(mplT("请先在上方【替换目标】里选择要替换的 LoRA")); return; }
                             const first = Array.from(selectedFiles)[0];
-                            if (!first) { void mplAlert("请选择要替换成的 LoRA"); return; }
+                            if (!first) { void mplAlert(mplT("请选择要替换成的 LoRA")); return; }
                             await this.performReplaceLora(pendingReplace, first);
                             document.body.removeChild(dialog);
                             return;
@@ -19145,7 +19976,7 @@ app.registerExtension({
                     const header = document.createElement("div");
                     header.style.cssText = "padding:12px 16px;border-bottom:1px solid #333;background:#1a1a1a;border-radius:8px 8px 0 0;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center;";
                     const title = document.createElement("div");
-                    title.textContent = "LoRA 检测（重复 + 更新）";
+                    title.textContent = mplT("LoRA 检测（重复 + 更新）");
                     title.style.cssText = "font-weight:bold;font-size:15px;";
                     const closeX = document.createElement("button");
                     closeX.textContent = "✕";
@@ -19156,7 +19987,7 @@ app.registerExtension({
                     const pathBar = document.createElement("div");
                     pathBar.style.cssText = "padding:8px 16px;border-bottom:1px solid #333;background:#222;display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
                     const allTab = document.createElement("div");
-                    allTab.textContent = "全部";
+                    allTab.textContent = mplT("全部");
                     allTab.style.cssText = "";
                     const pathDisplay = document.createElement("div");
                     pathDisplay.style.cssText = "color:#888;font-size:12px;display:flex;gap:4px;align-items:center;flex-wrap:wrap;flex:1;";
@@ -19179,23 +20010,23 @@ app.registerExtension({
 
                     const updateScopeUI = () => {
                         if (showAllMode) {
-                            scopeHint.textContent = "检测范围：全部 LoRA 文件（可能较慢）";
-                            allTab.textContent = "取消全部";
+                            scopeHint.textContent = mplT("检测范围：全部 LoRA 文件（可能较慢）");
+                            allTab.textContent = mplT("取消全部");
                             allTab.style.cssText = ""; allTab.classList.add("is-active");
                             pathDisplay.innerHTML = "";
-                            folderRow.innerHTML = "<span style='color:#888;font-size:12px;'>全部模式下可点击下方「开始检测」扫描所有目录。</span>";
+                            folderRow.innerHTML = mplT("<span style='color:#888;font-size:12px;'>全部模式下可点击下方「开始检测」扫描所有目录。</span>");
                             return;
                         }
-                        allTab.textContent = "全部";
+                        allTab.textContent = mplT("全部");
                         allTab.style.cssText = "";
                         if (currentPath.length === 0) {
-                            scopeHint.textContent = "检测范围：根目录 — 仅 loras 根下的文件（不包含子文件夹内文件）。进入子文件夹可检测该文件夹及其下所有子目录。";
+                            scopeHint.textContent = mplT("检测范围：根目录 — 仅 loras 根下的文件（不包含子文件夹内文件）。进入子文件夹可检测该文件夹及其下所有子目录。");
                         } else {
-                            scopeHint.textContent = "检测范围：文件夹「" + currentPath.join("/") + "」及其所有子目录内的 LoRA。";
+                            scopeHint.textContent = mplT("检测范围：文件夹「") + currentPath.join("/") + mplT("」及其所有子目录内的 LoRA。");
                         }
                         pathDisplay.innerHTML = "";
                         const rootSpan = document.createElement("span");
-                        rootSpan.textContent = "根目录";
+                        rootSpan.textContent = mplT("根目录");
                         rootSpan.style.cssText = "color:#4CAF50;cursor:pointer;text-decoration:underline;";
                         rootSpan.onclick = () => { showAllMode = false; currentPath = []; updateScopeUI(); };
                         pathDisplay.appendChild(rootSpan);
@@ -19215,7 +20046,7 @@ app.registerExtension({
                         if (!subs.length) {
                             const t = document.createElement("span");
                             t.style.cssText = "color:#666;font-size:12px;";
-                            t.textContent = "当前层级无子文件夹，可直接开始检测。";
+                            t.textContent = mplT("当前层级无子文件夹，可直接开始检测。");
                             folderRow.appendChild(t);
                         } else {
                             subs.forEach(name => {
@@ -19253,14 +20084,14 @@ app.registerExtension({
                     };
                     const dupBox = document.createElement("div");
                     dupBox.style.cssText = "min-height:72px;padding:10px;background:#1f2428;border-radius:6px;border:1px solid #444;";
-                    dupBox.innerHTML = "<div style='color:#888;font-size:12px;'>点击右下角「开始检测」后显示：内容完全相同（SHA256 一致）的重复 LoRA。</div>";
+                    dupBox.innerHTML = mplT("<div style='color:#888;font-size:12px;'>点击右下角「开始检测」后显示：内容完全相同（SHA256 一致）的重复 LoRA。</div>");
                     const updBox = document.createElement("div");
                     updBox.style.cssText = "min-height:72px;padding:10px;background:#1f2428;border-radius:6px;border:1px solid #444;";
-                    updBox.innerHTML = "<div style='color:#888;font-size:12px;'>点击右下角「检测 LoRA 更新」后，通过 SHA256 查询 Civitai，匹配到则对比本地版本与 Civitai 最新版本号，显示有更新的 LoRA。</div>";
+                    updBox.innerHTML = mplT("<div style='color:#888;font-size:12px;'>点击右下角「检测 LoRA 更新」后，通过 SHA256 查询 Civitai，匹配到则对比本地版本与 Civitai 最新版本号，显示有更新的 LoRA。</div>");
 
-                    bodyScroll.appendChild(mkSectionTitle("① 重复 LoRA（哈希相同）", "#ef9a9a"));
+                    bodyScroll.appendChild(mkSectionTitle(mplT("① 重复 LoRA（哈希相同）"), "#ef9a9a"));
                     bodyScroll.appendChild(dupBox);
-                    bodyScroll.appendChild(mkSectionTitle("② LoRA 更新（Civitai）", "#81c784"));
+                    bodyScroll.appendChild(mkSectionTitle(mplT("② LoRA 更新（Civitai）"), "#81c784"));
                     bodyScroll.appendChild(updBox);
 
                     const footer = document.createElement("div");
@@ -19268,17 +20099,17 @@ app.registerExtension({
 
                     const dupBtn = document.createElement("button");
                     dupBtn.type = "button";
-                    dupBtn.textContent = "🔍 检测重复 LoRA";
+                    dupBtn.textContent = mplT("🔍 检测重复 LoRA");
                     dupBtn.style.cssText = "padding:8px 16px;background:#d32f2f;border:none;color:#fff;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;";
 
                     const updBtn = document.createElement("button");
                     updBtn.type = "button";
-                    updBtn.textContent = "🌐 检测 LoRA 更新";
+                    updBtn.textContent = mplT("🌐 检测 LoRA 更新");
                     updBtn.style.cssText = "padding:8px 16px;background:#1976D2;border:none;color:#fff;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;";
 
                     const allBtn = document.createElement("button");
                     allBtn.type = "button";
-                    allBtn.textContent = "🚀 全部检测";
+                    allBtn.textContent = mplT("🚀 全部检测");
                     allBtn.style.cssText = "padding:8px 16px;background:#4CAF50;border:none;color:#fff;border-radius:4px;cursor:pointer;font-size:13px;font-weight:600;";
 
                     const parseJsonResp = async (resp) => {
@@ -19290,7 +20121,7 @@ app.registerExtension({
                             const hint = (text || "").replace(/\s+/g, " ").trim().slice(0, 200);
                             throw new Error(
                                 (je && je.message ? je.message : String(je)) +
-                                (hint ? " · 响应开头: " + hint : "") +
+                                (hint ? mplT(" · 响应开头: ") + hint : "") +
                                 " (HTTP " + status + ")"
                             );
                         }
@@ -19298,20 +20129,20 @@ app.registerExtension({
 
                     const renderDupResults = (data) => {
                         if (!data || !data.ok) {
-                            dupBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>检测失败：" + (data && data.error ? data.error : "未知错误") + "</div>";
+                            dupBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + (data && data.error ? data.error : mplT("未知错误")) + "</div>";
                             return;
                         }
-                        const summary = "<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 " + data.scoped_count + " 个 LoRA 路径，已读取 " + data.scanned + " 个文件。</div>";
+                        const summary = mplT("<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 ") + data.scoped_count + mplT(" 个 LoRA 路径，已读取 ") + data.scanned + mplT(" 个文件。</div>");
                         dupBox.innerHTML = summary;
                         if (!data.duplicates || !data.duplicates.length) {
-                            dupBox.innerHTML += "<div style='color:#a5d6a7;font-size:12px;'>未发现内容完全相同的重复文件。</div>";
+                            dupBox.innerHTML += mplT("<div style='color:#a5d6a7;font-size:12px;'>未发现内容完全相同的重复文件。</div>");
                         } else {
                             data.duplicates.forEach(g => {
                                 const div = document.createElement("div");
                                 div.style.cssText = "margin-bottom:10px;padding:8px;background:#332a2a;border-radius:6px;border-left:3px solid #f44336;";
                                 const h = document.createElement("div");
                                 h.style.cssText = "color:#ffab91;font-size:11px;margin-bottom:6px;word-break:break-all;";
-                                h.textContent = "相同 SHA256 · " + (g.hash || "").slice(0, 24) + "…";
+                                h.textContent = mplT("相同 SHA256 · ") + (g.hash || "").slice(0, 24) + "…";
                                 div.appendChild(h);
                                 (g.files || []).forEach(f => {
                                     const row = document.createElement("div");
@@ -19326,13 +20157,13 @@ app.registerExtension({
 
                     const renderUpdResults = (data) => {
                         if (!data || !data.ok) {
-                            updBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>检测失败：" + (data && data.error ? data.error : "未知错误") + "</div>";
+                            updBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + (data && data.error ? data.error : mplT("未知错误")) + "</div>";
                             return;
                         }
-                        const summary = "<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 " + data.scoped_count + " 个 LoRA 路径，已读取 " + data.scanned + " 个文件，查询 Civitai 中…</div>";
+                        const summary = mplT("<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 ") + data.scoped_count + mplT(" 个 LoRA 路径，已读取 ") + data.scanned + mplT(" 个文件，查询 Civitai 中…</div>");
                         updBox.innerHTML = summary;
                         if (!data.updates || !data.updates.length) {
-                            updBox.innerHTML += "<div style='color:#a5d6a7;font-size:12px;'>所有 LoRA 都已是 Civitai 上的最新版本，或无法在 Civitai 找到匹配记录。</div>";
+                            updBox.innerHTML += mplT("<div style='color:#a5d6a7;font-size:12px;'>所有 LoRA 都已是 Civitai 上的最新版本，或无法在 Civitai 找到匹配记录。</div>");
                         } else {
                             data.updates.forEach(u => {
                                 const div = document.createElement("div");
@@ -19341,11 +20172,11 @@ app.registerExtension({
                                 t.style.cssText = "color:#a5d6a7;font-size:11px;margin-bottom:4px;word-break:break-all;";
                                 const lat = (u.latest_label && String(u.latest_label).trim()) ? String(u.latest_label).trim() : ("v" + u.latest_version);
                                 const locv = (u.local_label && String(u.local_label).trim()) ? String(u.local_label).trim() : ("v" + u.local_version);
-                                t.textContent = (u.model_name || u.path) + "  ·  Civitai 最新: " + lat;
+                                t.textContent = (u.model_name || u.path) + mplT("  ·  Civitai 最新: ") + lat;
                                 div.appendChild(t);
                                 const loc = document.createElement("div");
                                 loc.style.cssText = "color:#fff;font-size:11px;margin-bottom:2px;";
-                                let locText = "本地版本: " + locv + "  ·  文件: " + u.path;
+                                let locText = mplT("本地版本: ") + locv + mplT("  ·  文件: ") + u.path;
                                 if (u.local_base_model) locText += "  ·  Base: " + u.local_base_model;
                                 loc.textContent = locText;
                                 div.appendChild(loc);
@@ -19355,7 +20186,7 @@ app.registerExtension({
                                     lnk.href = u.model_url;
                                     lnk.target = "_blank";
                                     lnk.style.cssText = "color:#90caf9;font-size:11px;";
-                                    lnk.textContent = "在 Civitai 查看 →";
+                                    lnk.textContent = mplT("在 Civitai 查看 →");
                                     div.appendChild(lnk);
                                 }
                                 updBox.appendChild(div);
@@ -19365,12 +20196,12 @@ app.registerExtension({
 
                     const setLoading = (btn, label, loading) => {
                         btn.disabled = loading;
-                        btn.textContent = loading ? "处理中…" : label;
+                        btn.textContent = loading ? mplT("处理中…") : label;
                         btn.style.opacity = loading ? "0.7" : "1";
                     };
 
                     dupBtn.onclick = async () => {
-                        setLoading(dupBtn, "🔍 检测重复 LoRA", true);
+                        setLoading(dupBtn, mplT("🔍 检测重复 LoRA"), true);
                         try {
                             const r = await api.fetchApi("/malora/lora/detect_scan", {
                                 method: "POST",
@@ -19384,12 +20215,12 @@ app.registerExtension({
                         } catch (err) {
                             renderDupResults({ ok: false, error: String(err) });
                         } finally {
-                            setLoading(dupBtn, "🔍 检测重复 LoRA", false);
+                            setLoading(dupBtn, mplT("🔍 检测重复 LoRA"), false);
                         }
                     };
 
                     updBtn.onclick = async () => {
-                        setLoading(updBtn, "🌐 检测 LoRA 更新", true);
+                        setLoading(updBtn, mplT("🌐 检测 LoRA 更新"), true);
                         try {
                             const r = await api.fetchApi("/malora/lora/update_check", {
                                 method: "POST",
@@ -19403,16 +20234,16 @@ app.registerExtension({
                         } catch (err) {
                             renderUpdResults({ ok: false, error: String(err) });
                         } finally {
-                            setLoading(updBtn, "🌐 检测 LoRA 更新", false);
+                            setLoading(updBtn, mplT("🌐 检测 LoRA 更新"), false);
                         }
                     };
 
                     allBtn.onclick = async () => {
-                        setLoading(allBtn, "🚀 全部检测", true);
+                        setLoading(allBtn, mplT("🚀 全部检测"), true);
                         dupBtn.disabled = true;
                         updBtn.disabled = true;
-                        dupBox.innerHTML = "<div style='color:#888;font-size:12px;'>检测中…</div>";
-                        updBox.innerHTML = "<div style='color:#888;font-size:12px;'>检测中…</div>";
+                        dupBox.innerHTML = mplT("<div style='color:#888;font-size:12px;'>检测中…</div>");
+                        updBox.innerHTML = mplT("<div style='color:#888;font-size:12px;'>检测中…</div>");
                         try {
                             const [dupRes, updRes] = await Promise.all([
                                 api.fetchApi("/malora/lora/detect_scan", {
@@ -19435,18 +20266,18 @@ app.registerExtension({
                             try {
                                 renderDupResults(await parseJsonResp(dupRes));
                             } catch (e) {
-                                dupBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>重复检测失败：" + e + "</div>";
+                                dupBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>重复检测失败：") + e + "</div>";
                             }
                             try {
                                 renderUpdResults(await parseJsonResp(updRes));
                             } catch (e) {
-                                updBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>更新检测失败：" + e + "</div>";
+                                updBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>更新检测失败：") + e + "</div>";
                             }
                         } catch (err) {
-                            dupBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>检测失败：" + err + "</div>";
-                            updBox.innerHTML = "<div style='color:#f44336;font-size:12px;'>检测失败：" + err + "</div>";
+                            dupBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + err + "</div>";
+                            updBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + err + "</div>";
                         } finally {
-                            setLoading(allBtn, "🚀 全部检测", false);
+                            setLoading(allBtn, mplT("🚀 全部检测"), false);
                             dupBtn.disabled = false;
                             updBtn.disabled = false;
                         }
@@ -19558,12 +20389,12 @@ app.registerExtension({
                     closeX.onclick = () => closeDetectModal();
                     document.addEventListener("keydown", escHandler, true);
                 } catch (e) {
-                    void mplAlert("LoRA 检测: " + e);
+                    void mplAlert(mplT("LoRA 检测: ") + e);
                 }
             };
 
             nodeType.prototype.saveFolderPreset = async function(folder) {
-                const name = await mplAsk("保存为预设", folder.name, { message: "预设名称：" });
+                const name = await mplAsk(mplT("保存为预设"), folder.name, { message: mplT("预设名称：") });
                 if(!name || !name.trim()) return;
                 try {
                     await api.fetchApi("/malora/lora/save_preset", {
@@ -19572,7 +20403,7 @@ app.registerExtension({
                     });
                     await mplLoadSidebar(true);
                     this._renderSidebar?.();
-                    void mplAlert("预设已保存");
+                    void mplAlert(mplT("预设已保存"));
                 } catch(e) { void mplAlert(String(e)); }
             };
 
@@ -19635,7 +20466,7 @@ app.registerExtension({
 
                 // 标题栏（可拖拽）
                 const title = document.createElement("div");
-                title.textContent = "设置";
+                title.textContent = mplT("设置");
                 title.style.cssText = `
                     font-size: 16px;
                     font-weight: 700;
@@ -19662,9 +20493,9 @@ app.registerExtension({
                 const tabButtons = {};
                 const tabContents = {};
                 const tabDefs = [
-                    { id: "mode", label: "模式切换" },
-                    { id: "layout", label: "布局样式" },
-                    { id: "data", label: "预设收藏" },
+                    { id: "mode", label: mplT("模式切换") },
+                    { id: "layout", label: mplT("布局样式") },
+                    { id: "data", label: mplT("预设收藏") },
                 ];
                 let currentTab = "mode";
                 tabDefs.forEach((tab) => {
@@ -19726,7 +20557,7 @@ app.registerExtension({
                 defaultSection.style.cssText = "display: flex; flex-direction: column; gap: 12px; margin-bottom: 10px;";
 
                 const defaultTitle = document.createElement("div");
-                defaultTitle.textContent = "LoRA 加载模式";
+                defaultTitle.textContent = mplT("LoRA 加载模式");
                 defaultTitle.style.cssText = `
                     font-size: 14px;
                     font-weight: 600;
@@ -19749,10 +20580,10 @@ app.registerExtension({
                 const labelAdaptive = document.createElement("div");
                 labelAdaptive.style.cssText = "flex: 1;";
                 const labelAdaptiveTitle = document.createElement("div");
-                labelAdaptiveTitle.textContent = "自适应模式";
+                labelAdaptiveTitle.textContent = mplT("自适应模式");
                 labelAdaptiveTitle.style.cssText = "color: #eee; font-size: 13px; font-weight: 500;";
                 const labelAdaptiveDesc = document.createElement("div");
-                labelAdaptiveDesc.textContent = "自动检测模型类型并选择合适的加载模式（Klein→Nunchaku 原生 API，SDNQ→SDNQ，普通→标准；INT8/FP8 等量化模型走标准模式，由 ComfyUI 官方 model_patcher 自动处理）";
+                labelAdaptiveDesc.textContent = mplT("自动检测模型类型并选择合适的加载模式（Klein→Nunchaku 原生 API，SDNQ→SDNQ，普通→标准；INT8/FP8 等量化模型走标准模式，由 ComfyUI 官方 model_patcher 自动处理）");
                 labelAdaptiveDesc.style.cssText = "color: #888; font-size: 11px; margin-top: 2px;";
                 labelAdaptive.appendChild(labelAdaptiveTitle);
                 labelAdaptive.appendChild(labelAdaptiveDesc);
@@ -19771,10 +20602,10 @@ app.registerExtension({
                 const labelDefault = document.createElement("div");
                 labelDefault.style.cssText = "flex: 1;";
                 const labelDefaultTitle = document.createElement("div");
-                labelDefaultTitle.textContent = "默认模式（标准 LoRA）";
+                labelDefaultTitle.textContent = mplT("默认模式（标准 LoRA）");
                 labelDefaultTitle.style.cssText = "color: #eee; font-size: 13px; font-weight: 500;";
                 const labelDefaultDesc = document.createElement("div");
-                labelDefaultDesc.textContent = "使用 ComfyUI 标准 LoRA 加载方式，适用于所有模型类型（官方 model_patcher.py 已原生支持 INT8/FP8/INT4 等量化权重的 LoRA 应用）";
+                labelDefaultDesc.textContent = mplT("使用 ComfyUI 标准 LoRA 加载方式，适用于所有模型类型（官方 model_patcher.py 已原生支持 INT8/FP8/INT4 等量化权重的 LoRA 应用）");
                 labelDefaultDesc.style.cssText = "color: #888; font-size: 11px; margin-top: 2px;";
                 labelDefault.appendChild(labelDefaultTitle);
                 labelDefault.appendChild(labelDefaultDesc);
@@ -19838,7 +20669,7 @@ app.registerExtension({
                 kleinSection.style.cssText = "display: flex; flex-direction: column; gap: 12px;";
 
                 const kleinTitle = document.createElement("div");
-                kleinTitle.textContent = "tonera-Klein-Nunchaku LoRA 模式";
+                kleinTitle.textContent = mplT("tonera-Klein-Nunchaku LoRA 模式");
                 kleinTitle.style.cssText = `
                     font-size: 14px;
                     font-weight: 600;
@@ -19847,7 +20678,7 @@ app.registerExtension({
                 `;
 
                 const kleinDesc = document.createElement("div");
-                kleinDesc.textContent = "专用于 tonera/FLUX.2-klein-9B-Nunchaku 量化模型的原生 LoRA 加载（普通 Klein 模型请用默认模式）";
+                kleinDesc.textContent = mplT("专用于 tonera/FLUX.2-klein-9B-Nunchaku 量化模型的原生 LoRA 加载（普通 Klein 模型请用默认模式）");
                 kleinDesc.style.cssText = `
                     font-size: 12px;
                     color: #aaa;
@@ -19870,10 +20701,10 @@ app.registerExtension({
                 const labelKleinKlein = document.createElement("div");
                 labelKleinKlein.style.cssText = "flex: 1;";
                 const labelKleinKleinTitle = document.createElement("div");
-                labelKleinKleinTitle.textContent = "tonera-Klein-Nunchaku 模式";
+                labelKleinKleinTitle.textContent = mplT("tonera-Klein-Nunchaku 模式");
                 labelKleinKleinTitle.style.cssText = "color: #eee; font-size: 13px; font-weight: 500;";
                 const labelKleinKleinDesc = document.createElement("div");
-                labelKleinKleinDesc.textContent = "使用 Nunchaku 原生 LoRA API（update_lora_params）加载 tonera FLUX.2-klein-9B-Nunchaku 专用 LoRA";
+                labelKleinKleinDesc.textContent = mplT("使用 Nunchaku 原生 LoRA API（update_lora_params）加载 tonera FLUX.2-klein-9B-Nunchaku 专用 LoRA");
                 labelKleinKleinDesc.style.cssText = "color: #888; font-size: 11px; margin-top: 2px;";
                 labelKleinKlein.appendChild(labelKleinKleinTitle);
                 labelKleinKlein.appendChild(labelKleinKleinDesc);
@@ -19919,7 +20750,7 @@ app.registerExtension({
                 sdnqSection.style.cssText = "display: flex; flex-direction: column; gap: 12px;";
 
                 const sdnqTitle = document.createElement("div");
-                sdnqTitle.textContent = "SDNQ LoRA 模式";
+                sdnqTitle.textContent = mplT("SDNQ LoRA 模式");
                 sdnqTitle.style.cssText = `
                     font-size: 14px;
                     font-weight: 600;
@@ -19928,7 +20759,7 @@ app.registerExtension({
                 `;
 
                 const sdnqDesc = document.createElement("div");
-                sdnqDesc.textContent = "选择 SDNQ 量化模型（DiffusionPipeline）的 LoRA 加载方式";
+                sdnqDesc.textContent = mplT("选择 SDNQ 量化模型（DiffusionPipeline）的 LoRA 加载方式");
                 sdnqDesc.style.cssText = `
                     font-size: 12px;
                     color: #aaa;
@@ -19952,10 +20783,10 @@ app.registerExtension({
                 const labelSdnqSdnq = document.createElement("div");
                 labelSdnqSdnq.style.cssText = "flex: 1;";
                 const labelSdnqSdnqTitle = document.createElement("div");
-                labelSdnqSdnqTitle.textContent = "SDNQ 模式";
+                labelSdnqSdnqTitle.textContent = mplT("SDNQ 模式");
                 labelSdnqSdnqTitle.style.cssText = "color: #eee; font-size: 13px; font-weight: 500;";
                 const labelSdnqSdnqDesc = document.createElement("div");
-                labelSdnqSdnqDesc.textContent = "使用 diffusers PEFT adapter 系统加载 LoRA，支持多个 LoRA 并行应用，适用于 SDNQ 量化模型（DiffusionPipeline）";
+                labelSdnqSdnqDesc.textContent = mplT("使用 diffusers PEFT adapter 系统加载 LoRA，支持多个 LoRA 并行应用，适用于 SDNQ 量化模型（DiffusionPipeline）");
                 labelSdnqSdnqDesc.style.cssText = "color: #888; font-size: 11px; margin-top: 2px;";
                 labelSdnqSdnq.appendChild(labelSdnqSdnqTitle);
                 labelSdnqSdnq.appendChild(labelSdnqSdnqDesc);
@@ -20011,10 +20842,10 @@ app.registerExtension({
                 layoutContainer.style.cssText = "display: flex; flex-direction: column; gap: 18px;";
 
                 const layoutTitle = document.createElement("div");
-                layoutTitle.textContent = "权重控件样式";
+                layoutTitle.textContent = mplT("权重控件样式");
                 layoutTitle.style.cssText = "font-size: 14px; font-weight: 600; color: #fff; margin-bottom: 4px;";
                 const layoutDesc = document.createElement("div");
-                layoutDesc.textContent = "选择 LoRA 列表中权重调节控件的样式。滑条模式下可直接拖动调整权重，数值仍可点击编辑。";
+                layoutDesc.textContent = mplT("选择 LoRA 列表中权重调节控件的样式。滑条模式下可直接拖动调整权重，数值仍可点击编辑。");
                 layoutDesc.style.cssText = "font-size: 12px; color: #aaa; margin-bottom: 12px; line-height: 1.5;";
 
                 const styleSection = document.createElement("div");
@@ -20044,8 +20875,8 @@ app.registerExtension({
                     return { wrap, radio };
                 };
 
-                const styleArrows = buildStyleOption("arrows", "箭头按钮", "左右两个箭头按钮，每次点击 ±0.01；中间数字可点击直接输入。");
-                const styleSlider = buildStyleOption("slider", "滑条（默认）", "水平滑条拖动调整权重；右侧显示当前数值，数值仍可点击编辑。");
+                const styleArrows = buildStyleOption("arrows", mplT("箭头按钮"), mplT("左右两个箭头按钮，每次点击 ±0.01；中间数字可点击直接输入。"));
+                const styleSlider = buildStyleOption("slider", mplT("滑条（默认）"), mplT("水平滑条拖动调整权重；右侧显示当前数值，数值仍可点击编辑。"));
                 styleSection.appendChild(styleArrows.wrap);
                 styleSection.appendChild(styleSlider.wrap);
 
@@ -20053,7 +20884,7 @@ app.registerExtension({
                 sliderParamsSection.style.cssText = "display: none; flex-direction: column; gap: 10px; padding: 14px; background: #1b1d24; border-radius: 10px; border: 1px solid #2c2f3a;";
 
                 const sliderParamsTitle = document.createElement("div");
-                sliderParamsTitle.textContent = "▸ 滑条参数";
+                sliderParamsTitle.textContent = mplT("▸ 滑条参数");
                 sliderParamsTitle.style.cssText = "color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; user-select: none;";
                 sliderParamsSection.appendChild(sliderParamsTitle);
 
@@ -20065,7 +20896,7 @@ app.registerExtension({
                 sliderParamsTitle.onclick = () => {
                     sliderParamsOpen = !sliderParamsOpen;
                     sliderParamsBody.style.display = sliderParamsOpen ? "grid" : "none";
-                    sliderParamsTitle.textContent = (sliderParamsOpen ? "▾ " : "▸ ") + "滑条参数";
+                    sliderParamsTitle.textContent = (sliderParamsOpen ? "▾ " : "▸ ") + mplT("滑条参数");
                 };
 
                 const buildNumberRow = (labelText, key, min, max, step) => {
@@ -20086,10 +20917,10 @@ app.registerExtension({
                     return { row, input };
                 };
 
-                const stepRow = buildNumberRow("步长", "sliderStep", 0.01, 1, 0.01);
-                const minRow = buildNumberRow("最小值", "sliderMin", -10, 0, 0.1);
-                const maxRow = buildNumberRow("最大值", "sliderMax", 0, 10, 0.1);
-                const widthRow = buildNumberRow("滑条宽度(px)", "sliderWidth", 60, 300, 5);
+                const stepRow = buildNumberRow(mplT("步长"), "sliderStep", 0.01, 1, 0.01);
+                const minRow = buildNumberRow(mplT("最小值"), "sliderMin", -10, 0, 0.1);
+                const maxRow = buildNumberRow(mplT("最大值"), "sliderMax", 0, 10, 0.1);
+                const widthRow = buildNumberRow(mplT("滑条宽度(px)"), "sliderWidth", 60, 300, 5);
                 sliderParamsBody.appendChild(stepRow.row);
                 sliderParamsBody.appendChild(minRow.row);
                 sliderParamsBody.appendChild(maxRow.row);
@@ -20109,10 +20940,10 @@ app.registerExtension({
                     row.appendChild(lab);
                     return { row, cb };
                 };
-                const showValueRow = buildCheckboxRow("滑条旁显示当前数值", "showWeightValue");
-                const snapRow = buildCheckboxRow("拖动时吸附 0（±0.02 范围内）", "snapToZero");
-                const hideClipRow = buildCheckboxRow("隐藏 CLIP 权重列", "hideClip", true);
-                const hideRecWeightRow = buildCheckboxRow("隐藏推荐权重列", "hideRecWeight", false);   // 本机补丁：默认显示
+                const showValueRow = buildCheckboxRow(mplT("滑条旁显示当前数值"), "showWeightValue");
+                const snapRow = buildCheckboxRow(mplT("拖动时吸附 0（±0.02 范围内）"), "snapToZero");
+                const hideClipRow = buildCheckboxRow(mplT("隐藏 CLIP 权重列"), "hideClip", true);
+                const hideRecWeightRow = buildCheckboxRow(mplT("隐藏推荐权重列"), "hideRecWeight", false);   // 本机补丁：默认显示
                 sliderParamsBody.appendChild(showValueRow.row);
                 sliderParamsBody.appendChild(snapRow.row);
 
@@ -20123,7 +20954,7 @@ app.registerExtension({
                 const displaySection = document.createElement("div");
                 displaySection.style.cssText = "display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #1b1d24; border-radius: 10px; border: 1px solid #2c2f3a;";
                 const displayTitle = document.createElement("div");
-                displayTitle.textContent = "列表显示";
+                displayTitle.textContent = mplT("列表显示");
                 displayTitle.style.cssText = "color: #fff; font-size: 13px; font-weight: 500;";
                 displaySection.appendChild(displayTitle);
                 displaySection.appendChild(hideClipRow.row);
@@ -20160,10 +20991,10 @@ app.registerExtension({
                 const dataContainer = document.createElement("div");
                 dataContainer.style.cssText = "display: flex; flex-direction: column; gap: 14px;";
                 const dataTitle = document.createElement("div");
-                dataTitle.textContent = "预设与收藏备份";
+                dataTitle.textContent = mplT("预设与收藏备份");
                 dataTitle.style.cssText = "font-size: 14px; font-weight: 600; color: #fff;";
                 const dataDesc = document.createElement("div");
-                dataDesc.textContent = "导出会把所有预设、分类、排序和收藏夹保存为一个 JSON 文件；导入会用文件内容覆盖当前预设与收藏，导入前会自动下载当前数据备份。";
+                dataDesc.textContent = mplT("导出会把所有预设、分类、排序和收藏夹保存为一个 JSON 文件；导入会用文件内容覆盖当前预设与收藏，导入前会自动下载当前数据备份。");
                 dataDesc.style.cssText = "font-size: 12px; color: #aaa; line-height: 1.6;";
                 const dataStatus = document.createElement("div");
                 dataStatus.style.cssText = "font-size: 12px; color: #8fd6bd; min-height: 18px;";
@@ -20190,8 +21021,8 @@ app.registerExtension({
                         mplNormalizeSidebarImport(payload);
                         await mplLoadSidebar(true);
                         mplDownloadJson(`ma-loader-backup-before-import-${stamp()}.json`, mplBuildSidebarBackup());
-                        if (!(await mplConfirm("导入会覆盖当前所有预设与收藏。当前数据已自动下载为备份文件，继续导入吗？", { okText: "继续导入" }))) {
-                            dataStatus.textContent = "已取消导入";
+                        if (!(await mplConfirm(mplT("导入会覆盖当前所有预设与收藏。当前数据已自动下载为备份文件，继续导入吗？"), { okText: mplT("继续导入") }))) {
+                            dataStatus.textContent = mplT("已取消导入");
                             return;
                         }
                         const count = await mplImportSidebarBackup(payload);
@@ -20199,26 +21030,26 @@ app.registerExtension({
                         dataStatus.textContent = msg;
                         void mplAlert(msg);
                     } catch (e) {
-                        const msg = "导入失败：" + ((e && e.message) || e);
+                        const msg = mplT("导入失败：") + ((e && e.message) || e);
                         dataStatus.textContent = msg;
                         void mplAlert(msg);
                     } finally {
                         fileInput.value = "";
                     }
                 };
-                dataButtons.appendChild(mkDataBtn("导出预设和收藏", true, async () => {
+                dataButtons.appendChild(mkDataBtn(mplT("导出预设和收藏"), true, async () => {
                     try {
                         await mplLoadSidebar(true);
                         const data = mplBuildSidebarBackup();
                         mplDownloadJson(`ma-loader-presets-favorites-${stamp()}.json`, data);
-                        dataStatus.textContent = `已导出 ${Object.keys(data.presets).length} 个预设、${data.favorites.length} 个收藏夹`;
+                        dataStatus.textContent = mplTF`已导出 ${Object.keys(data.presets).length} 个预设、${data.favorites.length} 个收藏夹`;
                     } catch (e) {
-                        const msg = "导出失败：" + ((e && e.message) || e);
+                        const msg = mplT("导出失败：") + ((e && e.message) || e);
                         dataStatus.textContent = msg;
                         void mplAlert(msg);
                     }
                 }));
-                dataButtons.appendChild(mkDataBtn("导入预设和收藏", false, () => fileInput.click()));
+                dataButtons.appendChild(mkDataBtn(mplT("导入预设和收藏"), false, () => fileInput.click()));
                 dataContainer.append(dataTitle, dataDesc, dataStatus, dataButtons, fileInput);
                 dataTabContent.appendChild(dataContainer);
 
@@ -20251,7 +21082,7 @@ app.registerExtension({
 
                 // 确定按钮
                 const confirmBtn = document.createElement("button");
-                confirmBtn.textContent = "确定";
+                confirmBtn.textContent = mplT("确定");
                 confirmBtn.style.cssText = "padding:8px 20px;background:#4CAF50;border:none;color:#fff;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;";
                 confirmBtn.onclick = () => {
                     const isAdaptiveSelected = radioAdaptive.checked;
@@ -20319,7 +21150,7 @@ app.registerExtension({
 
                 // 取消按钮
                 const cancelBtn = document.createElement("button");
-                cancelBtn.textContent = "取消";
+                cancelBtn.textContent = mplT("取消");
                 cancelBtn.style.cssText = "padding:8px 18px;background:#2a2d38;border:1px solid #3a3f4d;color:#cfd3de;border-radius:7px;cursor:pointer;font-size:13px;";
                 cancelBtn.onclick = () => document.body.removeChild(overlay);
 
@@ -20383,7 +21214,7 @@ app.registerExtension({
                 `;
                 
                 const title = document.createElement("div");
-                title.textContent = "LoRA预设";
+                title.textContent = mplT("LoRA预设");
                 title.style.cssText = `
                     font-size: 16px;
                     font-weight: bold;
@@ -20396,7 +21227,7 @@ app.registerExtension({
                 
                 // 刷新按钮
                 const refreshBtn = document.createElement("button");
-                refreshBtn.textContent = "刷新";
+                refreshBtn.textContent = mplT("刷新");
                 refreshBtn.style.cssText = `
                     padding: 6px 12px;
                     background: #444;
@@ -20455,7 +21286,7 @@ app.registerExtension({
                         
                         if (!keys.length) {
                             const emptyMsg = document.createElement("div");
-                            emptyMsg.textContent = "暂无预设";
+                            emptyMsg.textContent = mplT("暂无预设");
                             emptyMsg.style.cssText = `
                                 text-align: center;
                                 color: #888;
@@ -20502,7 +21333,7 @@ app.registerExtension({
                             info.style.cssText = "flex: 1;";
                             
                             const nameText = document.createElement("div");
-                            nameText.textContent = `${presetName} (${loraCount}个LoRA)`;
+                            nameText.textContent = mplTF`${presetName} (${loraCount}个LoRA)`;
                             nameText.style.cssText = `
                                 color: #eee;
                                 font-size: 14px;
@@ -20517,7 +21348,7 @@ app.registerExtension({
                             
                             // 发送到节点按钮
                             const sendBtn = document.createElement("button");
-                            sendBtn.textContent = "发送到节点";
+                            sendBtn.textContent = mplT("发送到节点");
                             sendBtn.style.cssText = `
                                 padding: 6px 12px;
                                 background: #4CAF50;
@@ -20540,7 +21371,7 @@ app.registerExtension({
                             
                             // 删除按钮
                             const deleteBtn = document.createElement("button");
-                            deleteBtn.textContent = "删除";
+                            deleteBtn.textContent = mplT("删除");
                             deleteBtn.style.cssText = `
                                 padding: 6px 12px;
                                 background: #f44336;
@@ -20553,7 +21384,7 @@ app.registerExtension({
                             deleteBtn.onmouseenter = () => deleteBtn.style.background = "#f55";
                             deleteBtn.onmouseleave = () => deleteBtn.style.background = "#f44336";
                             deleteBtn.onclick = async () => {
-                                if (await mplConfirm(`确定要删除预设 "${presetName}" 吗？`, { danger: true, okText: "删除" })) {
+                                if (await mplConfirm(mplTF`确定要删除预设 "${presetName}" 吗？`, { danger: true, okText: mplT("删除") })) {
                                     try {
                                         await api.fetchApi("/malora/lora/delete_preset", {
                                             method: "POST",
@@ -20563,7 +21394,7 @@ app.registerExtension({
                                         // 重新加载列表
                                         await loadPresets();
                                     } catch (e) {
-                                        void mplAlert("删除失败: " + e);
+                                        void mplAlert(mplT("删除失败: ") + e);
                                     }
                                 }
                             };
@@ -20578,7 +21409,7 @@ app.registerExtension({
                         });
                     } catch (e) {
                         const errorMsg = document.createElement("div");
-                        errorMsg.textContent = "加载预设失败: " + e;
+                        errorMsg.textContent = mplT("加载预设失败: ") + e;
                         errorMsg.style.cssText = `
                             text-align: center;
                             color: #f44336;
@@ -20639,9 +21470,9 @@ app.registerExtension({
 
         }
     },
-    // 注入「lora串输出已连接」：根据 prompt 中是否有其他【加载器】引用本节点的 lora串输出 判定链末端
+    // 注入「lora_chain_connected」：根据 prompt 中是否有其他【加载器】引用本节点的 lora_chain 输出 判定链末端
     init(app) {
-        const LORA_OUTPUT_INDEX = 2; // RETURN_NAMES: model, 触发词输出, lora串输出
+        const LORA_OUTPUT_INDEX = 2; // RETURN_NAMES: model, trigger_words, lora_chain, clip
         const MODEL_OUTPUT_INDEX = 0;
         // 只有真正会接手加载的下游节点才算「链继续」。调试/预览节点（PreviewAny 等）也吃
         // MAGIC_LORA_CHAIN，但不会加载，若把它们算成下游，本节点就会静默不加载。
@@ -20665,7 +21496,7 @@ app.registerExtension({
                         else if (val[1] === MODEL_OUTPUT_INDEX) entry.model.add(String(nodeId));
                     }
                 }
-                // 注入「lora串输出已连接」（链末端判定）
+                // 注入「lora_chain_connected」（链末端判定）
                 for (const nodeId of Object.keys(output)) {
                     const node = output[nodeId];
                     if (!node || node.class_type !== NODE_NAME) continue;
@@ -20677,7 +21508,7 @@ app.registerExtension({
                         if (entry.model.has(consumerId)) return true;
                         return !!consumer && CHAIN_LOADER_TYPES.has(consumer.class_type);
                     });
-                    node.inputs["lora串输出已连接"] = continues;
+                    node.inputs["lora_chain_connected"] = continues;
                 }
             }
             return originalQueuePrompt.apply(api, [index, prompt, ...args]);
@@ -20749,3 +21580,27 @@ html.mpl-zoom-hidden .mpl-embedded-container { display: none !important; }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mplZoomHideBoot, { once: true });
     else mplZoomHideBoot();
 }
+
+// 旧工作流兼容：lyw Style Filter 的旧输入端口名「触发词」→ trigger_words（slot 位置不变）
+app.registerExtension({
+    name: "MA.Power.Lora.StyleFilterLegacyPorts",
+    beforeRegisterNodeDef(nodeType, nodeData, app) {
+        if (nodeData.name !== "MALLMStyleFilter") return;
+        const origOnConfigure = nodeType.prototype.onConfigure;
+        nodeType.prototype.onConfigure = function () {
+            const r = origOnConfigure ? origOnConfigure.apply(this, arguments) : undefined;
+            const repair = () => {
+                (this.inputs || []).forEach((inp) => {
+                    if (!inp) return;
+                    if (inp.name === "触发词") {
+                        inp.name = "trigger_words";
+                        if (!inp.label || inp.label === "触发词") inp.label = "trigger_words";
+                    }
+                });
+            };
+            repair();
+            setTimeout(repair, 0);
+            return r;
+        };
+    },
+});

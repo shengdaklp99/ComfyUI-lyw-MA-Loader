@@ -1,3 +1,74 @@
+## 长期开发与评审规范（非版本记录，后续更新默认遵守）
+
+整理自 `Comfy-Org/ComfyUI-Manager` PR #3542 评审意见（2026-11-19，ltdrdata）：
+
+### 1. 文件与路径安全
+- 涉及文件名、路径片段的接口（预设保存/删除/重命名等），**先做字符串层校验，再碰文件系统**。
+- 只接受纯文件名：拒绝 `/`、`\`、`..`、盘符前缀（`C:`）、NUL、绝对路径；再检查 realpath 后仍位于目标目录内。
+- 不得只靠黑名单子串判断路径；校验必须在 `exists`/`isfile`/写删之前完成。
+- 读写 `preview_url`、`model_path` 等来自节点/sidecar 的路径时，先拒绝 UNC（`\\host`、`//host`）、盘符相对路径和含 NUL 的值，避免 Windows 上触发 SMB 凭据连接。
+- `preview_url` 只接受指向 LoRA 自己目录（或允许的 LoRA 目录）内的相对图片路径；写入 sidecar 时保存相对路径，不保存绝对路径。
+- `model_path` 保留必要的本地绝对路径兼容性，但拒绝网络共享与盘符相对路径。
+
+### 2. 节点定义与端口命名
+- 节点显示名、输入输出名、tooltip、`DESCRIPTION`、`RETURN_NAMES`、`OUTPUT_TOOLTIPS`、路由返回消息统一用英文。
+- 中文显示走 `locales/<lang>/nodeDefs.json`，不要写死在 Python 定义里；zh locale 只改显示名，不改接口键名。
+- 端口改名必须同时做旧工作流兼容迁移，保持 slot 位置和连线：
+  - `lora串接受` → `lora_chain_in`
+  - `触发词输出` → `trigger_words`
+  - `lora串输出` → `lora_chain`
+  - `lyw Style Filter` 旧输入 `触发词` → `trigger_words`
+
+### 3. 界面语言
+- 面板文案跟随 ComfyUI 的 `Comfy.Locale` 设置，不再依据 `navigator.language`；可用 `localStorage.MPL_LANG` 调试覆盖。
+- 默认英文；中文通过词典保留。翻译时不要误伤内部数据键、对象 key、节点 kind 值、预设名、后端参数值和请求载荷。
+- 比较/判断逻辑中的文案包装需确保中英文两条路径一致（例如分类 tab 的「全部」计数键）。
+- 模板字符串翻译要保证占位符数量和顺序一致。
+
+### 4. 修改后自查
+- Python：`py_compile` 所有改动文件。
+- JS：`node --check web/ma_power_lora.js`。
+- JSON：校验 `locales/en|zh/nodeDefs.json` 可解析。
+- 重启 ComfyUI 确认插件加载成功，`/object_info` 中节点名与输入输出名正确。
+- 提交含 `..\`、盘符、UNC 的测试输入，确认被拒绝且未产生越界文件。
+- 扫描 `json_response` 无残留中文；前端词典无空译文、无占位符数量不匹配。
+
+### 5. 发布纪律
+- 未收到明确“发布”指令前，只改本地，不自行升版本、commit、push 或 publish。
+- 发布必须带 `--changelog`，并在发布后立即更新 README/README.en/CHANGELOG 的未发布标记后 push。
+
+---
+
+## 1.0.28（未发布）：PR #3542 评审修复——路径安全、英文节点定义与界面本地化
+
+> 基座仍是官方 1.0.23。本次改动：后端 `nodes/ma_power_lora.py`、`nodes/llm_style_filter.py`、`core/lm_sidecar.py`、`__init__.py`、`locales/en|zh/nodeDefs.json`；前端 `web/ma_power_lora.js`、`web/ma_path_relink.js`；文档 README / README.en / CHANGELOG。**改后端需重启 ComfyUI**；前端同时 Ctrl+F5。
+
+### 一、路径与文件安全加固
+
+- 预设 `save_preset` / `delete_preset` / `rename_preset` 的预设名统一按纯文件名校验（拒绝 `/`、`\`、`..`、盘符前缀、NUL、绝对路径），并用 realpath 确认结果仍在预设目录内；校验先于 `exists` 检查与写删操作。
+- `core/lm_sidecar.py`：`preview_url` 只接受位于 LoRA 自己目录（或其所属 LoRA 目录）内的相对图片路径，先做字符串校验再做 realpath 包含校验；写入 sidecar 时也只写相对路径。
+- 预设名、sidecar 预览路径、style filter 的 `model_path` 在首次访问文件系统前拒绝网络共享路径（`\\host`、`//host`）、盘符相对路径和含 NUL 的值，避免 Windows 触发 SMB 凭据连接。
+- `llm_style_filter` 的 `model_path` 仍允许本地绝对路径以保持功能，但拒绝网络共享与盘符相对路径。
+
+### 二、英文节点定义与界面本地化
+
+- 节点显示名、输入输出名、tooltip、`DESCRIPTION`、`RETURN_NAMES`、`OUTPUT_TOOLTIPS` 和路由返回消息统一改为英文。
+- 新增/完善 `locales/en/nodeDefs.json` 与 `locales/zh/nodeDefs.json`；中文界面仍显示中文节点名、端口名与提示（zh 下 `lora_chain_in` 显示为「lora串接受」、`trigger_words` 显示为「触发词」）。
+- 面板 UI 文案补全英文词典；语言改为跟随 ComfyUI 的 `Comfy.Locale` 设置，不再使用浏览器 `navigator.language`（保留 `localStorage.MPL_LANG` 调试覆盖）。
+- 旧工作流兼容迁移：`lora串接受` → `lora_chain_in`、`触发词输出` → `trigger_words`、`lora串输出` → `lora_chain`，以及 `lyw Style Filter` 的旧输入 `触发词` → `trigger_words`，端口位置与连线保持不变。
+
+### 三、界面调整
+
+- LoRA 路径重匹配的磁铁图标始终保持与顶部一致的灰蓝色，不再因存在缺失项变成黄色/琥珀色；缺失数量保留在悬停提示中。
+
+### 四、验证
+
+- `py_compile`、`node --check`、locale JSON 解析检查全部通过。
+- 重启 ComfyUI 加载成功，`/object_info` 中新的节点显示名、输入输出名正确，前端新脚本已生效。
+- 提交 `..\evil_probe` 到预设保存/重命名接口被拒绝，预设目录无变化且未产生越界文件。
+
+---
+
 ## 1.0.27（已发布）：LoRA 路径重匹配、写接口同源校验、删除进回收站
 
 > 基座仍是官方 1.0.23。本次动到后端：`nodes/ma_power_lora.py`、`image_gallery.py`，另有前端 `web/ma_path_relink.js`（新增）、`web/ma_power_lora.js`（改）。**改后端必须重启 ComfyUI**；前端同时 Ctrl+F5。

@@ -72,12 +72,12 @@ def _write_guard(request):
     """写/删类路由的共用闸门：返回错误响应表示拒绝，返回 None 表示放行。"""
     if not _origin_allowed(request):
         print("⛔ [MA Loader] 拒绝跨站写请求:", request.headers.get("Origin") or request.headers.get("Referer"))
-        return web.json_response({"status": "error", "message": "拒绝跨站请求"}, status=403)
+        return web.json_response({"status": "error", "message": "Cross-site request rejected"}, status=403)
     ctype = (request.headers.get("Content-Type") or "").split(";")[0].strip().lower()
     # 本插件自己只用 JSON 和原始图片字节；text/plain 正是绕过预检的常用伪装，直接拒
     if ctype and not (ctype == "application/json" or ctype == "application/octet-stream"
                       or ctype.startswith("image/")):
-        return web.json_response({"status": "error", "message": "不支持的请求类型"}, status=415)
+        return web.json_response({"status": "error", "message": "Unsupported request type"}, status=415)
     return None
 
 
@@ -96,6 +96,65 @@ def _trash(path):
     os.remove(path)
     return "remove"
 
+
+# ── 路径输入校验 ───────────────────────────────────────────────
+# 来自请求体 / sidecar 的路径片段先过字符串检查，再碰文件系统：
+# Windows 上 "\\\\host\\share"、"//host/share" 会让系统带着当前账号凭据去连远端；
+# 盘符相对路径（"C:foo"）、"../" 和以 / 或 \ 开头的值会跳出目标目录。
+def _has_remote_or_drive_prefix(value):
+    s = str(value or "").strip()
+    if "\x00" in s:
+        return True
+    if s.startswith(("\\\\", "//", "\\", "/")):
+        return True
+    if len(s) >= 2 and s[1] == ":":
+        return True
+    return False
+
+
+def _plain_file_name(value, *, allow_leading_underscore=False):
+    """是单个纯文件名（不含路径分隔符、盘符、父级引用）时返回去空白后的名字，否则 None。"""
+    name = str(value or "").strip()
+    if not name or name in (".", ".."):
+        return None
+    if "\x00" in name or "/" in name or "\\" in name or ".." in name:
+        return None
+    if len(name) >= 2 and name[1] == ":":
+        return None
+    if not allow_leading_underscore and name.startswith("_"):
+        return None
+    return name
+
+
+def _path_inside(path, root):
+    """realpath 后判断 path 是否仍位于 root 之内（大小写不敏感比较，兼容 Windows）。"""
+    try:
+        real = os.path.normcase(os.path.realpath(path))
+        base = os.path.normcase(os.path.realpath(root))
+        return os.path.commonpath([real, base]) == base
+    except (ValueError, OSError):
+        return False
+
+
+def _preset_file_path(preset_name):
+    """预设名 → <preset_dir>/<name>.json；名字不是安全的纯文件名或结果逃出预设目录时返回 None。"""
+    name = _plain_file_name(preset_name)
+    if not name:
+        return None
+    base = get_preset_dir()
+    target = os.path.join(base, name + ".json")
+    if not _path_inside(target, base):
+        return None
+    # 必须直接落在预设目录下（不允许借名字落进子目录）
+    try:
+        if os.path.normcase(os.path.dirname(os.path.realpath(target))) != os.path.normcase(os.path.realpath(base)):
+            return None
+    except OSError:
+        return None
+    return target
+
+
+# 删除一律先进回收站：send2trash 不可用时才退回真正删除
 try:
     import cv2
     CV2_AVAILABLE = True
@@ -319,6 +378,12 @@ def _lm_push_preview(lora_path, preview_path):
         return False
 
 
+def _is_network_path(value):
+    """网络共享路径（\\\\host\\share 或 //host/share）与含 NUL 的串：碰文件系统前先拒掉。"""
+    s = str(value or "").strip()
+    return (not s) or ("\x00" in s) or s.startswith(("\\\\", "//"))
+
+
 def _lm_preview_usable(url):
     """LM 库里的 preview_url 是否指向一个能显示的文件。"""
     url = str(url or "").strip()
@@ -326,6 +391,8 @@ def _lm_preview_usable(url):
         return False
     if url.lower().startswith(("http://", "https://")):
         return True
+    if _is_network_path(url):
+        return False
     return os.path.isfile(url.replace("/", os.sep))
 
 
@@ -346,6 +413,8 @@ def _lm_preview_local(url):
     这种情况按「还缺封面」处理，换成真实落盘的本地图。"""
     url = str(url or "").strip()
     if not url or url.lower().startswith(("http://", "https://")):
+        return False
+    if _is_network_path(url):
         return False
     return os.path.isfile(url.replace("/", os.sep))
 
@@ -400,7 +469,12 @@ def _set_sidecar_preview(model_path, preview_path):
             meta = json.load(f)
         if not isinstance(meta, dict):
             return False
-        meta["preview_url"] = (preview_path or "").replace("\\", "/")
+        # 写相对 LoRA 目录的路径：lm_sidecar.preview_path 现在只接受相对图片路径
+        rel = lm_sidecar.relative_preview_for_sidecar(model_path, preview_path)
+        if not rel:
+            print(f"⚠️ [MA Loader] 预览图不在 LoRA 目录内，未写入 sidecar preview_url: {model_path}")
+            return False
+        meta["preview_url"] = rel
         tmp = sidecar + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
@@ -667,11 +741,11 @@ def _parse_lora_chain(chain_in):
             chain_in = json.loads(chain_in)
         except (json.JSONDecodeError, TypeError):
             raise RuntimeError(
-                "lora串接受 收到了无效数据，请确保连接自「强力 LoRA 加载器」的 lora串输出，不要接入其他文本或节点。"
+                "lora_chain_in received invalid data. Connect it to the lora_chain output of an upstream loader and nothing else."
             )
     if not isinstance(chain_in, dict) or chain_in.get(MAGIC_LORA_CHAIN_KEY) is not True:
         raise RuntimeError(
-            "lora串接受 收到了非 LoRA 串格式的数据，请确保连接自「强力 LoRA 加载器」的 lora串输出。"
+            "lora_chain_in did not receive a LoRA chain. Connect it to the lora_chain output of an upstream loader."
         )
     loras = chain_in.get("loras")
     if not isinstance(loras, list):
@@ -809,12 +883,13 @@ class MAPowerLoraLoader:
     def INPUT_TYPES(s):
         return {
             "required": {
-                "lora_stack": ("STRING", {"default": "[]", "multiline": False}),
+                "lora_stack": ("STRING", {"default": "[]", "multiline": False,
+                                          "tooltip": "Serialized LoRA list managed by the node UI. Do not edit manually."}),
             },
             "optional": {
-                "model": ("MODEL",),
-                "clip": ("CLIP",),
-                "lora串接受": ("MAGIC_LORA_CHAIN",),
+                "model": ("MODEL", {"tooltip": "Model to patch with LoRAs."}),
+                "clip": ("CLIP", {"tooltip": "Optional CLIP to patch with the matching LoRA weights."}),
+                "lora_chain_in": ("MAGIC_LORA_CHAIN", {"tooltip": "LoRA chain from an upstream loader; only the terminal loader applies LoRAs."}),
             },
             "hidden": {
                 # int8_mode 仅为向后兼容旧工作流的 widgets_values 索引占位，节点完全忽略其值。
@@ -824,14 +899,14 @@ class MAPowerLoraLoader:
                 "klein_mode": ("STRING", {"default": "auto"}),
                 "adaptive_mode": ("BOOLEAN", {"default": False}),  # 自适应模式：自动检测模型类型选择合适模式
                 "anima_mode": ("STRING", {"default": "none"}),  # 已废弃：仅为向后兼容旧工作流保留占位，节点忽略其值（Anima 2.9B 现由官方标准 LoRA 加载路径直接支持）
-                "lora串输出已连接": ("BOOLEAN", {"default": True}),  # 由前端根据图连接注入：未连接=链末端
+                "lora_chain_connected": ("BOOLEAN", {"default": True}),  # 由前端根据图连接注入：未连接=链末端
                 "unique_id": "UNIQUE_ID",  # 仅用于日志/链末端自检：同图有多个加载器时可分辨是谁
                 "prompt": "PROMPT",  # 用于后端自检链末端，不依赖前端注入
             }
         }
 
     RETURN_TYPES = ("MODEL", "STRING", "MAGIC_LORA_CHAIN", "CLIP")
-    RETURN_NAMES = ("model", "触发词输出", "lora串输出", "clip")
+    RETURN_NAMES = ("model", "trigger_words", "lora_chain", "clip")
     FUNCTION = "apply_loras"
     CATEGORY = "✨ Magic Assistant"
 
@@ -1017,7 +1092,7 @@ class MAPowerLoraLoader:
             debug_kwargs = {
                 k: v
                 for k, v in kwargs.items()
-                if any(x in k for x in ["adaptive", "mode", "klein", "sdnq", "lora串"])
+                if any(x in k for x in ["adaptive", "mode", "klein", "sdnq", "chain"])
             }
             if debug_kwargs:
                 print(f"[DEBUG] kwargs 中的相关字段: {debug_kwargs}", flush=True)
@@ -1036,16 +1111,16 @@ class MAPowerLoraLoader:
         # 自检不可用时才回退到前端注入的字段（未注入时默认 True＝非末端，避免误加载）。
         derived_chain_end = _chain_continues_to_loader(kwargs.get("prompt"), node_id)
         if derived_chain_end is None:
-            lora_output_connected = kwargs.get("lora串输出已连接", True)
+            lora_output_connected = kwargs.get("lora_chain_connected", True)
             chain_end = not lora_output_connected
         else:
             chain_end = not derived_chain_end
-            frontend_flag = kwargs.get("lora串输出已连接", None)
+            frontend_flag = kwargs.get("lora_chain_connected", None)
             if frontend_flag is not None and bool(frontend_flag) == bool(chain_end):
-                print(f"⚠️ [MagicPowerLora] {node_tag}链末端判定与前端注入不一致（后端按图判定 chain_end={chain_end}），已采用后端结果")
+                print(f"⚠️ [MagicPowerLora] {node_tag}chain-end check disagreed with the frontend flag (backend chain_end={chain_end}); using the backend result")
 
-        # ---------- 解析 lora串接受（MAGIC_LORA_CHAIN 类型，由 ComfyUI 自动传递）----------
-        lora_chain_in = kwargs.get("lora串接受", None)
+        # ---------- 解析 lora_chain_in（MAGIC_LORA_CHAIN 类型，由 ComfyUI 自动传递）----------
+        lora_chain_in = kwargs.get("lora_chain_in", None)
         try:
             received_list = _parse_lora_chain(lora_chain_in)
         except RuntimeError as e:
@@ -1077,7 +1152,7 @@ class MAPowerLoraLoader:
 
         # 链末端但未收到上游时提示：可能上游加载器未参与执行（依赖未进 prompt/执行列表）
         if chain_end and len(received_list) == 0:
-            print(f"💡 [MagicPowerLora] 链末端：本节点 {len(own_items)} 个 LoRA，未收到上游 lora 串。若工作流中有上游加载器将「lora串输出」接到本节点「lora串接受」，请保存工作流后执行完整图（不要只执行部分节点）。")
+            print(f"💡 [MagicPowerLora] Terminal loader: this node has {len(own_items)} LoRA(s) but received no upstream chain. If an upstream loader's lora_chain output is wired to this node's lora_chain_in input, save the workflow and run the full graph (not a partial execution).")
 
         # ---------- 非链末端：只传出 lora 串，不加载；不要求 model ----------
         if not chain_end:
@@ -1087,7 +1162,7 @@ class MAPowerLoraLoader:
 
         # ---------- 链末端：必须连接 model ----------
         if model is None:
-            raise RuntimeError("链末端节点（未将 lora串输出 接到其他加载器的节点）必须连接 model。")
+            raise RuntimeError("The terminal loader (whose lora_chain output is not connected to another loader) must have its model input connected.")
         out_model = model
         # clip 是可选端口：没接时保持 None，加载函数会安全跳过 CLIP patch。
         out_clip = clip
@@ -1583,12 +1658,12 @@ def _metadata_field_states(paths, facts=None, local_reviews=None):
                     valid_header = (header.startswith(b"\x89PNG\r\n\x1a\n") or header.startswith(b"\xff\xd8\xff")
                                     or (header.startswith(b"RIFF") and header[8:12] == b"WEBP"))
                     if len(header) < 16 or not valid_header:
-                        raise ValueError("本地预览文件头无效或不完整，请手动修复或更新已有信息")
+                        raise ValueError("Local preview file header is invalid or incomplete; repair it manually or refresh the model info")
                 if kind == "txt":
                     with open(path, "r", encoding="utf-8-sig") as source:
                         content = source.read(1024 * 1024 + 1)
                     if not content.strip():
-                        raise ValueError("本地文件没有有效内容")
+                        raise ValueError("Local file has no valid content")
                 states[kind] = field_state("present", fact.get("checked_at"), "本地已有可用信息", **source_error)
             except FileNotFoundError:
                 states[kind] = field_state(
@@ -1778,7 +1853,7 @@ async def lora_civitai_url(request):
         data = await request.json()
         lora_name = (data or {}).get("lora_name")
         if not isinstance(lora_name, str) or not lora_name.strip():
-            return web.json_response({"ok": False, "error": "缺少 lora_name 参数"}, status=400)
+            return web.json_response({"ok": False, "error": "Missing lora_name parameter"}, status=400)
 
         def _resolve():
             full = folder_paths.get_full_path("loras", lora_name)
@@ -1948,7 +2023,7 @@ def _build_thumbnail(img_path, width):
     try:
         image = _open_preview_image(img_path)
         if image is None:
-            raise ValueError("无法识别的预览文件（图片/视频均不可解析）")
+            raise ValueError("Unrecognized preview file (neither image nor video could be parsed)")
         # 和 image_gallery.py 的 _make_thumbnail_from_source 走完全同一套：
         # exif 校正 + RGB + 等比 LANCZOS + webp q78 m4。
         # 两边产物必须逐字节一致，否则同一个 wst key 会被两种图轮流覆盖。
@@ -2133,6 +2208,8 @@ def _base_model_dirs():
 def _base_preview_path(path):
     """校验路径落在基础模型目录内，返回 realpath；否则 None。"""
     try:
+        if _is_network_path(path):
+            return None
         real = os.path.realpath(str(path or ""))
     except Exception:
         return None
@@ -2195,7 +2272,7 @@ def _base_model_entry(category, root, model_path):
     meta = _read_base_sidecar(model_path)
     preview = ""
     raw_preview = str(meta.get("preview_url") or "")
-    if raw_preview and os.path.isabs(raw_preview) and os.path.isfile(raw_preview):
+    if raw_preview and not _is_network_path(raw_preview) and os.path.isabs(raw_preview) and os.path.isfile(raw_preview):
         preview = os.path.normpath(raw_preview)
     if not preview:
         preview = _base_preview_file(model_path)
@@ -2305,9 +2382,9 @@ async def base_model_open_folder(request):
         data = {}
     path = str(data.get("path") or "").strip()
     if not path or not os.path.isfile(path):
-        return web.json_response({"status": "error", "message": "模型文件未找到"}, status=404)
+        return web.json_response({"status": "error", "message": "Model file not found"}, status=404)
     if os.path.splitext(path.lower())[1] not in _BASE_MODEL_EXTS:
-        return web.json_response({"status": "error", "message": "不是基础模型文件"}, status=400)
+        return web.json_response({"status": "error", "message": "Not a base model file"}, status=400)
     try:
         folder = os.path.dirname(path)
         if os.name == "nt":
@@ -2331,9 +2408,9 @@ async def previews_repair(request):
         payload = {}
     kind = str((payload or {}).get("kind") or "lora").lower()
     if kind not in ("lora", "base", "all"):
-        return web.json_response({"success": False, "error": "kind 只能是 lora / base / all"}, status=400)
+        return web.json_response({"success": False, "error": "kind must be one of: lora / base / all"}, status=400)
     if _PREVIEW_REPAIR.get("running"):
-        return web.json_response({"success": False, "error": "已经有补封面任务在跑", "status": dict(_PREVIEW_REPAIR)}, status=409)
+        return web.json_response({"success": False, "error": "A preview repair task is already running", "status": dict(_PREVIEW_REPAIR)}, status=409)
     def worker():
         try:
             if kind == "all":
@@ -2368,9 +2445,9 @@ async def base_model_save_notes(request):
     path = str(data.get("path") or "").strip()
     notes = str(data.get("notes") or "")
     if not path or not os.path.isfile(path):
-        return web.json_response({"success": False, "error": "模型文件未找到"}, status=404)
+        return web.json_response({"success": False, "error": "Model file not found"}, status=404)
     if not _base_preview_path(path):
-        return web.json_response({"success": False, "error": "路径不在基础模型目录内"}, status=400)
+        return web.json_response({"success": False, "error": "Path is outside the base model directories"}, status=400)
     try:
         await _run_blocking(_write_base_notes, path, notes)
     except Exception as e:
@@ -2394,25 +2471,25 @@ async def base_model_upload_preview(request):
     try:
         path = str(request.query.get("path") or "").strip()
         if not path or not os.path.isfile(path):
-            return web.json_response({"success": False, "error": "模型文件未找到"}, status=404)
+            return web.json_response({"success": False, "error": "Model file not found"}, status=404)
         if not _base_preview_path(path):
-            return web.json_response({"success": False, "error": "路径不在基础模型目录内"}, status=400)
+            return web.json_response({"success": False, "error": "Path is outside the base model directories"}, status=400)
         if os.path.splitext(path)[1].lower() not in _BASE_MODEL_EXTS:
-            return web.json_response({"success": False, "error": "不是模型文件"}, status=400)
+            return web.json_response({"success": False, "error": "Not a model file"}, status=400)
         raw = await request.read()
         if not raw:
-            return web.json_response({"success": False, "error": "图片内容为空"}, status=400)
+            return web.json_response({"success": False, "error": "Image content is empty"}, status=400)
         if len(raw) > 20 * 1024 * 1024:
-            return web.json_response({"success": False, "error": "图片不能超过 20MB"}, status=413)
+            return web.json_response({"success": False, "error": "Image must not exceed 20MB"}, status=413)
         try:
             with Image.open(io.BytesIO(raw)) as im:
                 fmt = str(im.format or "").upper()
                 im.verify()
         except Exception:
-            return web.json_response({"success": False, "error": "不是可识别的图片文件"}, status=400)
+            return web.json_response({"success": False, "error": "Unrecognized image file"}, status=400)
         ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}.get(fmt)
         if not ext:
-            return web.json_response({"success": False, "error": "仅支持 PNG / JPG / WEBP"}, status=400)
+            return web.json_response({"success": False, "error": "Only PNG / JPG / WEBP are supported"}, status=400)
 
         model_dir = os.path.dirname(path)
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -2447,7 +2524,7 @@ async def base_model_upload_preview(request):
         _BASE_LIST_CACHE["ts"] = 0.0
         return web.json_response({"success": True, "preview": final_preview.replace("\\", "/")})
     except Exception as e:
-        return web.json_response({"success": False, "error": f"上传封面失败: {e}"}, status=500)
+        return web.json_response({"success": False, "error": f"Failed to upload cover: {e}"}, status=500)
 
 
 @PromptServer.instance.routes.post("/malora/base_models/thumbs")
@@ -2798,7 +2875,7 @@ def _save_civitai_preview(img, dest_stem):
                 except Exception:
                     pass
             if image is None:
-                raise ValueError("视频预览抽帧失败")
+                raise ValueError("Failed to extract a frame from the video preview")
         image = ImageOps.exif_transpose(image).convert("RGB")
         image.save(tmp, format="WEBP", quality=85)
         os.replace(tmp, dest)
@@ -3058,7 +3135,7 @@ def _lm_sync_base_model(model_path):
     if not meta:
         return False
     preview = meta.get("preview_url") or ""
-    if not preview or not os.path.isfile(preview):
+    if not preview or _is_network_path(preview) or not os.path.isfile(preview):
         preview = _base_preview_file(model_path)
     fields = {
         "model_name": meta.get("model_name") or "",
@@ -3293,7 +3370,7 @@ async def save_lora_notes(request):
         name = str(data.get("name") or "").strip()[:512]
         note = str(data.get("note") or "")[:2000]
         if not name:
-            return web.json_response({"status": "error", "message": "缺少 LoRA 名称"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing LoRA name"}, status=400)
         notes = _load_notes()
         if note.strip():
             notes[name] = note
@@ -3338,10 +3415,10 @@ async def get_lora_info_one(request):
     try:
         name = str(request.query.get("name") or request.query.get("lora_name") or "").strip()
         if not name:
-            return web.json_response({"status": "error", "message": "缺少 name 参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing name parameter"}, status=400)
         lora_path = folder_paths.get_full_path("loras", name)
         if not lora_path or not os.path.isfile(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {name}"}, status=404)
         return web.json_response({"status": "success", "name": name, "info": _lm_info(lora_path)})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
@@ -3358,10 +3435,10 @@ async def set_recommended_weight(request):
         name = str(data.get("lora_name") or data.get("lora_filename") or "").strip()
         raw = str(data.get("text") if data.get("text") is not None else data.get("value") or "").strip()
         if not name:
-            return web.json_response({"status": "error", "message": "缺少 lora_name 参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         lora_path = folder_paths.get_full_path("loras", name)
         if not lora_path or not os.path.isfile(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {name}"}, status=404)
         if not raw:
             # 清空 = 交回自动解析（下次补全会重新爬一次）
             lm_sidecar.write(lora_path, recommended_weight_clear=True,
@@ -3414,7 +3491,7 @@ async def open_lora_folder(request):
         name = str(data.get("lora_name") or "").strip()
         path = folder_paths.get_full_path("loras", name) if name else None
         if not path or not os.path.isfile(path):
-            return web.json_response({"status": "error", "message": "LoRA 文件未找到"}, status=404)
+            return web.json_response({"status": "error", "message": "LoRA file not found"}, status=404)
         folder = os.path.dirname(path)
         if os.name == "nt":
             import subprocess
@@ -3437,8 +3514,10 @@ async def save_preset(request):
         preset_name = data.get("name")
         content = data.get("content")
         if not preset_name or not content: return web.json_response({"status": "error"})
-        
-        file_path = os.path.join(get_preset_dir(), f"{preset_name}.json")
+        file_path = _preset_file_path(preset_name)
+        if not file_path:
+            return web.json_response({"status": "error", "message": "Invalid preset name"})
+
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(content, f, indent=4, ensure_ascii=False)
         if "category" in data:
@@ -3476,19 +3555,20 @@ async def delete_preset(request):
     try:
         data = await request.json()
         preset_name = data.get("name")
-        if not preset_name: return web.json_response({"status": "error", "message": "缺少预设名称"})
+        if not preset_name: return web.json_response({"status": "error", "message": "Missing preset name"})
 
-        preset_dir = get_preset_dir()
-        file_path = os.path.join(preset_dir, f"{preset_name}.json")
+        file_path = _preset_file_path(preset_name)
+        if not file_path:
+            return web.json_response({"status": "error", "message": "Invalid preset name"})
 
         if os.path.exists(file_path):
             os.remove(file_path)
             meta = _load_preset_meta()
             meta["assignments"].pop(str(preset_name), None)
             _save_preset_meta(meta)
-            return web.json_response({"status": "success", "message": f"预设 '{preset_name}' 已删除"})
+            return web.json_response({"status": "success", "message": f"Preset '{preset_name}' deleted"})
         else:
-            return web.json_response({"status": "error", "message": "预设文件不存在"})
+            return web.json_response({"status": "error", "message": "Preset file does not exist"})
     except Exception as e: return web.json_response({"status": "error", "message": str(e)})
 
 @PromptServer.instance.routes.post("/malora/lora/rename_preset")
@@ -3501,20 +3581,18 @@ async def rename_preset(request):
         old = str(data.get("old") or "").strip()
         new = str(data.get("new") or "").strip()
         if not old or not new:
-            return web.json_response({"status": "error", "message": "缺少旧名称或新名称"})
+            return web.json_response({"status": "error", "message": "Missing old or new name"})
         if old == new:
             return web.json_response({"status": "success"})
-        invalid = ("/", "\\", "..")
-        if any(c in old for c in invalid) or any(c in new for c in invalid) or new.startswith("_") or old.startswith("_"):
-            return web.json_response({"status": "error", "message": "预设名称不能包含路径符号或以下划线开头"})
 
-        preset_dir = get_preset_dir()
-        src = os.path.join(preset_dir, f"{old}.json")
-        dst = os.path.join(preset_dir, f"{new}.json")
+        src = _preset_file_path(old)
+        dst = _preset_file_path(new)
+        if not src or not dst:
+            return web.json_response({"status": "error", "message": "Preset names must be plain file names and cannot start with an underscore"})
         if not os.path.isfile(src):
-            return web.json_response({"status": "error", "message": "原预设不存在"})
+            return web.json_response({"status": "error", "message": "Source preset does not exist"})
         if os.path.exists(dst):
-            return web.json_response({"status": "error", "message": "已存在同名预设"})
+            return web.json_response({"status": "error", "message": "A preset with that name already exists"})
 
         os.replace(src, dst)
         meta = _load_preset_meta()
@@ -4069,7 +4147,7 @@ def _civitai_json_request(url, phase, max_retries, api_delay):
                                                    response.getheader("Retry-After"))
                     data = json.loads(response.read().decode("utf-8"))
             if not isinstance(data, dict):
-                raise ValueError(f"Civitai 返回了无效的{phase}")
+                raise ValueError(f"Civitai returned an invalid {phase}")
             return data
         except urllib.error.HTTPError as e:
             retry_after = e.headers.get("Retry-After") if e.headers else None
@@ -4907,9 +4985,9 @@ def _fetch_lora_metadata(lora_name, options, save_path_mode, overwrite=True, upd
     """Per-model serialization; database transactions never enclose network requests."""
     lora_path = folder_paths.get_full_path("loras", lora_name)
     if not lora_path:
-        return {"status": "error", "message": f"LoRA文件未找到: {lora_name}", "data": {},
+        return {"status": "error", "message": f"LoRA file not found: {lora_name}", "data": {},
                 "saved": [], "unchanged": [], "unavailable": [], "failed": [], "_http_status": 404,
-                "field_states": {kind: field_state("local_error", reason="LoRA 文件未找到") for kind in _METADATA_KINDS}}
+                "field_states": {kind: field_state("local_error", reason="LoRA file not found") for kind in _METADATA_KINDS}}
     with model_lock(lora_path):
         return _fetch_lora_metadata_locked(lora_path, options, save_path_mode, overwrite, update_existing, force_refresh)
 
@@ -5254,7 +5332,7 @@ async def fetch_metadata(request):
     try:
         data = await request.json()
         if not isinstance(data, dict) or not isinstance(data.get("lora_name"), str) or not data["lora_name"].strip():
-            return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         options = data.get("options", {})
         save_path_mode = data.get("save_path_mode", "same_dir")
         # 先把 Civitai 的 DNS+TLS 预热掉，用户点完全部爬取时少一段冷启动
@@ -5265,15 +5343,15 @@ async def fetch_metadata(request):
         if (not isinstance(options, dict) or save_path_mode not in ("same_dir", "subfolder")
                 or not isinstance(overwrite, bool) or not isinstance(update_existing, bool) or not isinstance(force_refresh, bool)
                 or any(not isinstance(options.get(f"download_{kind}", True), bool) for kind in _METADATA_KINDS)):
-            return web.json_response({"status": "error", "message": "下载选项、保存位置或覆盖选项无效"}, status=400)
+            return web.json_response({"status": "error", "message": "Invalid download options, save location or overwrite option"}, status=400)
         result = await _run_blocking(_fetch_lora_metadata, data["lora_name"], options, save_path_mode, overwrite, update_existing, force_refresh)
         http_status = result.pop("_http_status", 200)
         return web.json_response(result, status=http_status)
     except (ValueError, TypeError) as e:
-        return web.json_response({"status": "error", "message": f"请求参数无效: {e}"}, status=400)
+        return web.json_response({"status": "error", "message": f"Invalid request parameters: {e}"}, status=400)
     except Exception as e:
         print(f"爬取元数据时出错: {e}")
-        return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Internal server error: {e}"}, status=500)
 
 
 def _review_lora_metadata_local(lora_names, types, reviewed=True):
@@ -5283,7 +5361,7 @@ def _review_lora_metadata_local(lora_names, types, reviewed=True):
             or not isinstance(types, list) or not types
             or any(not isinstance(kind, str) or kind not in _METADATA_KINDS for kind in types)
             or not isinstance(reviewed, bool)):
-        raise ValueError("请提供有效的 LoRA 名称列表、信息类型和整理选项")
+        raise ValueError("Provide a valid LoRA name list, info types and review options")
     types = list(dict.fromkeys(types))
     names = list(dict.fromkeys(lora_names))
     valid, errors = [], []
@@ -5318,13 +5396,13 @@ async def review_lora_metadata_local(request):
     try:
         data = await request.json()
         if not isinstance(data, dict):
-            raise ValueError("请求内容必须是对象")
+            raise ValueError("Request body must be a JSON object")
         result = await _run_blocking(_review_lora_metadata_local, data.get("lora_names"), data.get("types"), data.get("reviewed"))
         return web.json_response(result)
     except (ValueError, TypeError) as e:
         return web.json_response({"status": "error", "updated": [], "errors": [], "message": str(e)}, status=400)
     except Exception as e:
-        return web.json_response({"status": "error", "updated": [], "errors": [], "message": f"人工整理失败: {e}"}, status=500)
+        return web.json_response({"status": "error", "updated": [], "errors": [], "message": f"Manual review failed: {e}"}, status=500)
 
 @PromptServer.instance.routes.post("/malora/lora/probe_save_targets")
 async def probe_save_targets(request):
@@ -5334,11 +5412,11 @@ async def probe_save_targets(request):
         lora_name = data.get("lora_name") or data.get("lora_filename")
         
         if not lora_name:
-            return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.exists(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {lora_name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
         
         lora_dir = os.path.dirname(lora_path)
         lora_basename = os.path.splitext(os.path.basename(lora_path))[0]
@@ -5373,7 +5451,7 @@ async def probe_save_targets(request):
         
     except Exception as e:
         print(f"探测保存位置时出错: {e}")
-        return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Internal server error: {e}"}, status=500)
 
 @PromptServer.instance.routes.post("/malora/lora/upload_preview")
 async def upload_lora_preview(request):
@@ -5384,24 +5462,24 @@ async def upload_lora_preview(request):
     try:
         lora_name = str(request.query.get("name") or "").strip()
         if not lora_name:
-            return web.json_response({"status": "error", "message": "缺少 name 参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing name parameter"}, status=400)
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.isfile(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {lora_name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
         raw = await request.read()
         if not raw:
-            return web.json_response({"status": "error", "message": "图片内容为空"}, status=400)
+            return web.json_response({"status": "error", "message": "Image content is empty"}, status=400)
         if len(raw) > 20 * 1024 * 1024:
-            return web.json_response({"status": "error", "message": "图片不能超过 20MB"}, status=413)
+            return web.json_response({"status": "error", "message": "Image must not exceed 20MB"}, status=413)
         try:
             with Image.open(io.BytesIO(raw)) as im:
                 fmt = str(im.format or "").upper()
                 im.verify()
         except Exception:
-            return web.json_response({"status": "error", "message": "不是可识别的图片文件"}, status=400)
+            return web.json_response({"status": "error", "message": "Unrecognized image file"}, status=400)
         ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}.get(fmt)
         if not ext:
-            return web.json_response({"status": "error", "message": "仅支持 PNG / JPG / WEBP"}, status=400)
+            return web.json_response({"status": "error", "message": "Only PNG / JPG / WEBP are supported"}, status=400)
 
         lora_dir = os.path.dirname(lora_path)
         stem = os.path.splitext(os.path.basename(lora_path))[0]
@@ -5432,9 +5510,9 @@ async def upload_lora_preview(request):
         except Exception as e:
             print(f"⚠️ [MA Loader] 同步预览图到 Lora-Manager 失败: {e}")
         _META_INVENTORY_CACHE.clear()
-        return web.json_response({"status": "success", "message": "预览图已更新", "preview": destination})
+        return web.json_response({"status": "success", "message": "Preview image updated", "preview": destination})
     except Exception as e:
-        return web.json_response({"status": "error", "message": f"上传预览图失败: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Failed to upload preview image: {e}"}, status=500)
 
 
 @PromptServer.instance.routes.post("/malora/lora/save_lora_file")
@@ -5452,11 +5530,11 @@ async def save_lora_file(request):
         target = "magicloradate" if target == "magicloradate" or target == "subfolder" else "same"
         
         if not lora_name:
-            return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.exists(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {lora_name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
         
         lora_dir = os.path.dirname(lora_path)
         lora_basename = os.path.splitext(os.path.basename(lora_path))[0]
@@ -5486,11 +5564,11 @@ async def save_lora_file(request):
             except Exception as e:
                 print(f"⚠️ [MA Loader] 同步 Lora-Manager 触发词失败: {e}")
 
-        return web.json_response({"status": "success", "message": f"{file_type}文件保存成功"})
+        return web.json_response({"status": "success", "message": f"{file_type} file saved successfully"})
         
     except Exception as e:
         print(f"保存LoRA文件时出错: {e}")
-        return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Internal server error: {e}"}, status=500)
 
 @PromptServer.instance.routes.post("/malora/lora/get_lora_file")
 async def get_lora_file(request):
@@ -5501,11 +5579,11 @@ async def get_lora_file(request):
         file_type = data.get("file_type", "txt")
         
         if not lora_name:
-            return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.exists(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {lora_name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
         
         lora_dir = os.path.dirname(lora_path)
         lora_basename = os.path.splitext(os.path.basename(lora_path))[0]
@@ -5542,7 +5620,7 @@ async def get_lora_file(request):
         
     except Exception as e:
         print(f"读取LoRA文件时出错: {e}")
-        return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Internal server error: {e}"}, status=500)
 
 @PromptServer.instance.routes.post("/malora/lora/delete_lora_complete")
 async def delete_lora_complete(request):
@@ -5555,11 +5633,11 @@ async def delete_lora_complete(request):
         lora_name = data.get("lora_name")
         
         if not lora_name:
-            return web.json_response({"status": "error", "message": "缺少lora_name参数"}, status=400)
+            return web.json_response({"status": "error", "message": "Missing lora_name parameter"}, status=400)
         
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.exists(lora_path):
-            return web.json_response({"status": "error", "message": f"LoRA文件未找到: {lora_name}"}, status=404)
+            return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
         
         lora_dir = os.path.dirname(lora_path)
         lora_basename = os.path.splitext(os.path.basename(lora_path))[0]
@@ -5571,7 +5649,7 @@ async def delete_lora_complete(request):
             _trash(lora_path)
             deleted_files.append(os.path.basename(lora_path))
         except Exception as e:
-            return web.json_response({"status": "error", "message": f"无法删除主LoRA文件: {e}"}, status=500)
+            return web.json_response({"status": "error", "message": f"Failed to delete the main LoRA file: {e}"}, status=500)
         
         # 删除同目录下的相关文件
         for ext in ['.txt', '.json', '.log', '.png', '.jpg', '.jpeg', '.webp']:
@@ -5610,7 +5688,7 @@ async def delete_lora_complete(request):
         
     except Exception as e:
         print(f"删除LoRA文件时出错: {e}")
-        return web.json_response({"status": "error", "message": f"服务器内部错误: {e}"}, status=500)
+        return web.json_response({"status": "error", "message": f"Internal server error: {e}"}, status=500)
 
 
 _EXIF_TEXT_TAGS = (0x010E, 0x9286, 0x9C9B, 0x9C9C, 0x9C9D, 0x9C9E)
@@ -5770,15 +5848,15 @@ async def lora_string_media_meta(request):
     try:
         raw = await request.read()
         if not raw:
-            return web.json_response({"success": False, "error": "文件内容为空"}, status=400)
+            return web.json_response({"success": False, "error": "File content is empty"}, status=400)
         if len(raw) > 40 * 1024 * 1024:
-            return web.json_response({"success": False, "error": "文件超过 40MB"}, status=413)
+            return web.json_response({"success": False, "error": "File exceeds 40MB"}, status=413)
         try:
             with Image.open(io.BytesIO(raw)) as im:
                 fmt = str(im.format or "").upper()
                 im.verify()
         except Exception:
-            return web.json_response({"success": False, "error": "不是可识别的图片"}, status=400)
+            return web.json_response({"success": False, "error": "Unrecognized image"}, status=400)
         texts = _image_metadata_texts(raw)
         if not texts:
             return web.json_response({
@@ -5794,7 +5872,7 @@ async def lora_string_media_meta(request):
             "parameters": texts.get("parameters", ""),
         })
     except Exception as e:
-        return web.json_response({"success": False, "error": f"读取失败: {e}"}, status=500)
+        return web.json_response({"success": False, "error": f"Read failed: {e}"}, status=500)
 
 
 # --- 本机补丁：用系统默认浏览器打开模型下载链接 ---
@@ -5818,7 +5896,7 @@ async def malora_system_open_url(request):
             "civitaiarchive.com", "www.civitaiarchive.com",
         }
         if parsed.scheme not in ("http", "https") or parsed.hostname not in allowed:
-            return web.json_response({"success": False, "error": "不允许的链接地址"}, status=400)
+            return web.json_response({"success": False, "error": "URL is not allowed"}, status=400)
         # webbrowser.open 是阻塞的轻操作，放到线程里避免卡住事件循环
         import asyncio
         loop = asyncio.get_running_loop()
@@ -5928,7 +6006,7 @@ async def malora_lora_web_search(request):
         body = await request.json()
         name = str((body or {}).get("name", "")).strip()
         if not name:
-            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+            return web.json_response({"success": False, "error": "Missing name"}, status=400)
         loop = asyncio.get_running_loop()
         items = await loop.run_in_executor(None, _search_hf_exact, name)
         return web.json_response({"success": True, "items": items})
@@ -6522,7 +6600,7 @@ async def malora_lora_file_search(request):
         body = await request.json()
         name = str((body or {}).get("name", "")).strip()
         if not name:
-            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+            return web.json_response({"success": False, "error": "Missing name"}, status=400)
         loop = asyncio.get_running_loop()
         items = await loop.run_in_executor(None, _search_civarchive_exact, name)
         return web.json_response({"success": True, "items": items})
@@ -7184,7 +7262,7 @@ async def malora_lora_archive_search(request):
         name = str((body or {}).get("name", "")).strip()
         families = [str(x) for x in ((body or {}).get("families") or []) if x]
         if not name:
-            return web.json_response({"success": False, "error": "缺少 name"}, status=400)
+            return web.json_response({"success": False, "error": "Missing name"}, status=400)
         loop = asyncio.get_running_loop()
         items = await loop.run_in_executor(
             None, lambda: _ca_archive_candidates(name, 1, 3, families))
@@ -7318,7 +7396,7 @@ async def scan_lora_refs(request):
             names = [names]
         names = [str(n).strip() for n in names if str(n or "").strip()]
         if not names:
-            return web.json_response({"success": False, "error": "缺少 names"}, status=400)
+            return web.json_response({"success": False, "error": "Missing names"}, status=400)
         loop = asyncio.get_running_loop()
         found = await loop.run_in_executor(None, lambda: _mpl_refs_scan(names))
         return web.json_response({"success": True, "names": names, "files": found,
@@ -7357,7 +7435,7 @@ async def replace_lora_refs(request):
         pairs_raw = body.get("pairs") or []
         files = body.get("files") or []
         if not pairs_raw or not files:
-            return web.json_response({"success": False, "error": "缺少 pairs 或 files"}, status=400)
+            return web.json_response({"success": False, "error": "Missing pairs or files"}, status=400)
         pairs = []
         for pr in pairs_raw:
             old = str(pr.get("old") or "").strip()
@@ -7365,7 +7443,7 @@ async def replace_lora_refs(request):
             if old and new and old != new:
                 pairs.append((old, new))
         if not pairs:
-            return web.json_response({"success": False, "error": "没有有效的替换对"}, status=400)
+            return web.json_response({"success": False, "error": "No valid replacement pairs"}, status=400)
         # 只替换本次扫描列出的文件，且必须是白名单根目录下的 .json（防路径穿越）
         roots = [r[1] for r in _mpl_refs_roots()]
         stamp = time.strftime("%Y%m%d_%H%M%S")
