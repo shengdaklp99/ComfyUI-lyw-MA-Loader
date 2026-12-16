@@ -39,9 +39,11 @@
 
 ---
 
-## 1.0.28（未发布）：PR #3542 评审修复——路径安全、英文节点定义与界面本地化
+## 1.0.28（已发布）：PR #3542 评审修复——路径安全、英文节点定义与界面本地化
 
 > 基座仍是官方 1.0.23。本次改动：后端 `nodes/ma_power_lora.py`、`nodes/llm_style_filter.py`、`core/lm_sidecar.py`、`__init__.py`、`locales/en|zh/nodeDefs.json`；前端 `web/ma_power_lora.js`、`web/ma_path_relink.js`；文档 README / README.en / CHANGELOG。**改后端需重启 ComfyUI**；前端同时 Ctrl+F5。
+>
+> 版本号已升至 1.0.28，提交 `d457e20`，已发布到 Comfy Registry。
 
 ### 一、路径与文件安全加固
 

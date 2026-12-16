@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.28 (unreleased)
+### 1.0.28
 
 - Security hardening: path validation for preset names, preview paths and style-filter model paths now rejects escaping paths and network shares
 - Node and panel text is English by default and follows ComfyUI's language setting; Chinese UI stays Chinese
