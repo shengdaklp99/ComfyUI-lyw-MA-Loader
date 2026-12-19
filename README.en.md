@@ -10,6 +10,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.29 (Unreleased)
+
+- Fixed the node failing to load in an English UI and falling back to raw `lora_stack` controls (an interface-dictionary initialization order issue in 1.0.28)
+
 ### 1.0.28
 
 - Security hardening: path validation for preset names, preview paths and style-filter model paths now rejects escaping paths and network shares

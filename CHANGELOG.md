@@ -39,6 +39,21 @@
 
 ---
 
+## 1.0.29（未发布）：修复英文界面加载时 i18n 词典 TDZ 报错
+
+### 问题
+- 英文环境下加载 `web/ma_power_lora.js` 时抛出 `ReferenceError: can't access lexical declaration 'MPL_I18N_EN' before initialization`。
+- 模块在 `app.registerExtension` 执行前中止，节点只剩原始 `lora_stack` 控件，没有自定义面板和添加按钮。
+
+### 修复
+- 将 `MPL_I18N_EN` / `MPL_I18N_TPL` 词典声明块前移到文件顶部（`NODE_NAME` 之后），确保模块顶层 `mplT()` 调用时词典已初始化。
+
+### 验证
+- `node --check web/ma_power_lora.js` 通过。
+- 本机 Chrome 无头 + CDP 强制 `MPL_LANG=en`，访问运行中的 ComfyUI 8188：0 个运行时异常、0 个 TDZ 报错；节点注册成功、补丁生效，创建节点后自定义面板正常渲染并显示英文文案。
+
+---
+
 ## 1.0.28（已发布）：PR #3542 评审修复——路径安全、英文节点定义与界面本地化
 
 > 基座仍是官方 1.0.23。本次改动：后端 `nodes/ma_power_lora.py`、`nodes/llm_style_filter.py`、`core/lm_sidecar.py`、`__init__.py`、`locales/en|zh/nodeDefs.json`；前端 `web/ma_power_lora.js`、`web/ma_path_relink.js`；文档 README / README.en / CHANGELOG。**改后端需重启 ComfyUI**；前端同时 Ctrl+F5。
