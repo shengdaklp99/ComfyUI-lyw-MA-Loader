@@ -39,7 +39,9 @@
 
 ---
 
-## 1.0.29（未发布）：修复英文界面加载时 i18n 词典 TDZ 报错
+## 1.0.29（已发布）：修复英文界面加载时 i18n 词典 TDZ 报错
+
+> 提交 `c69a2df`，已发布到 Comfy Registry。
 
 ### 问题
 - 英文环境下加载 `web/ma_power_lora.js` 时抛出 `ReferenceError: can't access lexical declaration 'MPL_I18N_EN' before initialization`。
