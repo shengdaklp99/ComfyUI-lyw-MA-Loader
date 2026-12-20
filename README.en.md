@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.30 (Unreleased)
+### 1.0.30
 
 - Fixed MOSS prompt reconstruction from PNG dropping LoRA trigger words: disabling one trigger word now filters only that word instead of skipping the whole row; also compatible with older toggle values and folder-format data
 

@@ -39,7 +39,9 @@
 
 ---
 
-## 1.0.30（未发布）：修复 MOSS 提示词还原漏掉触发词
+## 1.0.30（已发布）：修复 MOSS 提示词还原漏掉触发词
+
+> 提交 `32d0309`，已发布到 Comfy Registry。
 
 ### 问题
 - `mplMossChains` 从 PNG 内嵌 prompt 还原 MOSS 正向提示词时，原条件 `if (... || it.triggerDisabled) continue;` 把任何 `triggerDisabled` 数组都当成整行关闭；空数组 `[]` 在 JS 中也是真值。
