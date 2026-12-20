@@ -6998,11 +6998,29 @@ function mplMossChains(raw) {
         if (ct.indexOf("MAPowerLoraLoader") >= 0) {
             if (slot !== 1) return { text: "", boxes: [], caption: "", hasBox: false };
             var st, parts = [];
+            // M1K2: the server accepts a flat array or folders followed by loose rows.
             st = mplParseLoose(String(ins.lora_stack || "[]")) || [];
+            if (!Array.isArray(st)) {
+                var rows = [];
+                if (Array.isArray(st.folders)) {
+                    for (var folder of st.folders) {
+                        if (folder && Array.isArray(folder.loras)) rows = rows.concat(folder.loras);
+                    }
+                }
+                st = Array.isArray(st.loras) ? rows.concat(st.loras) : rows;
+            }
             for (var i = 0; i < st.length; i++) {
                 var it = st[i] || {};
-                if (it.enabled === false || it.triggerEnabled === false || it.triggerDisabled) continue;
+                // M1K2: mirror _active_trigger_text when reconstructing a MOSS prompt from PNG.
+                if (!mplLoraEnabled(it) || it.triggerEnabled === false ||
+                    (typeof it.triggerEnabled === "string" && /^(false|0|no|off)$/i.test(it.triggerEnabled.trim()))) continue;
                 var w = String(it.tags || it.triggerWords || "").trim();
+                if (w && mplTriggerDisabledList(it).length) {
+                    var words = mplSplitTriggerWords(w);
+                    if (words.length) w = words.filter(function(word) {
+                        return !mplIsTriggerWordDisabled(it, word);
+                    }).join(", ");
+                }
                 if (w) parts.push(w);
             }
             return { text: parts.join(", "), boxes: [], caption: "", hasBox: false };

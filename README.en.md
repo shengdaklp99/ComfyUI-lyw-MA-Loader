@@ -10,6 +10,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.30 (Unreleased)
+
+- Fixed MOSS prompt reconstruction from PNG dropping LoRA trigger words: disabling one trigger word now filters only that word instead of skipping the whole row; also compatible with older toggle values and folder-format data
+
 ### 1.0.29
 
 - Fixed the node failing to load in an English UI and falling back to raw `lora_stack` controls (an interface-dictionary initialization order issue in 1.0.28)
@@ -19,6 +23,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Security hardening: path validation for preset names, preview paths and style-filter model paths now rejects escaping paths and network shares
 - Node and panel text is English by default and follows ComfyUI's language setting; Chinese UI stays Chinese
 - Renamed English ports keep old workflow links working automatically
+
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.27)</summary>
 
 ### 1.0.27
 
@@ -30,10 +38,6 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - The model / image picker now shows **exactly one "Filter…" input**: other plugins that inject a similar search box can no longer end up side by side with ours
 - A **Refresh** button in the picker toolbar: after adding, renaming or deleting files on disk, one click replaces the list in place and keeps your current folder, filter text and scroll position — no need to close and reopen the menu, and no ComfyUI restart
 - Below **22%** canvas zoom the MA node panel is no longer rendered at all (just the node frame, like native nodes), which makes panning while zoomed out noticeably smoother; it comes back automatically when you zoom in
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.25)</summary>
 
 ### 1.0.25
 

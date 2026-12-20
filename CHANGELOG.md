@@ -39,6 +39,22 @@
 
 ---
 
+## 1.0.30（未发布）：修复 MOSS 提示词还原漏掉触发词
+
+### 问题
+- `mplMossChains` 从 PNG 内嵌 prompt 还原 MOSS 正向提示词时，原条件 `if (... || it.triggerDisabled) continue;` 把任何 `triggerDisabled` 数组都当成整行关闭；空数组 `[]` 在 JS 中也是真值。
+- 单项屏蔽触发词会整行漏掉；旧数据里的字符串 `off/false` 开关、旧式 `folders[].loras` 结构也未按后端 `_active_trigger_text` 规则处理。
+
+### 修复
+- 使用 `mplLoraEnabled` 判断行开关，独立判断 `triggerEnabled`（含字符串关闭值），并按 `_active_trigger_text` 口径仅过滤 `triggerDisabled` 中列出的词；无屏蔽项时保留原文。
+- 支持旧式 `folders[].loras` + 顶层 `loras` 的结构，不修改模型加载、权重、采样和触发词存储。
+
+### 验证
+- `node --check web/ma_power_lora.js` 通过。
+- 用修改后的真实 `mplMossChains` 逻辑执行协助者提供的 65 个用例：65/65 全部通过。
+
+---
+
 ## 1.0.29（已发布）：修复英文界面加载时 i18n 词典 TDZ 报错
 
 > 提交 `c69a2df`，已发布到 Comfy Registry。
