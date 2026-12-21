@@ -1,6 +1,6 @@
 ## 长期开发与评审规范（非版本记录，后续更新默认遵守）
 
-整理自 `Comfy-Org/ComfyUI-Manager` PR #3542 评审意见（2026-11-19，ltdrdata）：
+整理自 `Comfy-Org/ComfyUI-Manager` PR #3542 评审意见（2026-11-19、2026-12-21，ltdrdata）：
 
 ### 1. 文件与路径安全
 - 涉及文件名、路径片段的接口（预设保存/删除/重命名等），**先做字符串层校验，再碰文件系统**。
@@ -9,6 +9,9 @@
 - 读写 `preview_url`、`model_path` 等来自节点/sidecar 的路径时，先拒绝 UNC（`\\host`、`//host`）、盘符相对路径和含 NUL 的值，避免 Windows 上触发 SMB 凭据连接。
 - `preview_url` 只接受指向 LoRA 自己目录（或允许的 LoRA 目录）内的相对图片路径；写入 sidecar 时保存相对路径，不保存绝对路径。
 - `model_path` 保留必要的本地绝对路径兼容性，但拒绝网络共享与盘符相对路径。
+- **预览图下载只允许 `https://` 的 Civitai 官方域名（`civitai.com` / `civitai.red` 及其子域）**；不得信任 `.metadata.json` / sidecar 中的任意 `image.url`，禁止 `file:`、内网地址、`http:` 和第三方站点，避免 SSRF / 本地文件读取。
+- **`/malora/lora/save_lora_file` 只允许操作真实 LoRA 权重文件**（扩展名必须在 `_LORA_FILE_SUFFIXES` 内）；不得让接口借 `.json` / `.txt` 文件名改写 `.metadata.json` 等旁路文件。
+- **LoRA 路径解析（含 SDNQ 加载）只使用 `folder_paths.get_full_path(...)` 的结果**；禁止自行用 `os.path.join` 拼接 LoRA 目录作为兜底，避免工作流里的名字加载任意权重文件。
 
 ### 2. 节点定义与端口命名
 - 节点显示名、输入输出名、tooltip、`DESCRIPTION`、`RETURN_NAMES`、`OUTPUT_TOOLTIPS`、路由返回消息统一用英文。
@@ -22,6 +25,8 @@
 ### 3. 界面语言
 - 面板文案跟随 ComfyUI 的 `Comfy.Locale` 设置，不再依据 `navigator.language`；可用 `localStorage.MPL_LANG` 调试覆盖。
 - 默认英文；中文通过词典保留。翻译时不要误伤内部数据键、对象 key、节点 kind 值、预设名、后端参数值和请求载荷。
+- **英文界面必须全英文**（英文用户看不懂中文）：按钮、标签、菜单项、tooltip、title、报错/提示、动态模板字符串的插值内容（如数量、状态、推荐权重来源）都要翻译；中文界面保持原有中文。
+- 新增或修改界面文案时，必须同步补齐 `MPL_I18N_EN` / `MPL_I18N_TPL` 对应条目，并检查所有 `mplTF` 插值表达式内部不会拼出中文；禁止只包一层 `mplT` 却在模板表达式里留下中文。
 - 比较/判断逻辑中的文案包装需确保中英文两条路径一致（例如分类 tab 的「全部」计数键）。
 - 模板字符串翻译要保证占位符数量和顺序一致。
 
@@ -32,10 +37,33 @@
 - 重启 ComfyUI 确认插件加载成功，`/object_info` 中节点名与输入输出名正确。
 - 提交含 `..\`、盘符、UNC 的测试输入，确认被拒绝且未产生越界文件。
 - 扫描 `json_response` 无残留中文；前端词典无空译文、无占位符数量不匹配。
+- 用 AST/脚本扫描前端未翻译的中文，并确认 `mplT` / `mplTF` 的中文键全部命中英文词典；额外检查模板插值表达式内无中文残留。
+- 对预览下载/文件保存/路径解析改动，至少验证非法 URL（`file:`、`http:`、第三方域名）、非权重文件扩展名、路径穿越输入被拒绝。
 
 ### 5. 发布纪律
 - 未收到明确“发布”指令前，只改本地，不自行升版本、commit、push 或 publish。
 - 发布必须带 `--changelog`，并在发布后立即更新 README/README.en/CHANGELOG 的未发布标记后 push。
+
+---
+
+## 1.0.31（未发布）：界面语言切换、英文界面补漏与本地匹配修复
+
+### 新增
+- 「其他设置 → 界面语言」：`跟随 ComfyUI`（默认）/ `中文` / `English`；切换后同步更新本插件节点标题、端口名、控件标签、tooltip 与节点 DOM 面板。
+- 新增 `GET /malora/node_defs` 路由，前端按当前插件语言加载本插件自己的 `nodeDefs.json`。
+
+### 修复
+- 英文界面补齐剩余中文文案与中文标点拼接：排序/视图选项、刷新状态、删除图片提示、路径重匹配按钮提示与弹窗；修正 `lgT`/`maT` 与前端词典。
+- 为本插件菜单、弹窗和节点面板添加 `tl-no-translate`、`notranslate`、`translate="no"`、`data-magic-i18n="manual"`，避免其他翻译插件把英文文案改写回中文。
+- 修复「本地匹配」后 MA 加载器缺失提示仍在、保存后旧文件名仍被写回的问题：原因是只改了 `loraData`，未同步 `lora_stack` 隐藏控件、`properties.lora_data_state` 和 `_mplMissingLoras`；现已在单条本地匹配后立即同步节点状态，保存前再统一同步一次。
+
+### 安全
+- 预览图下载仅允许 Civitai HTTPS 域名；`save_lora_file` 仅允许真实 LoRA 权重文件；SDNQ 路径解析统一使用 `folder_paths.get_full_path()`。
+
+### 验证
+- `node --check web/ma_power_lora.js`、`py_compile nodes/ma_power_lora.py` 通过；中英文各 65 条回归用例全部通过。
+- 无头 Chrome 实测：手动 English 与跟随 ComfyUI 英文模式下面板、菜单、设置、补全/导入/信息管理等弹窗零界面中文；中文模式保持中文。
+- 用截图同款缺失文件名和本地候选复测：点击「本地匹配」后 `_mplMissingLoras` 立即清空，`lora_data_state`、`lora_stack` 与序列化工作流均变为新文件名，旧文件名不再残留。
 
 ---
 

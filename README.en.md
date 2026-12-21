@@ -10,6 +10,13 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.31 (unreleased)
+
+- Added an interface language switch under Other settings: Follow ComfyUI / Chinese / English, applied to all node UI in this plugin
+- Filled in missing English UI strings and tooltips, and prevented other translation plugins from rewriting our English UI back to Chinese
+- Fixed Local match in Missing Model Repair not clearing the missing-model warning, with the old filename returning after saving
+- Security hardening for preview image downloads, LoRA file saving and SDNQ path validation
+
 ### 1.0.30
 
 - Fixed MOSS prompt reconstruction from PNG dropping LoRA trigger words: disabling one trigger word now filters only that word instead of skipping the whole row; also compatible with older toggle values and folder-format data
@@ -18,15 +25,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - Fixed the node failing to load in an English UI and falling back to raw `lora_stack` controls (an interface-dictionary initialization order issue in 1.0.28)
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.28)</summary>
+
 ### 1.0.28
 
 - Security hardening: path validation for preset names, preview paths and style-filter model paths now rejects escaping paths and network shares
 - Node and panel text is English by default and follows ComfyUI's language setting; Chinese UI stays Chinese
 - Renamed English ports keep old workflow links working automatically
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.27)</summary>
 
 ### 1.0.27
 

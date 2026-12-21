@@ -4,6 +4,19 @@ import { api } from "../../scripts/api.js";
 // 缺失 LoRA 路径重匹配（移动过模型目录后，同名且唯一的文件自动重新关联）
 import { syncSidebar, onLibraryRefresh, attachHeaderButton } from "./ma_path_relink.js";
 
+// 本插件自带中英文切换：禁止其它翻译插件二次改写我们的菜单/弹窗文案
+function mplBodyAppend(el) {
+    try {
+        if (el && el.nodeType === 1) {
+            el.classList.add("tl-no-translate", "notranslate");
+            el.setAttribute("translate", "no");
+            el.setAttribute("data-magic-i18n", "manual");
+        }
+    } catch (e) { /* ignore */ }
+    document.body.appendChild(el);
+    return el;
+}
+
 const NODE_NAME = "MAPowerLoraLoader";
 
 // ---------------------------------------------------------------------------
@@ -821,6 +834,31 @@ const MPL_I18N_EN = {
     "JSON 里没找到 LoRA 节点或 <lora:…> 标签": "No LoRA nodes or <lora:...> tags found in JSON",
     "读取图片元数据失败": "Failed to read image metadata",
     "图里有生成参数，但没找到 LoRA": "Generation parameters found, but no LoRA",
+    "作者推荐": "Author recommended",
+    "手动": "Manual",
+    "预设": "Preset",
+    "文件": "File",
+    "：": ": ",
+    "（": " (",
+    "）": ")",
+    "。": ".",
+    "，": ", ",
+    "、": ", ",
+    "；": "; ",
+    "】": "]",
+    "」「": ", ",
+    "LORA串": "LoRA String",
+    "重试等待秒数：": "Retry wait (seconds): ",
+    "建议重试时间：": "Retry after: ",
+    "兜底取长文本 ": "Fallback long text ",
+    "A1111 参数": "A1111 parameters",
+    "这张图里没有生成参数（可能被清理过元数据，或不是 ComfyUI 出的图）": "No generation parameters found in this image (metadata may have been stripped, or it was not produced by ComfyUI)",
+    "界面语言": "Interface language",
+    "跟随 ComfyUI": "Follow ComfyUI",
+    "中文": "Chinese",
+    "English": "English",
+    "默认跟随 ComfyUI 的语言设置；也可以在这里手动切换中文或英文，切换后重新打开面板或刷新页面即可全部生效。": "Follows ComfyUI's language setting by default; you can also switch between Chinese and English here. Reopen panels or refresh the page after switching.",
+    "已切换界面语言，重新打开面板或刷新页面后全部生效。": "Interface language switched; reopen panels or refresh the page for it to apply everywhere.",
 };
 
 
@@ -862,6 +900,27 @@ const MPL_I18N_TPL = {
     "已导出 \u0001 个预设、\u0001 个收藏夹": "Exported \u0001 preset(s), \u0001 favorite list(s)",
     "\u0001 (\u0001个LoRA)": "\u0001 (\u0001 LoRA)",
     "确定要删除预设 \"\u0001\" 吗？": "Delete preset \"\u0001\"?",
+    "档案站接口配额已满（约 \u0001 分钟后恢复），本条只查了 RED": "Civitai API quota is full (resets in ~\u0001 min); only RED was searched for this item",
+    "下载完成：成功 \u0001，失败 \u0001": "Download finished: \u0001 succeeded, \u0001 failed",
+    "（已完成 \u0001 个）": " (\u0001 completed)",
+    "保存预设 \u0001 失败": "Failed to save preset \u0001",
+    "保存到分类「\u0001」，预设名称：": "Save to category \"\u0001\" — preset name: ",
+    "画布上还有 \u0001 个同类加载器，请确认你改的是接到采样器的那个。": "\u0001 other loader(s) of the same type are on the canvas; make sure you edit the one connected to the sampler.",
+    "画布上一共有 \u0001 个同类加载器，本节点已接入工作流。": "\u0001 loader(s) of the same type on the canvas; this node is connected to the workflow.",
+    "作者推荐权重范围 \u0001（\u0001），可手动改": "Author recommended weight range \u0001 (\u0001), editable",
+    "作者推荐权重 \u0001（\u0001），可手动改": "Author recommended weight \u0001 (\u0001), editable",
+    "部分屏蔽 \u0001/\u0001": "Partially disabled \u0001/\u0001",
+    "新建文件夹\u0001": "New Folder \u0001",
+    "空白文件夹\u0001": "Empty Folder \u0001",
+    "组成文件夹（选中 \u0001 个）": "Make Group (\u0001 selected)",
+    "额外群组（复制 \u0001 个）": "Extra Group (copy \u0001)",
+    "爬取信息（\u0001 个）": "Fetch Info (\u0001)",
+    "爬取信息（已选 \u0001 个）": "Fetch Info (\u0001 selected)",
+    "📂 \u0001（不分组）": "📂 \u0001 (no group)",
+    "导入完成：\u0001 个预设，\u0001 个收藏夹": "Import complete: \u0001 preset(s), \u0001 favorite list(s)",
+    "成功删除 \u0001 个文件": "Deleted \u0001 file(s)",
+    "作者推荐权重范围 \u0001（\u0001）": "Author recommended weight range \u0001 (\u0001)",
+    "作者推荐权重 \u0001（\u0001）": "Author recommended weight \u0001 (\u0001)",
 };
 
 // 本机补丁（12/03）：修复引用/本地匹配【不需要】请求更新（app.refreshComboInNodes）。
@@ -1289,7 +1348,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
     row.append(cancel, go);
     box.appendChild(row);
     ov.appendChild(box);
-    document.body.appendChild(ov);
+    mplBodyAppend(ov);
     cancel.onclick = () => ov.remove();
     ov.addEventListener("click", (e) => { if (e.target === ov) ov.remove(); });
 
@@ -1641,7 +1700,7 @@ function mplMakeCopyButton(url) {
         catch (err) {
             const ta = document.createElement("textarea");
             ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0";
-            document.body.appendChild(ta); ta.select();
+            mplBodyAppend(ta); ta.select();
             try { document.execCommand("copy"); b.textContent = "✓"; } catch (e2) {}
             ta.remove();
         }
@@ -1678,7 +1737,7 @@ function mplBuildCandidateRow(c, opts) {
     const title = document.createElement("span");
     title.textContent = c && c.error
         ? (mplT("读取失败: ") + c.error)
-        : ("（" + ((c && c.name) || "?") + (c && c.type ? " [" + String(c.type).replace(/^lora$/i, "LoRA") + "]" : "") + "）");
+        : (mplT("（") + ((c && c.name) || "?") + (c && c.type ? " [" + String(c.type).replace(/^lora$/i, "LoRA") + "]" : "") + mplT("）"));
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:"
         + (c && c.error ? "#ef8a98" : "#c9cbd6") + ";";
     title.title = c && c.error ? String(c.error) : String((c && c.name) || "");
@@ -1821,7 +1880,7 @@ function mplConfirmMissingLinks(count) {
         box.append(h, p, row);
         ov.appendChild(box);
         ov.addEventListener("click", (e) => { if (e.target === ov) done(null); });
-        document.body.appendChild(ov);
+        mplBodyAppend(ov);
         document.addEventListener("keydown", onKey, true);
     });
 }
@@ -3068,7 +3127,7 @@ function mplOpenMissingModelsPanel() {
     foot.append(scanAllLabel, fixAllBtn, refresh, close);
     box.append(head, tabs, list, foot);
     ov.appendChild(box);
-    document.body.appendChild(ov);
+    mplBodyAppend(ov);
     // 点空白不关窗：只有「关闭」按钮才关
     ov.addEventListener("click", (e) => e.stopPropagation());
 
@@ -3268,9 +3327,25 @@ function mplOpenMissingModelsPanel() {
             return true;
         } catch (e) { console.warn("[MA Loader] 保存工作流失败:", e); return false; }
     };
-    // 一次修复完统一收尾：清错误 → 重算缺失 → 保存
+    // MA 加载器的模型名改完后，必须同步它的 lora_stack 隐藏控件、properties.lora_data_state
+    // 以及 _mplMissingLoras/r 节点红字状态；否则内存改了，界面缺失提示还在，保存的也仍是旧名字。
+    const syncMaNodesAfterFix = (nodes) => {
+        const set = new Set();
+        (nodes || []).forEach(n => { if (n) set.add(n); });
+        try {
+            (app?.graph?._nodes || []).forEach(n => {
+                if (n && (n.type === NODE_NAME || n.constructor?.type === NODE_NAME)) set.add(n);
+            });
+        } catch (e) { /* ignore */ }
+        set.forEach(n => {
+            if (!n || !(n.type === NODE_NAME || n.constructor?.type === NODE_NAME)) return;
+            try { n.updateWidget?.(); } catch (e) {}
+        });
+    };
+    // 一次修复完统一收尾：清错误 → 同步 MA 节点数据/缺失状态 → 重算缺失 → 保存
     const mplAfterRepair = async (nodes) => {
         (nodes || []).forEach(mplClearNodeErrors);
+        syncMaNodesAfterFix(nodes);
         touchGraph(nodes);
         await mplRefreshMissingModels();
         touchGraph(nodes);
@@ -3315,6 +3390,8 @@ function mplOpenMissingModelsPanel() {
             if (defer) {
                 nodes.forEach(n => pendingFix.nodes.add(n));
                 pendingFix.refs += applied;
+                // 单个本地匹配立即同步界面和内存状态；批量修复等关闭面板时统一同步一次
+                if (opts && opts.syncNow) syncMaNodesAfterFix(nodes);
             } else {
                 await mplAfterRepair(nodes);
             }
@@ -3325,7 +3402,7 @@ function mplOpenMissingModelsPanel() {
     };
 const applyLocalFix = async (it) => {
         // 单个「本地匹配」也走延迟收尾：点一下只改值，关闭面板/点重新扫描时统一保存一次
-        const applied = await fixItemEverywhere(it, { defer: true });
+        const applied = await fixItemEverywhere(it, { defer: true, syncNow: true });
         if (applied) {
             it.local = null;
             it.cand = undefined;
@@ -3346,7 +3423,7 @@ const applyLocalFix = async (it) => {
             const nearName = allItems.filter(it => it.local).length;
             subEl.textContent = mplT("没有可一键修复的项：本地没有文件名完全一样的文件")
                 + (nearName ? mplT("（有 ") + nearName + mplT(" 个只是名字相似，点它那行的「本地匹配」手动确认）") : "")
-                + "。";
+                + mplT("。");
             return;
         }
         const done = [];
@@ -3366,7 +3443,7 @@ const applyLocalFix = async (it) => {
         renderList();
         const nearLeft = allItems.filter(it => it.local).length;
         subEl.textContent = mplT("已改好 ") + done.length + mplT(" 个模型（") + fixedRefs + mplT(" 处引用）")
-            + (failed ? "，" + failed + mplT(" 个节点改不动请手动处理") : "")
+            + (failed ? mplT("，") + failed + mplT(" 个节点改不动请手动处理") : "")
             + mplT("；还剩 ") + allItems.length + mplT(" 个缺失模型")
             + (nearLeft ? mplT("，其中 ") + nearLeft + mplT(" 个是名字相似但不同名，需手动确认") : "")
             + mplT("。关闭面板时统一更新（只保存一次、只刷一次节点定义）。");
@@ -3604,7 +3681,7 @@ const applyLocalFix = async (it) => {
                         // 队列照走 RED 兜底，空结果处标注真实原因
                         if (pre && !pre.length && batchQuota && batchQuota.blocked) {
                             const mins = Math.max(1, Math.round((batchQuota.waitSec || 0) / 60));
-                            it._quotaHint = `档案站接口配额已满（约 ${mins} 分钟后恢复），本条只查了 RED`;
+                            it._quotaHint = mplTF`档案站接口配额已满（约 ${mins} 分钟后恢复），本条只查了 RED`;
                         }
                         it._searching = searchOne(it, pre);
                         await it._searching;
@@ -3832,7 +3909,7 @@ function mplOpenTopbarMenu(anchor) {
     item("warn", mplT("模型缺失补全"), mplT("扫画布上真正在用的加载器，逐个给下载候选"), "#ffd479", () => mplOpenMissingModelsPanel());
     item("settings", mplT("其他设置"), mplT("画廊、筛选与视图开关"), "#9aa3b2", () => mplShowManagerSettings());
 
-    document.body.appendChild(menu);
+    mplBodyAppend(menu);
     _mplTopbarMenu = menu;
     setTimeout(() => {
         // 只挂 mousedown 不够：LiteGraph 的 canvas 在 pointerdown 里就 preventDefault，
@@ -4036,7 +4113,7 @@ function mplMountFloatingPanel() {
 
     panel.appendChild(head);
     panel.appendChild(body);
-    document.body.appendChild(panel);
+    mplBodyAppend(panel);
     clampToView();
     // 刷新/切工作流/关页面之前各存一次：拖动中途被别的事件打断也不会丢位置
     const saveOnHide = () => saveFloatState();
@@ -4118,6 +4195,18 @@ function mplGalleryEnabled() {
 }
 function mplSetGalleryEnabled(on) {
     try { localStorage.setItem("MA_GALLERY_ENABLED", on ? "1" : "0"); } catch (e) {}
+}
+function mplLanguageOverride() {
+    try {
+        const v = localStorage.getItem("MPL_LANG");
+        return (v === "zh" || v === "en") ? v : "";
+    } catch (e) { return ""; }
+}
+function mplSetLanguageOverride(v) {
+    try {
+        if (v === "zh" || v === "en") localStorage.setItem("MPL_LANG", v);
+        else localStorage.removeItem("MPL_LANG");
+    } catch (e) { /* ignore */ }
 }
 
 function mplShowManagerSettings() {
@@ -4228,6 +4317,45 @@ function mplShowManagerSettings() {
     row2.appendChild(switch2);
     body.appendChild(row2);
 
+    // 第三项：界面语言（默认跟随 ComfyUI，可手动覆盖）
+    const row3 = document.createElement("div");
+    row3.style.cssText = "display:flex;align-items:flex-start;gap:14px;";
+    const left3 = document.createElement("div");
+    left3.style.cssText = "flex:1;min-width:0;";
+    const row3Title = document.createElement("div");
+    row3Title.textContent = mplT("界面语言");
+    row3Title.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
+    const row3Desc = document.createElement("div");
+    row3Desc.textContent = mplT("默认跟随 ComfyUI 的语言设置；也可以在这里手动切换中文或英文，切换后重新打开面板或刷新页面即可全部生效。");
+    row3Desc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
+    left3.appendChild(row3Title);
+    left3.appendChild(row3Desc);
+
+    const langSelect = document.createElement("select");
+    langSelect.style.cssText = "flex:0 0 auto;min-width:132px;padding:6px 8px;background:#15161c;border:1px solid #3b3c46;border-radius:7px;color:#e8e8ee;font-size:12.5px;outline:none;cursor:pointer;margin-top:2px;";
+    [
+        ["", mplT("跟随 ComfyUI")],
+        ["zh", mplT("中文")],
+        ["en", mplT("English")],
+    ].forEach(([value, label]) => {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        opt.style.background = "#1e1f26";
+        opt.style.color = "#e8e8ee";
+        langSelect.appendChild(opt);
+    });
+    langSelect.value = mplLanguageOverride();
+    langSelect.onchange = () => {
+        mplSetLanguageOverride(langSelect.value);
+        void mplApplyNodeLanguageOverride();
+        overlay.remove();
+        mplShowManagerSettings();
+    };
+    row3.appendChild(left3);
+    row3.appendChild(langSelect);
+    body.appendChild(row3);
+
     const foot = document.createElement("div");
     foot.style.cssText = "display:flex;justify-content:flex-end;padding:10px 16px;border-top:1px solid #3b3c46;";
     const closeBtn = document.createElement("button");
@@ -4246,7 +4374,7 @@ function mplShowManagerSettings() {
     box.appendChild(body);
     box.appendChild(foot);
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    mplBodyAppend(overlay);
 }
 
 // ===== 基础模型独立页（Checkpoint / Diffusion）=====
@@ -4520,7 +4648,7 @@ function mplBaseCopyText(text) {
         const ta = document.createElement("textarea");
         ta.value = value;
         ta.style.cssText = "position:fixed;left:-9999px;top:0;";
-        document.body.appendChild(ta);
+        mplBodyAppend(ta);
         ta.select();
         try { document.execCommand("copy"); mplFlash(mplT("已复制")); } catch (e) { mplFlash(mplT("复制失败")); }
         ta.remove();
@@ -4579,7 +4707,7 @@ function mplBaseContextMenu(item, ev) {
     mk(mplT("打开所在文件夹"), () => mplRevealBaseModel(item.file_path));
     mk(mplT("复制文件路径"), () => mplBaseCopyText(item.file_path || ""));
 
-    document.body.appendChild(menu);
+    mplBodyAppend(menu);
     const rect = menu.getBoundingClientRect();
     let left = ev.clientX, top = ev.clientY;
     if (left + rect.width > window.innerWidth - 6) left = window.innerWidth - rect.width - 6;
@@ -4931,7 +5059,7 @@ function mplShowBaseModelInfo(item) {
     box.appendChild(foot);
 
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    mplBodyAppend(overlay);
 }
 
 function mplRenderBasePage() {
@@ -5049,7 +5177,7 @@ function mplFlash(text, ms) {
     const tip = document.createElement("div");
     tip.style.cssText = "position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:10120;background:#2b2b2b;border:1px solid #4a515a;color:#e8e8ee;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.6);";
     tip.textContent = text;
-    document.body.appendChild(tip);
+    mplBodyAppend(tip);
     setTimeout(() => tip.remove(), ms || 2400);
     return tip;
 }
@@ -5182,14 +5310,14 @@ function mplShowBaseModelsPage() {
                 // 每批结束就刷新进度提示，长任务不至于像卡死
                 dlBtn.textContent = mplTF`下载中… ${Math.min(i + CHUNK, targets.length)}/${targets.length}`;
             }
-            mplFlash(`下载完成：成功 ${ok}，失败 ${fail}`, 3600);
+            mplFlash(mplTF`下载完成：成功 ${ok}，失败 ${fail}`, 3600);
             mplNotifyPreviewUpdated(targets);
             await mplLoadBaseList(true);
             if (!mplBasePathValid(st.path)) st.path = [];
             st.loaded = true;
             mplRenderBasePage();
         } catch (error) {
-            mplFlash(mplT("下载中断：") + (error && error.message ? error.message : error) + `（已完成 ${ok} 个）`, 4200);
+            mplFlash(mplT("下载中断：") + (error && error.message ? error.message : error) + mplTF`（已完成 ${ok} 个）`, 4200);
             try { await mplLoadBaseList(true); mplRenderBasePage(); } catch (e2) {}
         } finally {
             dlBtn.disabled = false;
@@ -5218,7 +5346,7 @@ function mplShowBaseModelsPage() {
     dialog.appendChild(toolbar);
     dialog.appendChild(pathBar);
     dialog.appendChild(grid);
-    document.body.appendChild(dialog);
+    mplBodyAppend(dialog);
 
     st.dialog = dialog;
     st.grid = grid;
@@ -5995,7 +6123,245 @@ function mplWeilinActiveEntries(node, includeOff) {
 }
 
 // API 格式（prompt）：每个节点 class_type + inputs
+// LiteGraph exports: expand named widgets and links, including nested input/output proxies.
+function mplBranchWorkflow(wf){
+    if(!Array.isArray(wf?.nodes)||!Array.isArray(wf.links))return wf;
+    const defs=new Map((wf.definitions?.subgraphs||[]).map(x=>[String(x.id),x]));
+    const out=Object.create(null),nodes=[],aliases=new Map();let count=0;
+    function level(doc,prefix,outer,depth){
+        if(depth>8||!Array.isArray(doc.nodes)||!Array.isArray(doc.links))throw Error("graph");
+        const links=new Map();
+        for(const link of doc.links){
+            const [k,src,port]=Array.isArray(link)?link:[link.id,link.origin_id,link.origin_slot];
+            links.set(String(k),doc.inputNode&&String(src)===String(doc.inputNode.id)?outer[port]:[prefix+src,port]);
+        }
+        for(const n of doc.nodes){
+            if(++count>6000)throw Error("graph");
+            if(n.mode===2)continue;
+            const id=prefix+n.id,vals=n.widgets_values||[],a=Object.assign(Object.create(null),n.widgets_values_named||(!Array.isArray(vals)?vals:{}));
+            if(!Object.keys(a).length&&Array.isArray(vals)){
+                const known={KSampler:"seed control_after_generate steps cfg sampler_name scheduler denoise",KSamplerAdvanced:"add_noise noise_seed control_after_generate steps cfg sampler_name scheduler start_at_step end_at_step return_with_leftover_noise",UNETLoader:"unet_name",CheckpointLoaderSimple:"ckpt_name",ComfyMathExpression:"expression",CLIPTextEncode:"text",LoraLoaderModelOnly:"lora_name strength_model",LoraLoader:"lora_name strength_model strength_clip",MAPowerLoraLoader:"lora_stack",ComfySwitchNode:"switch","Seed (rgthree)":"seed"};
+                const keys=/^Primitive/.test(n.type)?["value"]:Object.hasOwn(known,n.type)?known[n.type].split(" "):[];
+                keys.forEach((k,i)=>{if(vals[i]!==undefined)a[k]=vals[i]});
+            }
+            const inputs=(n.inputs||[]).map(x=>{
+                const val=links.get(String(x.link));
+                if(val!==undefined)a[x.name]=val;
+                return a[x.name];
+            });
+            const def=defs.get(String(n.type));
+            if(def){
+                const outputs=level(def,id+":",inputs,depth+1);
+                outputs.forEach((v,i)=>aliases.set(id+"#"+i,v));continue;
+            }
+            if(n.mode===4){
+                (n.outputs||[]).forEach((o,i)=>{
+                    const j=(n.inputs||[]).findIndex((x,k)=>x.type===o.type&&inputs[k]!=null);
+                    if(j>=0)aliases.set(id+"#"+i,inputs[j]);
+                });continue;
+            }
+            out[id]={class_type:n.type,inputs:a};nodes.push(a);
+        }
+        return (doc.outputs||[]).map(x=>links.get(String(x.linkIds?.[0])));
+    }
+    try{
+        level(wf,"",[],0);
+        for(const a of nodes)for(const k of Object.keys(a)){
+            for(let n=0;n<20&&Array.isArray(a[k]);n++){
+                const key=a[k][0]+"#"+a[k][1];
+                if(!aliases.has(key))break;
+                a[k]=aliases.get(key);
+            }
+        }
+        return out;
+    }catch(_){return null;}
+}
+// M1K2 1.20 | Read-only projection of a ComfyUI API graph. No code from media is executed.
+function mplBranchPlan(input) {
+    const obj=typeof input==="string"?mplMetaParseJson(input):input;
+    const all=mplBranchWorkflow(obj);
+    if(!all || typeof all!=="object" || Array.isArray(all) || Array.isArray(all.nodes))return null;
+    const G=Object.create(null);
+    for(const [id,n] of Object.entries(all))if(n && n.class_type && n.inputs && typeof n.inputs==="object" && n.mode!==2)G[id]=n;
+    const ids=Object.keys(G);
+    if(!ids.length || ids.length>6000)return null;
+    const link=v=>Array.isArray(v)&&v.length===2&&Number.isInteger(v[1])&&G[v[0]];
+    const type=id=>G[id]?.class_type||"", args=id=>G[id]?.inputs||{};
+    const en=mplGetCurrentLanguage()==="en";
+    const even=x=>Math.abs(x%1)===.5?Math.round(x/2)*2:Math.round(x);
+    const memo=new Map(), visiting=new Set(), switches=new Map();
+    function value(v,d=0){
+        if(!link(v))return ["number","boolean","string"].includes(typeof v)?v:undefined;
+        const [id,slot]=v,k=JSON.stringify(v),a=args(id),t=type(id);
+        if(memo.has(k))return memo.get(k);
+        if(d>55||visiting.has(k))return;
+        visiting.add(k);
+        let r;
+        if(/^Primitive|^Constant(Int|Float|Bool)|^(INT|FLOAT|BOOLEAN)Constant$/i.test(t)) r=value(a.value??a.boolean??a.int??a.float,d+1);
+        else if(/^Seed \(rgthree\)$/i.test(t))r=value(a.seed,d+1);
+        else if(/^Reroute/i.test(t))r=value(Object.values(a)[0],d+1);
+        else if(t==="ComfySwitchNode"){
+            const b=value(a.switch,d+1);
+            if([true,false,1,0].includes(b))r=value(b?a.on_true:a.on_false,d+1);
+        }else if(t==="ComfyMathExpression"){
+            const ex=String(a.expression||"").replace(/\s/g,"");
+            const num=s=>/^[a-zA-Z]$/.test(s)?value(a["values."+s]??a[s],d+1):Number(s);
+            const part="([a-zA-Z]|-?(?:\\d*\\.)?\\d+)";
+            const mm=ex.match(new RegExp("^"+part+"(>=|<=|==|!=|>|<|\\+|-|\\*|/)"+part+"$"));
+            const rr=ex.match(new RegExp("^(?:(max|min)\\("+part+",)?round\\("+part+"\\*"+part+"\\)\\)?$"));
+            if(mm){
+                const x=num(mm[1]),y=num(mm[3]);
+                if(Number.isFinite(x)&&Number.isFinite(y))r=({">":x>y,"<":x<y,">=":x>=y,"<=":x<=y,"==":x===y,"!=":x!==y,"+":x+y,"-":x-y,"*":x*y,"/":x/y})[mm[2]];
+            }else if(rr && !!rr[1]===ex.endsWith("))")){
+                const n=even(num(rr[3])*num(rr[4]));
+                r=rr[1]?Math[rr[1]](num(rr[2]),n):n;
+            }else if(/^[a-z]$/.test(ex))r=num(ex);
+            if(Number.isFinite(Number(r)))r=slot===2?!!r:slot===1?Math.trunc(Number(r)):Number(r);else r=undefined;
+        }
+        visiting.delete(k);memo.set(k,r);return r;
+    }
+    function unwrap(v){
+        const seen=new Set();
+        while(link(v)&&!seen.has(String(v[0]))){
+            const id=String(v[0]),a=args(id);seen.add(id);
+            if(type(id)==="ComfySwitchNode"){
+                const b=value(a.switch);
+                if(![true,false,1,0].includes(b))break;
+                v=b?a.on_true:a.on_false; switches.set(id,!!b);
+            }else if(/^Reroute/i.test(type(id)))v=Object.values(a)[0];
+            else break;
+        }
+        return v;
+    }
+    const roots=ids.filter(id=>/^(SaveImage|ImageSave|SaveAnimated|SaveVideo|SaveWEBP|VHS_VideoCombine)/i.test(type(id))&&Object.values(args(id)).some(link));
+    if(!roots.length)roots.push(...ids.filter(id=>/^PreviewImage/.test(type(id))));
+    if(!roots.length)return null;
+    const snap=obj?.extra?.M1K2_runtime||ids.map(i=>G[i]._meta?.M1K2_runtime).find(s=>s?.version===1&&[1,2].includes(s.stage)&&typeof s.moss_positive==="string"&&typeof s.k2_positive==="string");
+    const raw=Object.create(null),stack=new Set(),pending=new Set(),order=[];
+    function visit(v,d=0){
+        if(!link(v))return;
+        const id=String(v[0]);
+        if(stack.has(id)||d>190){pending.add(id);return;}
+        if(raw[id])return;
+        stack.add(id);
+        const a=Object.create(null);
+        if(type(id)==="ComfySwitchNode")pending.add(id);
+        for(const [k,orig]of Object.entries(args(id))){
+            let x=unwrap(orig);
+            if(link(x)&&/^(steps|cfg|cfg_scale|seed|noise_seed|denoise|start_at_step|end_at_step|strength|strength_model|strength_clip|weight|sampler_name|scheduler)$/.test(k)){
+                const r=value(x);
+                if(r!==undefined)x=typeof r==="number"&&!Number.isInteger(r)?Number(r.toPrecision(14)):r;
+                else if(type(x[0])==="ComfyMathExpression"){pending.add(id);continue;}
+            }
+            a[k]=x;visit(x,d+1);
+        }
+        raw[id]={...G[id],inputs:a};stack.delete(id);order.push(id);
+    }
+    roots.forEach(id=>visit([id,0]));
+    const samplers=order.filter(i=>_mplIsSamplerClass(type(i)));
+    if(!samplers.length)return null;
+    function path(v,model=false) {
+        const out=new Set(),todo=[v];
+        while(todo.length){
+            const x=todo.pop();if(!link(x))continue;
+            const id=String(x[0]);if(out.has(id)||!raw[id]||_mplIsSamplerClass(type(id)))continue;
+            out.add(id);
+            for(const [k,b]of Object.entries(raw[id].inputs)){
+                if(model && /^(clip|vae|positive|negative|conditioning|latent_image|images?|pixels|samples|mask|text)$/i.test(k))continue;
+                if(link(b))todo.push(b);
+            }
+        }
+        return out;
+    }
+    const ancestry=new Map();
+    function parents(id){
+        if(ancestry.has(id))return ancestry.get(id);
+        const seen=new Set(),todo=[id];
+        while(todo.length){
+            const i=todo.pop();if(seen.has(i)||!raw[i])continue;seen.add(i);
+            for(const x of Object.values(raw[i].inputs))if(link(x))todo.push(String(x[0]));
+        }
+        ancestry.set(id,seen);return seen;
+    }
+    let uncertain=!!pending.size || samplers.some((id,i)=>i&&!parents(id).has(samplers[i-1]));
+    const graph=Object.create(null);for(const id of order)graph[id]=raw[id];
+    const stages=samplers.map((id,k)=>{
+        const a=graph[id].inputs, modelPath=path(a.model||a.guider,true), nodes=Object.create(null);
+        let model="";
+        for(const q of [...modelPath].reverse()){
+            nodes[q]=graph[q];
+            const b=nodes[q].inputs;
+            for(const key of ["unet_name","ckpt_name","diffusion_model","model_name","checkpoint"]){
+                if(typeof b[key]==="string"&&!/lora/i.test(type(q))){model=b[key];break;}
+            }
+        }
+        const fams=mplBaseFamilies(model);
+        const family=fams.size===1?[...fams][0]:"";
+        const name=family==="krea2"?"K2":family?family.toUpperCase():model.split(/[\\/]/).pop()||(en?"Unknown model":"家族未确认");
+        const label=(en?"Pass "+(k+1):(["一采","二采","三采"][k]||"第 "+(k+1)+" 采"))+" · "+name;
+        const loras=mplBranchRawLoras(nodes);
+        return {id,k,label,model,family,name,loras,uncertain,a};
+    });
+    return {graph,stages,snap,uncertain};
+}
+function mplBranchGroups(plan) {
+    const groups=new Map();
+    for(const s of plan.stages){
+        const key=JSON.stringify([s.family,s.model||s.id,s.loras.map(e=>[e.name,e.weight,e.clipWeight,e.off])]);
+        if(!groups.has(key))groups.set(key,{...s,labels:[]});
+        groups.get(key).labels.push(s.label.split(" · ")[0]);
+    }
+    return [...groups.values()].map(g=>({...g,label:g.labels.join(" / ")+" · "+g.name}));
+}
+function mplBranchTrigger(node){
+    const rows=mplParseLoose(String(node.inputs.lora_stack||"[]"))||[];
+    const flat=Array.isArray(rows)?rows:[...(rows.folders||[]).flatMap(f=>f.loras||[]),...(rows.loras||[])];
+    return flat.filter(it=>it&&mplLoraEnabled(it)&&it.triggerEnabled!==false&&!/^(false|0|no|off)$/i.test(String(it.triggerEnabled))).map(it=>{
+        const w=String(it.tags||it.triggerWords||"").trim();
+        return mplTriggerDisabledList(it).length?mplSplitTriggerWords(w).filter(x=>!mplIsTriggerWordDisabled(it,x)).join(", "):w;
+    }).filter(Boolean).join(", ");
+}
+function mplBranchTexts(plan){
+    const g=plan.graph,en=mplGetCurrentLanguage()==="en";
+    function text(v,side,d=0){
+        if(d>35)return "";
+        if(typeof v==="string")return v;
+        if(!Array.isArray(v)||!g[v[0]])return "";
+        const n=g[v[0]],a=n.inputs,t=n.class_type;
+        if(/ConditioningZeroOut/.test(t))return "";
+        if(/MAPowerLoraLoader/i.test(t)&&v[1]===1)return mplBranchTrigger(n);
+        if(/RegexReplace/.test(t))return text(a.string,side,d+1);
+        if(/StringConcatenate/.test(t)){
+            const l=text(a.string_a,side,d+1),r=text(a.string_b,side,d+1);
+            const sep=String(a.delimiter||"");
+            if(/⟪[^⟫]*⟫/.test(sep)){
+                const tags=[...new Set(l.split(",").map(x=>x.trim()).filter(x=>x&&!r.toLowerCase().includes(x.toLowerCase())))];
+                return [...tags,r].join(", ");
+            }
+            return l+sep+r;
+        }
+        for(const key of ["text","value","string","prompt","text_g","conditioning",side])if(a[key]!=null)return text(a[key],side,d+1);
+        return "";
+    }
+    const parts=new Map();
+    for(const s of plan.stages){
+        const a=s.a;
+        const pos=text(a.positive,"positive"),neg=text(a.negative,"negative");
+        const zero=/ConditioningZeroOut/.test(g[a.negative?.[0]]?.class_type||"");
+        if(!pos)continue;
+        const key=JSON.stringify([s.model,pos,neg,zero]);
+        if(!parts.has(key))parts.set(key,{labels:[],name:s.name,pos,neg,zero});
+        parts.get(key).labels.push(s.label.split(" · ")[0]);
+    }
+    return [...parts.values()].map(x=>({...x,label:x.labels.join(" / ")+" · "+x.name}));
+}
+
+
 function mplLorasFromApiPrompt(prompt) {
+    const plan=mplBranchPlan(prompt);
+    return mplBranchRawLoras(plan?.graph||prompt);
+}
+function mplBranchRawLoras(prompt) {
     const out = [];
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt)) return out;
     // 本机补丁（对齐 CMV/工作流口径）：API prompt 里也可能同时存着几套 LoRA 串，
@@ -6205,7 +6571,9 @@ function mplLorasFromJsonText(text) {
     // 表现就是「图里有生成参数，但没找到 LoRA」。
     const data = mplParseLoose(String(text || ""));
     if (!data || typeof data !== "object") return [];
-    const fromApi = mplLorasFromApiPrompt(data);
+    const active=mplBranchPlan(data);
+    if(active)return mplMergeLoraEntries(mplBranchRawLoras(active.graph));
+    const fromApi = mplBranchRawLoras(data);
     const fromWf = mplLorasFromWorkflow(data);
     // 本机补丁：API prompt 分支带采样链可达性过滤（与看图插件口径一致，只含真正生效的 LoRA），
     // workflow 分支会因草稿/未接线的 LoraManager 节点多读出一批（实测 6 个 → 27 个）。
@@ -6805,7 +7173,7 @@ function mplDialog(opts = {}) {
         overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) finish(null); });
 
         overlay.appendChild(box);
-        document.body.appendChild(overlay);
+        mplBodyAppend(overlay);
         document.addEventListener("keydown", onKey, true);
         setTimeout(() => {
             if (input) { try { input.focus(); input.select(); } catch (e) {} }
@@ -6907,7 +7275,9 @@ function _mplModelNameFromLink(g, lk, depth) {
 // 从 API prompt 抽采样参数 —— 按「采样节点」分段返回（一段主采样 / 二段二采…），
 // 每段 rows；底模只展示不套用（k=_model）。12/05 改：原来混成一张表，二采会一键乱套。
 function mplSampleParamsFromPrompt(promptText) {
-    const g = mplMetaParseJson(promptText);
+    const orig=mplMetaParseJson(promptText);
+    const plan=mplBranchPlan(orig);
+    const g=plan?.graph||orig;
     if (!g || typeof g !== "object") return null;
     const segments = [];
     for (const id in g) {
@@ -6961,6 +7331,20 @@ function mplSampleParamsFromPrompt(promptText) {
         });
         const ranks = _mplTopoRanks(segments.map(sg => sg.id), edges);
         segments.forEach(sg => { sg.rank = ranks.get(sg.id); });
+    }
+    if(plan){
+        const ordered=[];
+        for(const s of plan.stages){
+            const seg=segments.find(n=>n.id===s.id);
+            if(!seg)continue;
+            seg.label=s.label+(plan.snap?.stage===1 && s.k>0?(mplGetCurrentLanguage()==="en"?" (planned)":"（后续配方）"):"");seg.uncertain=s.uncertain;seg.rank=s.k;seg.family=s.family;
+            if(s.model){
+                seg.rows=seg.rows.filter(r=>r.k!=="_model");
+                seg.rows.unshift({k:"_model",label:mplT("模型"),v:s.model,src:mplT("连线追源")});
+            }
+            ordered.push(seg);
+        }
+        return ordered.length?ordered:null;
     }
     return segments.length ? segments : null;
 }
@@ -7101,11 +7485,17 @@ function mplGalleryPromptFromJson(s) {
     return cands[0] || null;
 }
 function mplPromptsFromPrompt(promptText) {
-    const g = mplMetaParseJson(promptText);
+    const orig=mplMetaParseJson(promptText);
+    const plan=mplBranchPlan(orig);
+    const g=plan?.graph||orig;
     if (!g || typeof g !== "object") return null;
     // ① MOSS 画框还原优先（链上有 moss_box 时正文走还原块）
+    // Use the actual CLIP inputs recorded on the M1K2 save branch, never infer them from widget text.
+    const m1 = plan?.snap||orig["80"]?._meta?.M1K2_runtime;
+    const snapshot = m1?.version === 1 && [1, 2].includes(m1.stage) &&
+        typeof m1.moss_positive === "string" && typeof m1.k2_positive === "string" ? m1 : null;
     let moss = null;
-    try { moss = mplMossChains(promptText); } catch (e) { moss = null; }
+    try { moss = mplMossChains(plan?g:promptText); } catch (e) { moss = null; }
     function L(v) { return (v && typeof v === "object" && v.length >= 1) ? String(v[0]) : null; }
     const PLAIN_FIRST = ["k2ed_提示词", "k2ed_prompt", "base_prompt", "positive", "text", "value", "string", "prompt_text", "positive_text"];
     const diag = [];   // 正向链路诊断：正文抓不到时给用户看链上每一步，一眼定位结构（不再两头猜）
@@ -7215,7 +7605,7 @@ function mplPromptsFromPrompt(promptText) {
             : (typeof ins.text === "string" ? ins.text : "");
         if (t && t.trim().length > showBest.length) showBest = t.trim();
     }
-    if (showBest.length >= 30 && showBest !== pos.join("\n\n").trim()) {
+    if (showBest.length >= 30 && showBest !== [...new Set(pos)].join("\n\n").trim()) {
         pos.length = 0;
         pos.push(showBest);
     }
@@ -7241,13 +7631,19 @@ function mplPromptsFromPrompt(promptText) {
         }
         if (best) {
             pos.push(best);
-            if (diag.length < 24) diag.push({ ct: "兜底取长文本 " + bestAt, strs: {} });
+            if (diag.length < 24) diag.push({ ct: mplT("兜底取长文本 ") + bestAt, strs: {} });
         }
     }
-    if (!pos.length && !neg.length && !moss && !negZero) return null;
+    const groups=plan&&!snapshot&&!moss?.length?mplBranchTexts(plan):[];
+    if(!pos.length&&!neg.length&&!moss&&!negZero&&!snapshot&&!groups.length)return null;
+    if(groups.length){
+        pos.splice(0,pos.length,...groups.map(x=>x.pos).filter(Boolean));
+        neg.splice(0,neg.length,...groups.map(x=>x.neg).filter(Boolean));
+    }
     return {
-        positive: pos.join("\n\n"),
-        negative: neg.join("\n\n"),
+        snapshot, groups, uncertain:plan?.uncertain,
+        positive: snapshot ? (snapshot.stage === 1 ? snapshot.moss_positive : snapshot.k2_positive) : pos.join("\n\n"),
+        negative: [...new Set(neg)].join("\n\n"),
         moss: moss,
         negZero: negZero && !neg.length,
         diagPos: diag,
@@ -7453,12 +7849,14 @@ function mplMetaFromWorkflow(wfText) {
 // 统一入口：prompt 优先，workflow 兜底，A1111 parameters 补提示词
 function mplExtractMetaInfo(promptText, workflowText, parametersText) {
     const out = { params: null, prompts: null, moss: null, negZero: false, src: "", hasSampler: false };
+    if(!promptText && workflowText && mplBranchPlan(workflowText))promptText=workflowText;
     const p = mplSampleParamsFromPrompt(promptText);
     const pr = mplPromptsFromPrompt(promptText);
     if (p) { out.params = p; out.hasSampler = true; out.src = "prompt JSON"; }
     if (pr) {
         out.prompts = { positive: pr.positive, negative: pr.negative };
         out.moss = pr.moss || null;
+        out.m1k2 = pr.snapshot || null; out.groups=pr.groups||[]; out.uncertain=pr.uncertain;
         out.negZero = !!pr.negZero;
         out.diagPos = pr.diagPos || [];
         out.src = out.src || "prompt JSON";
@@ -7473,7 +7871,7 @@ function mplExtractMetaInfo(promptText, workflowText, parametersText) {
     }
     if (!out.prompts && parametersText) {
         const pa = mplPromptsFromParameters(parametersText);
-        if (pa) { out.prompts = pa; out.src = "A1111 参数"; }
+        if (pa) { out.prompts = pa; out.src = mplT("A1111 参数"); }
     }
     return out;
 }
@@ -7576,7 +7974,7 @@ function _mplCanvasNodeFams(allNodes, node) {
     const L = graph && graph.links;
     const getLink = (lid) => {
         if (!L) return null;
-        let l = L[lid] || L[String(lid)];
+        let l = L[lid] || L[String(lid)] || L.get?.(lid);
         if (l) return l;
         if (typeof L.find === "function") return L.find(x => x && (x.id === lid || String(x.id) === String(lid))) || null;
         return null;
@@ -7649,9 +8047,11 @@ function mplPairSegmentsToCanvas(segs, segFams) {
     });
     const famOK = (idx, node) => {
         const f = (segFams || [])[idx];
+        if(!node)return true;
         if (!f || !f.size) return true;
         // 12/07 十修：按「配对目标节点自己的底模家族」隔离
         const nf = _mplCanvasNodeFams(allNodes, node);
+        if(f.size===1 && nf.size!==1)return false;
         if (!nf.size) {
             // 12/07 十五修：节点链追不动（加载器在子图里/model 未连线）→ 兜底全图（含子图）底模并集
             const union = _mplCanvasBaseUnion();
@@ -7907,7 +8307,7 @@ function _mplCopyFallback(text, done) {
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.style.cssText = "position:fixed;opacity:0;left:-9999px;";
-    document.body.appendChild(ta);
+    mplBodyAppend(ta);
     ta.select();
     try { document.execCommand("copy"); done(); } catch (e) {}
     ta.remove();
@@ -7953,7 +8353,7 @@ function mplEditValueAt(anchorEl, currentValue, opts = {}) {
         };
         const onDown = (e) => { if (!wrap.contains(e.target)) finish(null); };
 
-        document.body.appendChild(wrap);
+        mplBodyAppend(wrap);
 
         try {
             const r = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
@@ -7993,7 +8393,7 @@ function mplDownloadJson(filename, data) {
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
-    document.body.appendChild(a);
+    mplBodyAppend(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -8041,7 +8441,7 @@ async function mplImportSidebarBackup(payload) {
             body: JSON.stringify({ name, content }),
         });
         const rj = await resp.json().catch(() => ({}));
-        if (rj && rj.status === "error") throw new Error(rj.message || `保存预设 ${name} 失败`);
+        if (rj && rj.status === "error") throw new Error(rj.message || mplTF`保存预设 ${name} 失败`);
     }
     MPL_SIDEBAR.presets = data.presets;
     MPL_SIDEBAR.categories = data.categories;
@@ -8174,7 +8574,7 @@ function mplPresetFolders(content) {
     if (!content) return [];
     if (Array.isArray(content)) return content.filter(f => f && Array.isArray(f.loras));
     if (Array.isArray(content.folders)) return content.folders.filter(f => f && Array.isArray(f.loras));
-    if (Array.isArray(content.loras)) return [{ name: "预设", loras: content.loras }];
+    if (Array.isArray(content.loras)) return [{ name: mplT("预设"), loras: content.loras }];
     return [];
 }
 
@@ -8500,7 +8900,7 @@ const MA_LoraPreview = (() => {
                     if (div) div.innerHTML = `<div style="padding:20px;color:#888;text-align:center;">${mplT("无预览图")}</div>`;
                 };
                 div.appendChild(img);
-                document.body.appendChild(div);
+                mplBodyAppend(div);
                 place(row.getBoundingClientRect());
             }, 300);
         };
@@ -8524,8 +8924,8 @@ function mplClearLoraPreview() {
 // ---------------------------------------------------------------------------
 // i18n helpers
 // ---------------------------------------------------------------------------
-// 语言判定：跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language。
-// 可用 localStorage MPL_LANG = "zh"/"en" 手动覆盖；取不到设置时默认英文。
+// 语言判定：默认跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language。
+// 可在「其他设置 → 界面语言」中手动切换，底层用 localStorage MPL_LANG = "zh"/"en" 覆盖；取不到设置时默认英文。
 function mplGetCurrentLanguage() {
     try {
         const override = localStorage.getItem("MPL_LANG");
@@ -8554,6 +8954,232 @@ function mplTranslateText(text, lang) {
 
 function mplT(text) {
     return mplTranslateText(text, mplGetCurrentLanguage());
+}
+
+// ===== 节点本体中英文同步（标题 / 输入输出端口 / widget 标签 / tooltip / 节点面板） =====
+// 「其他设置 → 界面语言」不仅切换插件弹窗，也同步切换本插件所有节点界面；
+// 默认（未手动覆盖 MPL_LANG）仍然跟随 ComfyUI 自身语言设置。
+const MPL_LOCALIZED_NODE_TYPES = ["MAPowerLoraLoader", "MALLMStyleFilter"];
+const MPL_NODE_LOCALE_DEFS = { zh: {}, en: {} };
+let mplNodeDefsLoadPromise = null;
+
+function mplLoadNodeLocaleDefs() {
+    if (mplNodeDefsLoadPromise) return mplNodeDefsLoadPromise;
+    mplNodeDefsLoadPromise = (async () => {
+        try {
+            let resp = null;
+            try {
+                if (typeof api !== "undefined" && api && typeof api.fetchApi === "function") {
+                    resp = await api.fetchApi("/malora/node_defs", { cache: "no-store" });
+                }
+            } catch (e) { resp = null; }
+            if (!resp || !resp.ok) {
+                try { resp = await fetch("i18n", { cache: "no-store" }); } catch (e) { resp = null; }
+            }
+            if (!resp || !resp.ok) return MPL_NODE_LOCALE_DEFS;
+            const raw = await resp.json();
+            const pick = (lang) => {
+                const entry = raw && raw[lang];
+                if (!entry) return {};
+                if (entry.nodeDefs && typeof entry.nodeDefs === "object") return entry.nodeDefs;
+                return (typeof entry === "object") ? entry : {};
+            };
+            const zh = pick("zh");
+            const en = pick("en");
+            if (zh && en && (zh.MAPowerLoraLoader || zh.MALLMStyleFilter || en.MAPowerLoraLoader || en.MALLMStyleFilter)) {
+                MPL_NODE_LOCALE_DEFS.zh = zh;
+                MPL_NODE_LOCALE_DEFS.en = en;
+            }
+        } catch (e) { /* 拿不到节点词典时保持 ComfyUI 默认行为 */ }
+        return MPL_NODE_LOCALE_DEFS;
+    })();
+    return mplNodeDefsLoadPromise;
+}
+
+function mplCurrentNodeLocale(type) {
+    const lang = mplGetCurrentLanguage() === "zh" ? "zh" : "en";
+    const defs = MPL_NODE_LOCALE_DEFS[lang] || {};
+    return defs[type] || null;
+}
+
+function mplKnownNodeTitles(type) {
+    const names = new Set([type]);
+    for (const lang of ["zh", "en"]) {
+        const d = (MPL_NODE_LOCALE_DEFS[lang] || {})[type];
+        if (d && d.display_name) names.add(d.display_name);
+    }
+    return names;
+}
+
+function mplSetObjProp(obj, key, value) {
+    if (!obj) return false;
+    try {
+        Object.defineProperty(obj, key, { value, writable: true, configurable: true, enumerable: true });
+        return true;
+    } catch (e) {
+        try { obj[key] = value; return true; } catch (_) { return false; }
+    }
+}
+
+function mplApplyLocaleToNodeData(nodeData) {
+    if (!nodeData || !nodeData.name) return;
+    const type = nodeData.name;
+    const loc = mplCurrentNodeLocale(type);
+    if (!loc) return;
+    // nodeData 可能是 ComfyNodeDefImpl 实例，display_name/description 是原型上的只读 getter，
+    // 直接赋值会抛错；这里用 defineProperty 在实例上覆盖，确保菜单/提示读到手动语言。
+    if (loc.display_name) mplSetObjProp(nodeData, "display_name", loc.display_name);
+    if (loc.description) mplSetObjProp(nodeData, "description", loc.description);
+    const trInputs = loc.inputs || {};
+    for (const [name, tr] of Object.entries(trInputs)) {
+        if (!tr || typeof tr !== "object") continue;
+        try {
+            if (nodeData.inputs && nodeData.inputs[name] && tr.tooltip) {
+                mplSetObjProp(nodeData.inputs[name], "tooltip", tr.tooltip);
+            }
+            for (const group of ["required", "optional"]) {
+                const slot = nodeData.input && nodeData.input[group] && nodeData.input[group][name];
+                if (Array.isArray(slot) && slot[1] && typeof slot[1] === "object" && tr.tooltip) {
+                    mplSetObjProp(slot[1], "tooltip", tr.tooltip);
+                }
+            }
+        } catch (e) { /* skip */ }
+    }
+    const trOutputs = loc.outputs || {};
+    if (nodeData.outputs && typeof nodeData.outputs === "object") {
+        for (const [idx, tr] of Object.entries(trOutputs)) {
+            try {
+                if (nodeData.outputs[idx] && tr && tr.tooltip) mplSetObjProp(nodeData.outputs[idx], "tooltip", tr.tooltip);
+            } catch (e) { /* skip */ }
+        }
+    }
+}
+
+function mplRefreshRegisteredNodeDefs() {
+    try {
+        const lg = (typeof LiteGraph !== "undefined" && LiteGraph) ? LiteGraph : (window.LiteGraph || null);
+        const reg = lg && lg.registered_node_types;
+        if (!reg) return;
+        for (const type of MPL_LOCALIZED_NODE_TYPES) {
+            try {
+                const loc = mplCurrentNodeLocale(type);
+                const T = reg[type];
+                if (!loc || !T) continue;
+                if (loc.display_name) mplSetObjProp(T, "title", loc.display_name);
+                if (loc.description) mplSetObjProp(T, "description", loc.description);
+                if (T.nodeData) mplApplyLocaleToNodeData(T.nodeData);
+            } catch (e) { /* 单个类型失败不影响其他节点 */ }
+        }
+    } catch (e) { /* ignore */ }
+}
+
+function mplApplyLocaleToNode(node) {
+    if (!node) return;
+    const type = node.type || node.comfyClass;
+    if (!MPL_LOCALIZED_NODE_TYPES.includes(type)) return;
+    const loc = mplCurrentNodeLocale(type);
+    if (!loc) return;
+
+    // 只改节点默认标题；用户自己重命名过的标题保持不动
+    const knownTitles = mplKnownNodeTitles(type);
+    if (loc.display_name && (!node.title || knownTitles.has(node.title))) {
+        node.title = loc.display_name;
+    }
+    try { if (node.constructor && loc.display_name) node.constructor.title = loc.display_name; } catch (e) {}
+
+    const trInputs = loc.inputs || {};
+    for (const inp of (node.inputs || [])) {
+        if (!inp) continue;
+        const tr = trInputs[inp.name];
+        if (!tr) continue;
+        if (tr.name) {
+            inp.localized_name = tr.name;
+            if (inp.label !== undefined && inp.label !== null && inp.label !== "") inp.label = tr.name;
+        }
+        if (tr.tooltip) {
+            try { inp.tooltip = tr.tooltip; } catch (e) {}
+        }
+    }
+    const trOutputs = loc.outputs || {};
+    (node.outputs || []).forEach((out, idx) => {
+        if (!out) return;
+        const tr = trOutputs[String(idx)];
+        if (!tr) return;
+        if (tr.name) out.localized_name = tr.name;
+        if (tr.tooltip) {
+            try { out.tooltip = tr.tooltip; } catch (e) {}
+        }
+    });
+    for (const w of (node.widgets || [])) {
+        if (!w || !w.name) continue;
+        const tr = trInputs[w.name];
+        if (!tr) continue;
+        try { if (tr.name) w.label = tr.name; } catch (e) {}
+        if (tr.tooltip) {
+            try { w.tooltip = tr.tooltip; } catch (e) {}
+            try { if (w.options && typeof w.options === "object") w.options.tooltip = tr.tooltip; } catch (e) {}
+        }
+    }
+}
+
+function mplRebuildLoaderPanel(node) {
+    if (!node || node.type !== "MAPowerLoraLoader") return;
+    try {
+        if (!node.embeddedDiv || typeof node.createDOMInterface !== "function") return;
+        try { if (node._mplResizeObserver) { node._mplResizeObserver.disconnect(); node._mplResizeObserver = null; } } catch (e) {}
+        node._mplGuardInstalled = false;
+        if (node._mplLayoutSyncTimers) {
+            try { node._mplLayoutSyncTimers.forEach(t => clearTimeout(t)); } catch (e) {}
+            node._mplLayoutSyncTimers = [];
+        }
+        if (node.widgets) node.widgets = node.widgets.filter(w => w && w.name !== "mpl_ui");
+        node._mplDomWidget = null;
+        try { node.embeddedDiv.remove(); } catch (e) {}
+        node.embeddedDiv = null;
+        node.listContainer = null;
+        node.mainSplit = null;
+        node.sidebarEl = null;
+        node.mainPane = null;
+        node.createDOMInterface();
+        node._mplSyncDOMLayout?.();
+        node._mplScheduleLayoutSync?.();
+        try { node.setDirtyCanvas?.(true, true); } catch (e) {}
+    } catch (e) {
+        try { console.warn("[MA Loader] 节点界面切换语言失败:", e); } catch (_) {}
+    }
+}
+
+async function mplApplyNodeLanguageOverride() {
+    await mplLoadNodeLocaleDefs();
+    mplRefreshRegisteredNodeDefs();
+    let nodes = [];
+    try { nodes = (app && app.graph && app.graph._nodes) ? app.graph._nodes.slice() : []; } catch (e) { nodes = []; }
+    for (const node of nodes) {
+        if (!node || !MPL_LOCALIZED_NODE_TYPES.includes(node.type)) continue;
+        mplApplyLocaleToNode(node);
+        if (node.type === "MAPowerLoraLoader") mplRebuildLoaderPanel(node);
+    }
+    try { app?.canvas?.setDirty?.(true, true); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent("mpl-language-changed", { detail: { lang: mplGetCurrentLanguage() } })); } catch (e) {}
+}
+
+// 启动时预载节点词典；若用户已有手动覆盖语言，也立即同步到画布上已存在的节点
+if (typeof window !== "undefined") {
+    const _mplNodeI18nBoot = () => {
+        mplLoadNodeLocaleDefs().then(() => {
+            mplRefreshRegisteredNodeDefs();
+            try {
+                const nodes = (app && app.graph && app.graph._nodes) ? app.graph._nodes.slice() : [];
+                for (const node of nodes) {
+                    if (!node || !MPL_LOCALIZED_NODE_TYPES.includes(node.type)) continue;
+                    mplApplyLocaleToNode(node);
+                }
+            } catch (e) { /* ignore */ }
+        });
+    };
+    setTimeout(_mplNodeI18nBoot, 300);
+    setTimeout(_mplNodeI18nBoot, 1200);
+    setTimeout(_mplNodeI18nBoot, 3000);
 }
 
 // 带插值的模板字符串：先查模板词典（\u0001 为占位符），否则按片段查普通词典
@@ -9504,7 +10130,8 @@ app.registerExtension({
                 if(this.embeddedDiv) return;
 
                 this.embeddedDiv = document.createElement("div");
-                this.embeddedDiv.className = "mpl-embedded-container notranslate";
+                this.embeddedDiv.className = "mpl-embedded-container notranslate tl-no-translate";
+        try { this.embeddedDiv.setAttribute("translate", "no"); this.embeddedDiv.setAttribute("data-magic-i18n", "manual"); } catch (e) {}
                 this.embeddedDiv.setAttribute("translate", "no");
                 // 反查用：DOM 事件目标向上找得到所属节点（拖入判定不再只靠坐标）
                 try { this.embeddedDiv.__mplNodeRef = this; } catch (e) {}
@@ -10031,7 +10658,7 @@ app.registerExtension({
                 }));
                 const favItem = (n, cname) => ({
                     label: n.replace(/^.*[\\/]/, ""),
-                    title: n + (cname ? "（" + cname + "）" : ""),
+                    title: n + (cname ? mplT("（") + cname + mplT("）") : ""),
                     kind: "favorite",
                     payload: { kind: "mpl-favorite", name: n },
                     onClick: () => this._mplAddLoraByName(n),
@@ -10239,7 +10866,7 @@ app.registerExtension({
                             ghost = document.createElement("div");
                             ghost.textContent = it.label || it.payload.name || "";
                             ghost.style.cssText = "position:fixed;z-index:10090;pointer-events:none;background:rgba(30,31,38,0.96);border:1px solid #6c8cff;color:#e8e8ee;padding:3px 8px;border-radius:6px;font-size:11px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 6px 18px rgba(0,0,0,0.5);";
-                            document.body.appendChild(ghost);
+                            mplBodyAppend(ghost);
                         }
                         ghost.style.left = (ev.clientX + 12) + "px";
                         ghost.style.top = (ev.clientY + 12) + "px";
@@ -10309,7 +10936,7 @@ app.registerExtension({
                     row.onclick = (ev) => { ev.stopPropagation(); close(); it.fn(); };
                     menu.appendChild(row);
                 });
-                document.body.appendChild(menu);
+                mplBodyAppend(menu);
                 const r = menu.getBoundingClientRect();
                 if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
                 if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
@@ -10406,9 +11033,9 @@ app.registerExtension({
                 const uid = String(tok).slice(2);
                 const folder = (this.loraData.folders || []).find(f => this._uidFor(f) === uid);
                 if (!folder) return;
-                const def = folder.name || "预设";
+                const def = folder.name || mplT("预设");
                 const name = await mplAsk(mplT("保存为预设"), def, {
-                    message: category ? `保存到分类「${category}」，预设名称：` : mplT("预设名称："),
+                    message: category ? mplTF`保存到分类「${category}」，预设名称：` : mplT("预设名称："),
                 });
                 if (!name || !name.trim()) return;
                 const content = { folders: [JSON.parse(JSON.stringify(folder))] };
@@ -10479,7 +11106,57 @@ app.registerExtension({
                 const ta = document.createElement("textarea");
                 ta.style.cssText = "width:100%;height:108px;resize:vertical;background:#15161c;border:1px solid #3b3d49;border-radius:8px;color:#dfe3f2;font:12px/1.6 Consolas,monospace;padding:10px;box-sizing:border-box;";
                 ta.placeholder = "<lora:wlop_c1-st4000:0.40:0.40> <lora:light_c1-st2000:0.40:1.00>";
-                body.appendChild(ta);
+                const branchBar=document.createElement("div");
+            branchBar.style.cssText="display:none;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px";
+            body.appendChild(branchBar);
+            let activeBranch=null,branchButtons=[];
+            function branchTarget(item) {
+                const fams=_mplCanvasNodeFams(app.graph?._nodes||[],item);
+                return fams.size?fams:mplBaseFamilies(item?.title||"");
+            }
+            function chooseBranch(group) {
+                if(activeBranch){
+                    activeBranch.text=ta.value;
+                    activeBranch.enabled=parsed.map(x=>x.enabled);
+                }
+                activeBranch=group;
+                for(const [btn,entry]of branchButtons){
+                    const on=group===entry;
+                    btn.setAttribute("aria-pressed",String(on));
+                    btn.style.background=on?"#365d88":"#262b38";
+                    btn.style.borderColor=on?"#79b6f5":"#475264";
+                }
+                if(!group)return;
+                if(targetSel&&group.family){
+                    const picks=targetList.map((n,i)=>[i,branchTarget(n)]).filter(([,f])=>f.size===1&&f.has(group.family));
+                    if(picks.length===1)targetSel.value=String(picks[0][0]);
+                }
+                _mplStringImportFams=group.family?new Set([group.family]):null;
+                ta.value=group.text;
+                parseAndRender();
+                if(group.enabled){parsed.forEach((x,i)=>{if(i<group.enabled.length)x.enabled=group.enabled[i]});render();}
+                dropStatus.textContent=group.label+" · "+parsed.length+" LoRA";
+            }
+            const showBranchTabs=(groups)=>{
+                branchBar.replaceChildren();activeBranch=null;branchButtons=[];
+                branchBar.style.display=groups.length?"flex":"none";
+                if(!groups.length)return;
+                const en=mplGetCurrentLanguage()==="en",lab=document.createElement("span");
+                lab.textContent=en?"Import one group":"选择要导入的一组";
+                lab.style.color="#acbbd4";branchBar.appendChild(lab);
+                for(const g of groups){
+                    const btn=document.createElement("button");btn.type="button";
+                    btn.textContent=(g.uncertain?(en?"Candidate · ":"待确认 · "):"")+g.label+" ("+g.loras.length+")";
+                    btn.style.cssText="cursor:pointer;border-radius:7px;padding:6px 10px;color:#edf4ff;border:1px solid";
+                    btn.title=g.model;btn.onclick=()=>chooseBranch(g);
+                    branchBar.appendChild(btn);branchButtons.push([btn,g]);
+                }
+                const fams=branchTarget(targetSel?targetList[Number(targetSel.value)]:this);
+                const best=groups.find(g=>g.loras.length && g.family&&fams.has(g.family));
+                chooseBranch(best||groups.find(g=>g.loras.length)||groups[0]);
+            };
+            body.appendChild(ta);
+
 
                 const nameRow = document.createElement("div");
                 nameRow.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
@@ -10488,7 +11165,7 @@ app.registerExtension({
                 nameLab.style.cssText = "color:#929ca9;";
                 const nameInput = document.createElement("input");
                 nameInput.type = "text";
-                nameInput.value = "LORA串";
+                nameInput.value = mplT("LORA串");
                 nameInput.style.cssText = "flex:1;min-width:150px;background:#15161c;border:1px solid #3b3d49;border-radius:7px;color:#e8e8ee;padding:6px 9px;";
                 nameRow.append(nameLab, nameInput);
                 body.appendChild(nameRow);
@@ -10512,7 +11189,7 @@ app.registerExtension({
                         const groups = ((n.loraData && n.loraData.folders) || []).length;
                         op.value = String(i);
                         op.textContent = mplT("MA 加载器 #") + (n.id == null ? "?" : n.id)
-                            + (nm ? "（" + nm + "）" : "")
+                            + (nm ? mplT("（") + nm + mplT("）") : "")
                             + (groups ? mplT("　已有 ") + groups + mplT(" 组") : "")
                             + (pos ? mplT("　位置 ") + Math.round(pos[0]) + "," + Math.round(pos[1]) : "");
                         if (n === this) op.selected = true;
@@ -10639,7 +11316,7 @@ app.registerExtension({
                     if (ready) {
                         const hit = ready.filter(r => (r.candidates && r.candidates.length)
                             || (r.localNear && r.localNear.length)).length;
-                        findLinksBtn.textContent = mplT("🔗 LoRA缺失查找已就绪") + (hit ? "（" + hit + "/" + miss.length + "）" : "");
+                        findLinksBtn.textContent = mplT("🔗 LoRA缺失查找已就绪") + (hit ? mplT("（") + hit + "/" + miss.length + mplT("）") : "");
                         findLinksBtn.title = mplT("候选已按 LoRA 分组准备好，点击打开查看");
                         findLinksBtn.style.borderColor = "#3f8f6b";
                         findLinksBtn.style.background = "#12301f";
@@ -10865,7 +11542,7 @@ app.registerExtension({
                     box.appendChild(foot);
                     ov.appendChild(box);
                     ov.addEventListener("click", (e) => { if (e.target === ov) back(); });
-                    document.body.appendChild(ov);
+                    mplBodyAppend(ov);
                 };
                 findLinksBtn.onclick = async () => {
                     findLinksBtn.disabled = true;
@@ -10894,7 +11571,7 @@ app.registerExtension({
                             const items = await collect();
                             if (!items) return;
                             const target = targetSel ? targetList[Number(targetSel.value)] : this;
-                            addToNode(nameInput.value.trim() || "LORA串", items, target);
+                            addToNode(nameInput.value.trim() || mplT("LORA串"), items, target);
                             close();
                         },
                     });
@@ -10905,9 +11582,7 @@ app.registerExtension({
                 // 拖入解析成功就自动开抓（放到下一帧，先让列表画出来），按钮只显示三态：
                 // 待抓（解析刚完成的一瞬）/ 正在抓 / 已就绪；点开直接用缓存，不重算、不重追链。
                 const metaCache = { key: "", running: false, done: false, info: null, ms: 0 };
-                const metaKeyOf = (m) => m
-                    ? [m.name || "", (m.prompt || "").length, (m.workflow || "").length, (m.parameters || "").length].join("|")
-                    : "";
+                const metaKeyOf = (m) => m || null;
                 const metaInfoNow = () => {
                     if (!lastMediaMeta) return null;
                     const key = metaKeyOf(lastMediaMeta);
@@ -10983,7 +11658,7 @@ app.registerExtension({
                     document.addEventListener("keydown", escHandler, true);
                     box.append(head, mid, foot);
                     overlay.appendChild(box);
-                    document.body.appendChild(overlay);
+                    mplBodyAppend(overlay);
                     return p;
                 };
                 const openPromptsPanel = () => {
@@ -10991,7 +11666,7 @@ app.registerExtension({
                     const info = metaInfoNow();
                     if (!info) { void mplAlert(mplT("请先把带生成参数的图片（或工作流 json）拖进上面的拖入区，再点「提示词抓取」。")); return; }
                     if (!info.prompts && !info.moss) { void mplAlert(mplT("这张图里没抓到提示词（可能只有 LoRA/采样信息没有文本，或元数据被清理过）。")); return; }
-                    const p = mkMetaOverlay(mplT("提示词（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + "）", 680);
+                    const p = mkMetaOverlay(mplT("提示词（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + mplT("）"), 680);
                     const mkSec = (label, text, extra) => {
                         const wrap = document.createElement("div");
                         wrap.style.cssText = "margin-bottom:14px;";
@@ -11015,12 +11690,37 @@ app.registerExtension({
                         wrap.append(hd, pre);
                         return wrap;
                     };
-                    if (info.moss && info.moss.length) {
+                    const grouped=info.groups?.length>0;
+                    if(grouped){
+                        const en=mplGetCurrentLanguage()==="en";
+                        for(const group of info.groups){
+                            const label=(info.uncertain?(en?"Candidate · ":"待确认 · "):"")+group.label;
+                            if(group.pos)p.mid.appendChild(mkSec(label+(en?" · Positive":" · 正向"),group.pos));
+                            if(group.neg)p.mid.appendChild(mkSec(label+(en?" · Negative":" · 负向"),group.neg));
+                            else if(group.zero){
+                                const msg=document.createElement("div");
+                                msg.textContent=label+(en?" · Negative conditioning zeroed":" · 负向条件置零");
+                                msg.style.cssText="font-size:12px;color:#a9b7ce;margin:2px 0 12px";
+                                p.mid.appendChild(msg);
+                            }
+                        }
+                    }
+                    if (info.m1k2) {
+                        const snap = info.m1k2;
+                        const en = mplGetCurrentLanguage() === "en";
+                        for (const [title, body] of [
+                            [en ? "MOSS · first pass · CLIP input" : "MOSS 一采正文（CLIP 实际输入）", snap.moss_positive],
+                            [snap.stage===1?(en?"K2 · prepared for pass 2":"K2 二采正文（后续配方）"):(en?"K2 · second pass · CLIP input":"K2 二采正文（CLIP 实际输入）"), snap.k2_positive]
+                        ]) {
+                            p.mid.appendChild(mkSec(title, body || (en ? "Not recorded in the source PNG" : "原一采图没有该记录")));
+                        }
+                    }
+                    if (grouped) { /* stage panels above */ } else if (info.moss && info.moss.length) {
                         // MOSS 画框还原（口径对齐 ComfyMediaViewer）：触发词 + 画框列表，画框 JSON 原文可复制回导
                         let all = "", rawJson = "";
                         info.moss.forEach((r, i) => {
                             const lines = [];
-                            if (info.moss.length > 1) lines.push(mplT("【第") + (i + 1) + mplT("段采样 · ") + (r.sampler || "") + "】");
+                            if (info.moss.length > 1) lines.push(mplT("【第") + (i + 1) + mplT("段采样 · ") + (r.sampler || "") + mplT("】"));
                             const tr = (r.text || "").trim();
                             if (tr && !/^[\s,，、;；.。]+$/.test(tr)) lines.push(tr);
                             if (r.caption) lines.push(mplT("[整图描述] ") + r.caption);
@@ -11032,8 +11732,8 @@ app.registerExtension({
                         const extra = [{ text: mplT("复制还原结果"), val: all }];
                         if (rawJson) extra.push({ text: mplT("复制画框 JSON（框框插件导入用）"), val: rawJson });
                         p.mid.appendChild(mkSec(mplT("正向提示词（MOSS 工作流 JSON 还原）"), all, extra));
-                        // 正向原文（画框载荷进 CLIP 的那串，CMV 同款显示）
-                        if (info.prompts && info.prompts.positive) {
+                        // Legacy fallback. A recorded snapshot already displays the exact CLIP input above.
+                        if (!info.m1k2 && info.prompts && info.prompts.positive) {
                             p.mid.appendChild(mkSec(mplT("正向原文（进 CLIP 的画框载荷）"), info.prompts.positive));
                         }
                     } else if (info.prompts && info.prompts.positive) {
@@ -11047,7 +11747,7 @@ app.registerExtension({
                         d.style.cssText = "font-size:11px;color:#9aa3b2;line-height:1.5;background:#15161c;border:1px solid #33353f;border-radius:8px;padding:8px 10px;margin-bottom:14px;word-break:break-all;";
                         const chain = info.diagPos.map(x => {
                             const strs = Object.entries(x.strs || {}).map(([k, v]) => k + ":«" + v + "…»").join(" | ");
-                            return x.ct + (strs ? "（" + strs + "）" : "");
+                            return x.ct + (strs ? mplT("（") + strs + mplT("）") : "");
                         }).join("  →  ");
                         d.textContent = mplT("链路诊断（正向追链顺序）：") + chain;
                         p.mid.appendChild(d);
@@ -11057,7 +11757,7 @@ app.registerExtension({
                     if (framesTxt) {
                         p.mid.appendChild(mkSec(mplT("画框元素清单（") + framesTxt.split("\n").length + mplT(" 项 · 从正向里的画框 JSON 渲染）"), framesTxt));
                     }
-                    if (info.prompts && info.prompts.negative) {
+                    if(grouped) { /* stage negatives above */ } else if (info.prompts && info.prompts.negative) {
                         p.mid.appendChild(mkSec(mplT("负向提示词"), info.prompts.negative));
                     } else if (info.negZero) {
                         const d = document.createElement("div");
@@ -11079,7 +11779,7 @@ app.registerExtension({
                         return mr ? mplBaseFamilies(mr.v) : new Set();
                     });
                     const pairs = mplPairSegmentsToCanvas(segs, segFams);   // 段 ↔ 画布采样节点配对（含家族隔离）
-                    const p = mkMetaOverlay(mplT("采样参数（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + "）", 640);
+                    const p = mkMetaOverlay(mplT("采样参数（拖入图片抓取 · 来源：") + (info.src || mplT("图片元数据")) + mplT("）"), 640);
                     const multi = segs.length > 1;
                     const head = document.createElement("div");
                     head.textContent = multi
@@ -11090,7 +11790,7 @@ app.registerExtension({
                     const segState = [];
                     pairs.forEach((pr, si) => {
                         const seg = pr.seg;
-                        const segName = si === 0 ? mplT("一段（主采样）") : si === 1 ? mplT("二段（二采）") : mplT("第 ") + (si + 1) + mplT(" 段");
+                        const segName = seg.label || (si === 0 ? mplT("一段（主采样）") : si === 1 ? mplT("二段（二采）") : mplT("第 ") + (si + 1) + mplT(" 段"));
                         const box = document.createElement("div");
                         box.style.cssText = "border:1px solid #33353f;border-radius:8px;padding:8px 10px;margin-bottom:10px;";
                         const hd = document.createElement("div");
@@ -11108,12 +11808,14 @@ app.registerExtension({
                         pr.familyMismatch = famMismatch;
                         const segChk = document.createElement("input");
                         segChk.type = "checkbox";
-                        segChk.checked = si === 0 && !famMismatch;   // 主段默认勾；底模家族不同时隔离默认不勾
+                        const directFamily=pr.node?_mplCanvasNodeFams(app.graph?._nodes||[],pr.node):new Set();
+                        segChk.checked=si===0&&!famMismatch&&!seg.uncertain&&segFams.size===1&&directFamily.size===1&&directFamily.has([...segFams][0]);
+                        segChk.disabled=!pr.node||famMismatch;   // 主段默认勾；底模家族不同时隔离默认不勾
                         segChk.style.cursor = "pointer";
                         const segLab = document.createElement("span");
-                        segLab.textContent = segName + " · " + (seg.type || "") + mplT("（节点 #") + seg.id + "）";
+                        segLab.textContent = (seg.uncertain?(mplGetCurrentLanguage()==="en"?"Candidate · ":"待确认 · "):"")+segName + " · " + (seg.type || "") + mplT("（节点 #") + seg.id + mplT("）");
                         segLab.style.cssText = "font-size:12.5px;font-weight:700;color:#f2f3f7;cursor:pointer;flex:1;min-width:0;";
-                        segLab.onclick = () => { segChk.checked = !segChk.checked; segChk.dispatchEvent(new Event("change")); };
+                        segLab.onclick = () => { if(segChk.disabled)return; segChk.checked = !segChk.checked; segChk.dispatchEvent(new Event("change")); };
                         const segTitle = (() => { try { return String(pr.node.title || "").trim(); } catch (e) { return ""; } })();
                         const tip = document.createElement("span");
                         let tipText, tipColor, tipTitle;
@@ -11125,10 +11827,10 @@ app.registerExtension({
                             tipColor = "#e0b46a";
                             tipTitle = mplT("MOSS 与 K2 这类不同底模家族的采样参数没有可比性，默认不勾选；确认要套用可手动勾选");
                         } else if (!pr.cross) {
-                            tipText = mplT("✓ 将写入画布节点 #") + pr.node.id + (segTitle ? "（" + segTitle + "）" : "");
+                            tipText = mplT("✓ 将写入画布节点 #") + pr.node.id + (segTitle ? mplT("（") + segTitle + mplT("）") : "");
                             tipColor = "#8fe3b0"; tipTitle = mplT("按") + (pr.how === "id" ? mplT("节点号") : pr.how === "rank" ? mplT("潜空间链阶段顺序（首采对首采、二采对二采）") : mplT("类型与参数相似度")) + mplT("配对");
                         } else {
-                            tipText = mplT("✓ 同族跨类型：关键参数已换算对应（画布 #") + pr.node.id + " " + String(pr.node.type || "") + "）";
+                            tipText = mplT("✓ 同族跨类型：关键参数已换算对应（画布 #") + pr.node.id + " " + String(pr.node.type || "") + mplT("）");
                             tipColor = "#8fe3b0";
                             tipTitle = mplT("图里这段与画布节点采样器类型不同，但属同族：种子/步数/CFG/采样器/调度器直接对应，重绘幅度与起止步自动换算");
                         }
@@ -11206,7 +11908,7 @@ app.registerExtension({
                         segs.forEach((sg, i2) => { if (segState[i2] && !segState[i2].seg && segState[i2].rows.length) unchecked.push(names(i2)); });
                         if (!unchecked.length || segs.length < 2) return;
                         const warn = document.createElement("div");
-                        warn.textContent = mplT("⚠ 提醒：「") + unchecked.join("」「") + mplT("」默认未勾选，不会参与本次同步——需要套用它的采样参数请勾上该段标题左侧的复选框。");
+                        warn.textContent = mplT("⚠ 提醒：「") + unchecked.join(mplT("」「")) + mplT("」默认未勾选，不会参与本次同步——需要套用它的采样参数请勾上该段标题左侧的复选框。");
                         warn.style.cssText = "font-size:11.5px;color:#e0b46a;background:#2b2415;border:1px solid #5c4d22;border-radius:6px;padding:6px 8px;margin:8px 0 0;";
                         p.mid.appendChild(warn);
                     })();
@@ -11239,7 +11941,7 @@ app.registerExtension({
                             if (r.missed) parts.push(r.missed + mplT(" 项在画布节点上没有对应控件"));
                             if (r.failed) parts.push(r.failed + mplT(" 项写入未生效（该控件由内部状态接管，赋值被忽略）"));
                             msg = parts.length
-                                ? (mplT("完成：") + parts.join("；") + mplT("（涉及 ") + r.nodes + mplT(" 个采样节点）。"))
+                                ? (mplT("完成：") + parts.join(mplT("；")) + mplT("（涉及 ") + r.nodes + mplT(" 个采样节点）。"))
                                 : (mplT("画布参数与图片完全一致，没有需要改动的地方（涉及 ") + r.nodes + mplT(" 个采样节点）。"));
                         }
                         void mplAlert(msg, mplT("同步采样参数"));
@@ -11283,7 +11985,7 @@ app.registerExtension({
                         }
                     };
                     paintOne(promptBtn, "📝", mplT("提示词抓取"), metaHasPrompts(info), "");
-                    paintOne(paramBtn, "⚙", mplT("采样参数抓取"), metaHasParams(info), metaHasParams(info) ? "（" + info.params.length + mplT(" 段）") : "");
+                    paintOne(paramBtn, "⚙", mplT("采样参数抓取"), metaHasParams(info), metaHasParams(info) ? mplT("（") + info.params.length + mplT(" 段）") : "");
                 };
                 metaStatePaint = paintMetaBtns;
                 const refreshMetaBtns = () => {
@@ -11306,14 +12008,14 @@ app.registerExtension({
                     if (/\.json$/i.test(fname) || file.type === "application/json") {
                         const text = await file.text();
                         const entries = mplLorasFromJsonText(text);
-                        if (!entries.length) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
+                        if (!entries.length&&!mplBranchPlan(text)) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
                         // 本机补丁（12/05）：JSON 可能是 API prompt 或 UI workflow，两份都喂给元数据抓取（解析器各自认）
                         lastMediaMeta = { prompt: text, workflow: text, parameters: "", name: fname };
                         return { entries, fams: fileFamilies(text) };
                     }
                     const resp = await fetch("/malora/lora/string/media_meta", { method: "POST", body: file });
                     const data = await resp.json().catch(() => ({}));
-                    if (!data.success) throw new Error(data.error || mplT("读取图片元数据失败"));
+                    if (!data.success) throw new Error(mplT(data.error || "读取图片元数据失败"));
                     // 本机补丁（12/05）：先存原文，供「抓取采样参数 / 抓取提示词」两个按钮使用
                     lastMediaMeta = { prompt: data.prompt || "", workflow: data.workflow || "", parameters: data.parameters || "", name: fname };
                     const entries = [];
@@ -11324,7 +12026,7 @@ app.registerExtension({
                     const apiEntries = data.prompt ? mplLorasFromJsonText(data.prompt) : [];
                     if (apiEntries.length) {
                         entries.push(...apiEntries);
-                    } else if (data.workflow) {
+                    } else if (data.workflow&&!mplBranchPlan(data.prompt)) {
                         entries.push(...mplLorasFromJsonText(data.workflow));
                     }
                     if (data.parameters) {
@@ -11332,7 +12034,7 @@ app.registerExtension({
                         // Civitai-Saver / A1111 出的图只有哈希行，没有 <lora:…> 标签
                         entries.push(...mplLorasFromHashesText(data.parameters));
                     }
-                    if (!entries.length) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
+                    if (!entries.length&&!mplBranchPlan(data.prompt)) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
                     const fams = fileFamilies(data.prompt || data.workflow);
                     return { entries, fams };
                 };
@@ -11340,6 +12042,7 @@ app.registerExtension({
                     const list = Array.from(files || []).filter(Boolean);
                     if (!list.length) return;
                     _mplStringImportFams = null;
+                    lastMediaMeta=null;
                     dropStatus.textContent = mplT("解析中…");
                     const collected = [];
                     const importFams = new Set();
@@ -11350,11 +12053,16 @@ app.registerExtension({
                             collected.push(...r.entries);
                             (r.fams || []).forEach(f => importFams.add(f));
                         } catch (e) {
-                            errors.push(`${file.name || "文件"}：${(e && e.message) || e}`);
+                            errors.push(mplT(file.name || "文件") + mplT("：") + ((e && e.message) || e));
                         }
                     }
-                    const merged = mplMergeLoraEntries(collected);
-                    if (!merged.length) {
+                    let groups=[];
+                if(list.length===1&&lastMediaMeta&&!errors.length){
+                    const plan=mplBranchPlan(lastMediaMeta.prompt||lastMediaMeta.workflow);
+                    if(plan)groups=mplBranchGroups(plan);
+                }
+                const merged = mplMergeLoraEntries(collected);
+                    if (!merged.length&&!groups.length) {
                         dropStatus.textContent = "";
                         void mplAlert(errors.length ? errors.join("\n") : mplT("没找到 LoRA 信息"));
                         return;
@@ -11363,7 +12071,7 @@ app.registerExtension({
                     // 先按本机文件归一一次：不同目录别名（krea2\ 与 Krea2专用\）指向同一个
                     // 本地文件时合并成一条，textarea 里的条数和下面「解析到 N 个」保持一致。
                     // 占位名（--preview 这类）再退到 display_name 别名去找本地文件。
-                    const resolved = mplMergeLoraEntries(merged.map((e) => {
+                    const resolveGroup=(merged,importFams)=>mplMergeLoraEntries(merged.map((e) => {
                         const tries = [e.name].concat(Array.isArray(e.alt) ? e.alt : []).filter(Boolean);
                         let picked = null;
                         for (const cand of tries) {
@@ -11376,12 +12084,17 @@ app.registerExtension({
                         }
                         return { name: (picked && picked.name) || e.name, weight: e.weight, clipWeight: e.clipWeight };
                     }));
-                    ta.value = mplFormatLoraString(resolved);
+                    const resolved=groups.length?[]:resolveGroup(merged,importFams);
+                for(const group of groups){
+                    const fams=group.family?new Set([group.family]):new Set();
+                    group.text=mplFormatLoraString(resolveGroup(mplMergeLoraEntries(group.loras),fams));
+                }
+                showBranchTabs(groups);
+                if(!groups.length)ta.value = mplFormatLoraString(resolved);
                     if (nameInput.dataset.mplAuto !== "0" && list.length === 1) {
-                        nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || "LORA串";
+                        nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || mplT("LORA串");
                     }
-                    parseAndRender();
-                    dropStatus.textContent = mplTF`已解析 ${resolved.length} 个`;
+                    if(!groups.length){parseAndRender();dropStatus.textContent=mplTF`已解析 ${resolved.length} 个`;}
                     refreshMetaBtns();  // 本机补丁（12/05）：拖入成功后亮出「抓取提示词 / 抓取采样参数」
                     if (errors.length) void mplAlert(errors.join("\n"));
                 };
@@ -11451,8 +12164,14 @@ app.registerExtension({
                 btns.appendChild(mkBtn(mplT("取消"), false, () => close()));
                 btns.appendChild(mkBtn(mplT("加入节点"), true, async () => {
                     const items = await collect(); if (!items) return;
-                    const presetName = nameInput.value.trim() || "LORA串";
+                    const presetName = nameInput.value.trim() || mplT("LORA串");
                     const target = targetSel ? targetList[Number(targetSel.value)] : this;
+                if(activeBranch){
+                    const tf=branchTarget(target);
+                    if(activeBranch.uncertain || (activeBranch.family&&tf.size&&!tf.has(activeBranch.family))){
+                        if(!await mplConfirm(activeBranch.label+(mplGetCurrentLanguage()==="en"?" · Check branch and target model before adding. Continue?":" · 分支未确认或目标模型家族不同，仍要加入吗？")))return;
+                    }
+                }
                     const missing = missingNow();
                     // 真正写入节点 / 预设只在确认后执行
                     const doAdd = () => { addToNode(presetName, items, target); close(); };
@@ -11472,7 +12191,7 @@ app.registerExtension({
                 body.appendChild(btns);
                 dlg.append(head, body);
                 overlay.appendChild(dlg);
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
                 // 拖放判定扩到整个弹窗：虚线框、文本框、预设名、结果列表、按钮之间的空白，全算投放区。
                 // 以前只有虚线框和文本框收文件，落在别处只闪一下提示；现在整块弹窗都能接，
                 // 并且照样拦住事件不穿透到画布（否则图会被当作「拖入画布」加载）
@@ -13411,7 +14130,7 @@ app.registerExtension({
                         detached: true,
                         activePeer,
                         title: mplT("本节点的所有输出都没连到下游，ComfyUI 不会执行它，在这里勾选/取消 LoRA 不会影响出图。") +
-                            (peers > 0 ? `画布上还有 ${peers} 个同类加载器，请确认你改的是接到采样器的那个。` : ""),
+                            (peers > 0 ? mplTF`画布上还有 ${peers} 个同类加载器，请确认你改的是接到采样器的那个。` : ""),
                     };
                 }
                 if (!hasModelIn) {
@@ -13436,7 +14155,7 @@ app.registerExtension({
                     text: idText,
                     color: "#8891a8",
                     detached: false,
-                    title: peers > 0 ? `画布上一共有 ${peers + 1} 个同类加载器，本节点已接入工作流。` : mplT("本节点已接入工作流。"),
+                    title: peers > 0 ? mplTF`画布上一共有 ${peers + 1} 个同类加载器，本节点已接入工作流。` : mplT("本节点已接入工作流。"),
                 };
             };
 
@@ -14506,7 +15225,8 @@ app.registerExtension({
                                 }
                                 
                                 document.body.removeChild(overlay);
-                                void mplAlert(result.message || mplT("删除成功"));
+                                const _delCount = Array.isArray(result.deleted_files) ? result.deleted_files.length : 0;
+                                void mplAlert(_delCount ? mplTF`成功删除 ${_delCount} 个文件` : (result.message || mplT("删除成功")));
                             } else {
                                 void mplAlert(result.message || mplT("删除失败"));
                             }
@@ -14545,7 +15265,7 @@ app.registerExtension({
                         const ta = document.createElement("textarea");
                         ta.value = val;
                         ta.style.cssText = "position:fixed;left:-9999px;top:0;";
-                        document.body.appendChild(ta);
+                        mplBodyAppend(ta);
                         ta.select();
                         document.execCommand("copy");
                         ta.remove();
@@ -14772,10 +15492,11 @@ app.registerExtension({
                 recInput.type = "text";
                 recInput.value = _infoText || (_hasInfoRec ? _infoRecW.toFixed(2) : "");
                 recInput.placeholder = mplT("留空=自动解析；单值 0.70；范围 0.5~1.5 或 -4~4");
+                const _infoRecSource = mplT(lmInfo.recommended_weight_source || "作者推荐");
                 recInput.title = _infoText
-                    ? `作者推荐权重范围 ${_infoText}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
+                    ? mplTF`作者推荐权重范围 ${_infoText}（${_infoRecSource}），可手动改`
                     : (_hasInfoRec
-                        ? `作者推荐权重 ${_infoRecW.toFixed(2)}（${lmInfo.recommended_weight_source || "作者推荐"}），可手动改`
+                        ? mplTF`作者推荐权重 ${_infoRecW.toFixed(2)}（${_infoRecSource}），可手动改`
                         : mplT("未找到作者推荐权重，可手动填写"));
                 recInput.style.cssText = "width:100%;padding:6px 10px;background:#15161c;border:1px solid #2f3340;border-radius:7px;color:#e6e8f0;font-size:12.5px;outline:none;box-sizing:border-box;line-height:18px;";
                 recInput.onfocus = () => recInput.style.borderColor = "#2196F3";
@@ -14967,7 +15688,7 @@ app.registerExtension({
                 dialog.appendChild(body);
                 dialog.appendChild(buttonContainer);
                 overlay.appendChild(dialog);
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
 
                 setTimeout(() => { try { triggerInput.focus(); } catch (e) {} }, 100);
             };
@@ -14995,7 +15716,7 @@ app.registerExtension({
                 // 已选文件清单
                 const listBox = document.createElement("div");
                 listBox.style.cssText = "max-height:92px;overflow:auto;background:#191a20;border:1px solid #3a3a3a;border-radius:8px;padding:8px 10px;font-size:12px;color:#c8cad6;line-height:1.5;margin-bottom:18px;";
-                listBox.textContent = files.map(f => String(f).split(/[\\]/).pop()).join("、");
+                listBox.textContent = files.map(f => String(f).split(/[\\]/).pop()).join(mplT("、"));
                 fetchDialog.appendChild(listBox);
 
                 // 固定全量下载，不再给选项；信息与 Lora-Manager 互通，LM 已有信息会自动复用
@@ -15034,7 +15755,7 @@ app.registerExtension({
                     fetchDialog.addEventListener(ev, (e) => e.stopPropagation(), ev === "wheel" ? { passive: false } : undefined);
                 }
                 fetchOverlay.appendChild(fetchDialog);
-                document.body.appendChild(fetchOverlay);
+                mplBodyAppend(fetchOverlay);
                 if (this.makeDialogDraggable) this.makeDialogDraggable(fetchDialog, title);
 
                 fetchConfirmBtn.onclick = async () => {
@@ -15162,7 +15883,7 @@ app.registerExtension({
                 closeBtn.style.cssText = "padding:7px 18px;background:#4CAF50;border:none;color:#fff;border-radius:6px;cursor:pointer;font-size:13px;display:none;";
                 btnRow.appendChild(stopBtn); btnRow.appendChild(closeBtn);
                 [ttl, sub, cur, barWrap, stat, btnRow].forEach(el => dlg.appendChild(el));
-                overlay.appendChild(dlg); document.body.appendChild(overlay);
+                overlay.appendChild(dlg); mplBodyAppend(overlay);
                 for (const ev of ["pointerdown","pointermove","pointerup","mousedown","wheel","keydown"]) {
                     dlg.addEventListener(ev, e => e.stopPropagation(), ev === "wheel" ? { passive: false } : undefined);
                 }
@@ -15789,7 +16510,8 @@ app.registerExtension({
                         recLine.style.color = "#81c784";
                         // 12/08：范围优先显示（0.5~1.5 / -4~4），与其他入口一致
                         const shown = recText || recW.toFixed(2);
-                        recLine.textContent = mplTF`作者推荐权重 ${shown}${result.data?.recommendedWeightSource ? "（" + result.data.recommendedWeightSource + "）" : ""}，已保存到信息管理`;
+                        const recSrc = result.data?.recommendedWeightSource ? mplT("（") + mplT(result.data.recommendedWeightSource) + mplT("）") : "";
+                        recLine.textContent = mplTF`作者推荐权重 ${shown}${recSrc}，已保存到信息管理`;
                     } else if (result.data?.recommendedWeightSkipped === true) {
                         const recLine = el("div", "", "mpl-metadata-result-message", row);
                         recLine.style.color = "#9aa0b5";
@@ -16002,7 +16724,7 @@ app.registerExtension({
                                     const detail = result.preview_path
                                         ? mplT("已写入模型信息与预览图")
                                         : mplT("已写入模型信息（来源未提供图片）");
-                                    updateResults({ name, status: "success", message: detail + (result.civitai_name ? `：${result.civitai_name}` : "") });
+                                    updateResults({ name, status: "success", message: detail + (result.civitai_name ? mplT("：") + result.civitai_name : "") });
                                 } else {
                                     notFound++;
                                     updateResults({ name, status: "not_found", message: (result && result.error) || mplT("未找到该模型的 Civitai 来源") });
@@ -16108,7 +16830,7 @@ app.registerExtension({
                 header.addEventListener("mousedown", event => {
                     if (!event.target.closest("button")) dialog.focus();
                 });
-                document.body.appendChild(dialog);
+                mplBodyAppend(dialog);
                 mplMetadataModal = dialog;
                 const releaseDrag = node.makeDialogDraggable(dialog, header);
                 updateModeHelp();
@@ -16355,7 +17077,7 @@ app.registerExtension({
                 fetchDialog.appendChild(infoLine);
                 fetchDialog.appendChild(buttonContainer);
                 fetchOverlay.appendChild(fetchDialog);
-                document.body.appendChild(fetchOverlay);
+                mplBodyAppend(fetchOverlay);
                 
                 // 使弹窗可拖拽
                 this.makeDialogDraggable(fetchDialog, title);
@@ -17213,7 +17935,7 @@ app.registerExtension({
                     tagBtn.dataset.label = label;
                     tagBtn.setAttribute("aria-label", label);
                     if (_trigWords.length >= 2) {
-                        const state = _trigPartial ? `部分屏蔽 ${_trigOffCount}/${_trigWords.length}` : mplT("全部启用");
+                        const state = _trigPartial ? mplTF`部分屏蔽 ${_trigOffCount}/${_trigWords.length}` : mplT("全部启用");
                         tagBtn.title = mplTF`【触发词${state}】${_trigText}\n右键选择全部屏蔽或单项屏蔽`;
                     } else {
                         tagBtn.title = mplTF`【触发词开】${_trigText}\n右键切换触发词开/关`;
@@ -17316,7 +18038,7 @@ app.registerExtension({
                         recBadge.appendChild(recPill);
                         const _same = _hasRec && Math.abs(mplLoraWeight(lora) - _recW) < 0.005;
                         recPill.textContent = mplT("荐 ") + (_recText || _recW.toFixed(2));
-                        const _src = lora.recommendedWeightSource || "作者推荐";
+                        const _src = mplT(lora.recommendedWeightSource || "作者推荐");
                         // 12/08：推荐值/范围超出滑条上下限 → 琥珀色提醒去设置调高/调低
                         const _ls = this.layoutSettings || {};
                         const _sMin = Number(_ls.sliderMin), _sMax = Number(_ls.sliderMax);
@@ -17330,8 +18052,8 @@ app.registerExtension({
                             return Number.isFinite(lo) && lo > 0 && lo <= 1;   // 0 基范围可套下限
                         })();
                         recPill.title = (_recText
-                            ? mplT("作者推荐权重范围 ") + _recText + "（" + _src + "）"
-                            : mplT("作者推荐权重 ") + _recW.toFixed(2) + "（" + _src + "）")
+                            ? mplTF`作者推荐权重范围 ${_recText}（${_src}）`
+                            : mplTF`作者推荐权重 ${_recW.toFixed(2)}（${_src}）`)
                             + (_outOfBounds ? mplT("\n⚠ 推荐值超出当前滑条上下限 [") + (Number.isFinite(_sMin) ? _sMin : "?") + ", " + (Number.isFinite(_sMax) ? _sMax : "?") + mplT("]——请到 设置 → 布局样式 → 滑条参数 调高/调低 最大值、最小值") : "")
                             + (_applyable ? mplT("\n单击套用到模型权重") + (_same ? mplT("\n（当前已是推荐值）") : "") : mplT("\n（范围滑块：按描述在区间内手动调整）"));
                         recPill.style.cssText = (_outOfBounds
@@ -17528,7 +18250,7 @@ app.registerExtension({
                 dlg.appendChild(btnRow);
                 overlay.appendChild(dlg);
                 overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
             };
 
             // 文件夹颜色设置弹窗：外文件夹颜色(卡片背景) / 里文件夹颜色(标题栏背景) / 左侧色条，均有单独与全局
@@ -17720,7 +18442,7 @@ app.registerExtension({
                 dlg.appendChild(btnRow);
                 overlay.appendChild(dlg);
                 overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
             };
 
             // 内置颜色预设（LoRA 选中色 + 文件夹默认色），10 套风格
@@ -17879,7 +18601,7 @@ app.registerExtension({
 
                 overlay.appendChild(dlg);
                 overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
             };
 
             // 该 LoRA 是否位于已被忽略的群组内（忽略组不参与分组/复制）
@@ -17946,9 +18668,9 @@ app.registerExtension({
                 });
 
                 let num = 1;
-                while (folders.some(f => f.name === `新建文件夹${num}`)) num++;
+                while (folders.some(f => f.name === mplTF`新建文件夹${num}`)) num++;
                 const folder = {
-                    name: `新建文件夹${num}`,
+                    name: mplTF`新建文件夹${num}`,
                     collapsed: false,
                     loras: picked.map(p => p.lora),
                 };
@@ -17996,9 +18718,9 @@ app.registerExtension({
                 if (!picked.length) return;
 
                 let num = 1;
-                while (folders.some(f => f.name === `新建文件夹${num}`)) num++;
+                while (folders.some(f => f.name === mplTF`新建文件夹${num}`)) num++;
                 const folder = {
-                    name: `新建文件夹${num}`,
+                    name: mplTF`新建文件夹${num}`,
                     collapsed: false,
                     loras: picked.map(p => {
                         const copy = JSON.parse(JSON.stringify(p.lora));
@@ -18129,7 +18851,7 @@ app.registerExtension({
                     menu.appendChild(row);
                 });
 
-                document.body.appendChild(menu);
+                mplBodyAppend(menu);
                 const r = menu.getBoundingClientRect();
                 if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
                 if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
@@ -18182,15 +18904,15 @@ app.registerExtension({
                     }, false, 'copy');
                 }
                 const selectedCount = selectedLoras.length;
-                mkItem(selectedCount ? `组成文件夹（选中 ${selectedCount} 个）` : mplT("组成文件夹"), () => {
+                mkItem(selectedCount ? mplTF`组成文件夹（选中 ${selectedCount} 个）` : mplT("组成文件夹"), () => {
                     this._mplGroupSelectedIntoFolder(lora);
                 }, false, 'folderPlus');
-                mkItem(selectedCount ? `额外群组（复制 ${selectedCount} 个）` : mplT("额外群组（复制）"), () => {
+                mkItem(selectedCount ? mplTF`额外群组（复制 ${selectedCount} 个）` : mplT("额外群组（复制）"), () => {
                     this._mplCopyIntoNewFolder(lora);
                 }, false, 'layers');
                 const fetchTargets = actionLoras.filter(l => l && l.name).map(l => l.name);
                 if (fetchTargets.length) {
-                    mkItem(many ? `爬取信息（${fetchTargets.length} 个）` : mplT("爬取信息"), () => {
+                    mkItem(many ? mplTF`爬取信息（${fetchTargets.length} 个）` : mplT("爬取信息"), () => {
                         this.showBatchEditModal(fetchTargets);
                     }, false, 'download');
                 }
@@ -18212,7 +18934,7 @@ app.registerExtension({
                     this.renderEmbeddedList(); this.updateWidget();
                 }, true, 'trash');
 
-                document.body.appendChild(menu);
+                mplBodyAppend(menu);
                 // 边界修正
                 const r = menu.getBoundingClientRect();
                 if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
@@ -18321,7 +19043,7 @@ app.registerExtension({
                 };
                 const targets = (Array.isArray(fetchTargets) ? fetchTargets : []).filter(Boolean);
                 if (targets.length) {
-                    mkItem(targets.length > 1 ? `爬取信息（已选 ${targets.length} 个）` : mplT("爬取信息"), () => {
+                    mkItem(targets.length > 1 ? mplTF`爬取信息（已选 ${targets.length} 个）` : mplT("爬取信息"), () => {
                         this.showBatchEditModal(targets);
                     }, false, 'download');
                 }
@@ -18332,7 +19054,7 @@ app.registerExtension({
                     this._editCardLora(loraName);
                 }, false, 'edit');
 
-                document.body.appendChild(menu);
+                mplBodyAppend(menu);
                 const r = menu.getBoundingClientRect();
                 if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
                 if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
@@ -18366,7 +19088,7 @@ app.registerExtension({
                 const toast = document.createElement("div");
                 toast.style.cssText = "position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:10080;background:#2b2b2b;border:1px solid #4a515a;color:#e8e8ee;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,0.6);";
                 toast.textContent = mplT("正在查询 Civitai…");
-                document.body.appendChild(toast);
+                mplBodyAppend(toast);
                 try {
                     const resp = await api.fetchApi("/malora/lora/civitai_url", {
                         method: "POST",
@@ -18434,7 +19156,7 @@ app.registerExtension({
                     menu.appendChild(it);
                 };
                 mkItem(mplT("保存为预设组"), async () => {
-                    const defName = String(folder.name || "预设").trim() || "预设";
+                    const defName = String(folder.name || mplT("预设")).trim() || mplT("预设");
                     const oldCat = (MPL_SIDEBAR.assignments && MPL_SIDEBAR.assignments[defName]) || "";
                     const name = await mplAsk(mplT("保存为预设组"), defName, {
                         message: mplT("保存当前 LORA 组为预设（同名会覆盖更新）") + (oldCat ? mplT("\n当前分类：") + oldCat : ""),
@@ -18475,7 +19197,7 @@ app.registerExtension({
                     }
                 }, true, 'trash');
 
-                document.body.appendChild(menu);
+                mplBodyAppend(menu);
                 const r = menu.getBoundingClientRect();
                 if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
                 if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
@@ -18520,7 +19242,7 @@ app.registerExtension({
                 img.onerror = () => { overlay.innerHTML = mplT('<div style="color:#ccc;font-size:16px;">无预览图</div>'); };
                 overlay.appendChild(img);
                 overlay.onclick = () => overlay.remove();
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
             };
 
             nodeType.prototype.addFolder = function() {
@@ -18528,7 +19250,7 @@ app.registerExtension({
                 const existingNames = this.loraData.folders.map(f => f.name);
                 
                 // 查找所有以"空白文件夹"开头的文件夹，提取编号
-                const blankFolderPattern = /^空白文件夹(\d+)$/;
+                const blankFolderPattern = /^(?:空白文件夹|Empty Folder )(\d+)$/;
                 const blankFolderNumbers = existingNames
                     .map(name => {
                         const match = name.match(blankFolderPattern);
@@ -18556,7 +19278,7 @@ app.registerExtension({
                 }
                 
                 // 创建新文件夹名称
-                const newFolderName = `空白文件夹${newNumber}`;
+                const newFolderName = mplTF`空白文件夹${newNumber}`;
                 
                 // 确保不会重名（双重检查）
                 if (!existingNames.includes(newFolderName)) {
@@ -18566,10 +19288,10 @@ app.registerExtension({
                 } else {
                     // 如果意外重名，尝试下一个编号
                     let fallbackNumber = newNumber + 1;
-                    while (existingNames.includes(`空白文件夹${fallbackNumber}`)) {
+                    while (existingNames.includes(mplTF`空白文件夹${fallbackNumber}`)) {
                         fallbackNumber++;
                     }
-                    this.loraData.folders.push({ name: `空白文件夹${fallbackNumber}`, loras: [], collapsed: false });
+                    this.loraData.folders.push({ name: mplTF`空白文件夹${fallbackNumber}`, loras: [], collapsed: false });
                     this.renderEmbeddedList();
                     this.updateWidget();
                 }
@@ -18959,13 +19681,13 @@ app.registerExtension({
                             const o = document.createElement("option");
                             o.value = v; o.textContent = t; addTargetSelect.appendChild(o);
                         };
-                        mkOpt("root", `📂 ${targetNodeLabel}（不分组）`);
+                        mkOpt("root", mplTF`📂 ${targetNodeLabel}（不分组）`);
                         (this.loraData.folders || []).forEach((f, i) => {
                             mkOpt("f:" + i, "📁 " + (f.name || (mplT("组 ") + (i + 1))) + mplT("（本节点）"));
                         });
                         Object.keys(MPL_SIDEBAR.presets || {}).forEach(n => {
                             const cat = (MPL_SIDEBAR.assignments && MPL_SIDEBAR.assignments[n]) || "";
-                            mkOpt("p:" + n, "⭐ " + n + (cat ? "（" + cat + "）" : mplT("（预设组）")));
+                            mkOpt("p:" + n, "⭐ " + n + (cat ? mplT("（") + cat + mplT("）") : mplT("（预设组）")));
                         });
                         try {
                             const saved = localStorage.getItem("MA_ADD_TARGET") || "root";
@@ -19440,7 +20162,7 @@ app.registerExtension({
                         box.appendChild(head);
                         box.appendChild(body);
                         overlay.appendChild(box);
-                        document.body.appendChild(overlay);
+                        mplBodyAppend(overlay);
                     };
 
                     const createBaseCard = (key) => {
@@ -19895,7 +20617,7 @@ app.registerExtension({
                     document.addEventListener("keydown", handleEsc);
                     
                     // 先挂载窗口（用户立即看到骨架），再在下一帧渲染卡片，避免点击到出现之间卡顿
-                    document.body.appendChild(dialog);
+                    mplBodyAppend(dialog);
 
                     // 打开后光标直接落在搜索框，可直接输入搜索
                     // 不用 rAF：后台/隐藏标签页里 rAF 不会触发，setTimeout 更稳
@@ -20316,7 +21038,7 @@ app.registerExtension({
                     dialog.appendChild(folderRow);
                     dialog.appendChild(bodyScroll);
                     dialog.appendChild(footer);
-                    document.body.appendChild(dialog);
+                    mplBodyAppend(dialog);
 
                     updateScopeUI();
 
@@ -21049,7 +21771,7 @@ app.registerExtension({
                             return;
                         }
                         const count = await mplImportSidebarBackup(payload);
-                        const msg = `导入完成：${count} 个预设，${(MPL_SIDEBAR.favorites || []).length} 个收藏夹`;
+                        const msg = mplTF`导入完成：${count} 个预设，${(MPL_SIDEBAR.favorites || []).length} 个收藏夹`;
                         dataStatus.textContent = msg;
                         void mplAlert(msg);
                     } catch (e) {
@@ -21185,7 +21907,7 @@ app.registerExtension({
                 dialog.appendChild(content);
                 dialog.appendChild(buttonContainer);
                 overlay.appendChild(dialog);
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
 
                 // 使弹窗可拖拽
                 this.makeDialogDraggable(dialog, title);
@@ -21482,7 +22204,7 @@ app.registerExtension({
                 dialog.appendChild(header);
                 dialog.appendChild(content);
                 overlay.appendChild(dialog);
-                document.body.appendChild(overlay);
+                mplBodyAppend(overlay);
                 
                 // 使弹窗可拖拽
                 this.makeDialogDraggable(dialog, header);
@@ -21603,6 +22325,58 @@ html.mpl-zoom-hidden .mpl-embedded-container { display: none !important; }
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mplZoomHideBoot, { once: true });
     else mplZoomHideBoot();
 }
+
+// 本插件节点的标题 / 端口名 / widget 标签 / tooltip：跟随「其他设置 → 界面语言」；
+// 未手动选择时跟随 ComfyUI 语言设置，且切换后同步刷新画布上的旧节点。
+app.registerExtension({
+    name: "MA.Power.Lora.NodeI18nSync",
+    beforeRegisterNodeDef(nodeType, nodeData, app) {
+        if (!MPL_LOCALIZED_NODE_TYPES.includes(nodeData.name)) return;
+        // ComfyUI 不等待 async beforeRegisterNodeDef，这里同步包一层 onNodeCreated，
+        // 词典加载完后对每个新节点补齐标题/端口/widget 标签（含刚创建工作流和读取旧工作流）。
+        try {
+            const origOnCreated = nodeType.prototype.onNodeCreated;
+            if (!nodeType.prototype.__mplI18nWrapped) {
+                nodeType.prototype.__mplI18nWrapped = true;
+                nodeType.prototype.onNodeCreated = function () {
+                    const r = origOnCreated ? origOnCreated.apply(this, arguments) : undefined;
+                    const self = this;
+                    const apply = () => {
+                        try { mplApplyLocaleToNode(self); } catch (e) {}
+                    };
+                    if (MPL_NODE_LOCALE_DEFS.zh[nodeData.name] || MPL_NODE_LOCALE_DEFS.en[nodeData.name]) {
+                        apply();
+                    } else {
+                        mplLoadNodeLocaleDefs().then(apply).catch(() => {});
+                    }
+                    return r;
+                };
+            }
+        } catch (e) { /* ignore */ }
+        mplLoadNodeLocaleDefs().then(() => {
+            setTimeout(() => {
+                try {
+                    const lg = (typeof LiteGraph !== "undefined" && LiteGraph) ? LiteGraph : window.LiteGraph;
+                    const T = lg?.registered_node_types?.[nodeData.name];
+                    if (T) {
+                        const loc = mplCurrentNodeLocale(nodeData.name);
+                        if (loc) {
+                            if (loc.display_name) mplSetObjProp(T, "title", loc.display_name);
+                            if (loc.description) mplSetObjProp(T, "description", loc.description);
+                            if (T.nodeData) mplApplyLocaleToNodeData(T.nodeData);
+                        }
+                    }
+                    mplRefreshRegisteredNodeDefs();
+                } catch (e) { /* ignore */ }
+            }, 0);
+            mplRefreshRegisteredNodeDefs();
+        }).catch(() => {});
+    },
+    nodeCreated(node) {
+        if (!node || !MPL_LOCALIZED_NODE_TYPES.includes(node.type)) return;
+        try { mplApplyLocaleToNode(node); } catch (e) {}
+    },
+});
 
 // 旧工作流兼容：lyw Style Filter 的旧输入端口名「触发词」→ trigger_words（slot 位置不变）
 app.registerExtension({

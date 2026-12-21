@@ -1,6 +1,52 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
+function maMarkNoTranslate(el) {
+    try {
+        if (el && el.nodeType === 1) {
+            el.classList.add("tl-no-translate", "notranslate");
+            el.setAttribute("translate", "no");
+            el.setAttribute("data-magic-i18n", "manual");
+        }
+    } catch (e) { /* ignore */ }
+    return el;
+}
+
+function maLang() {
+    try {
+        const override = localStorage.getItem("MPL_LANG");
+        if (override === "zh" || override === "en") return override;
+    } catch (e) { /* ignore */ }
+    try {
+        let locale = "";
+        const settings = app?.ui?.settings;
+        if (settings && typeof settings.getSettingValue === "function") locale = settings.getSettingValue("Comfy.Locale") || "";
+        if (!locale) locale = localStorage.getItem("Comfy.Locale") || "";
+        if (String(locale).trim().toLowerCase().startsWith("zh")) return "zh";
+    } catch (e) { /* ignore */ }
+    return "en";
+}
+
+const MA_I18N_EN = {
+    "正在扫描本地 LoRA…": "Scanning local LoRAs…",
+    "缺失的 LoRA\n": "Missing LoRA\n",
+    "\n输入候选编号或完整相对路径（含扩展名）。留空跳过，取消则放弃本轮。": "\nEnter a candidate number or full relative path with extension. Leave empty to skip; Cancel aborts this pass.",
+    "已取消本轮匹配": "Match pass cancelled",
+    "已重新匹配 ": "Rematched ",
+    " 行，跳过 ": " row(s), skipped ",
+    " 个路径。保存工作流后生效到文件。": " path(s). Save the workflow to persist the changes.",
+    "重新匹配未完成，请检查 LoRA 列表与控制台。": "Rematch did not finish; check the LoRA list and console.",
+    "还有 ": "",
+    " 行指向本机不存在的 LoRA。点这里重新扫描并手动指定": " row(s) point to LoRAs missing on this machine. Click to rescan and pick manually.",
+    "重新扫描本地 LoRA，修复移动后的路径；重名时手动选择": "Rescan local LoRAs to repair moved paths; choose manually when names collide",
+    "重新匹配缺失 LoRA": "Rematch missing LoRA",
+};
+
+function maT(text) {
+    if (!text || maLang() === "zh") return text;
+    return Object.prototype.hasOwnProperty.call(MA_I18N_EN, text) ? MA_I18N_EN[text] : text;
+}
+
 // 只消费 MA 自己的相对路径名字，不外发任何路径信息。
 // 合并自协作者 MA-LoRA-Path-Relink v2，按本地节点布局改造：
 // 本地 MA 节点的 widgets_values 是 [model, ..., lora_stack, int8_mode, ...]，
@@ -211,7 +257,7 @@ function notify(text) {
             "z-index:100000;padding:8px 14px;border-radius:6px;font-size:12px;line-height:1.5;" +
             "background:#1f2229;color:#e5e7eb;border:1px solid #3b4250;" +
             "box-shadow:0 6px 20px rgba(0,0,0,.45);max-width:70vw;pointer-events:none;";
-        document.body.appendChild(box);
+        document.body.appendChild(maMarkNoTranslate(box));
         setTimeout(() => box.remove(), 1000);
     } catch {
         try { window.alert(text); } catch { /* ignore */ }
@@ -258,7 +304,7 @@ function bubbleFor(node) {
         + "border-radius:8px;font-size:11.5px;line-height:1.5;color:#e5e7eb;background:#1f2229;"
         + "border:1px solid #3b4250;box-shadow:0 8px 24px rgba(0,0,0,.5);"
         + "pointer-events:none;white-space:normal;";
-    document.body.appendChild(bubble);
+    document.body.appendChild(maMarkNoTranslate(bubble));
     bubbleOf.set(node, bubble);
     liveBubbles.add(bubble);
     placeBubble(bubble, btn);
@@ -296,7 +342,7 @@ function tip(node, text, ms = 1000) {
 
 async function rematch(node) {
     try {
-        tip(node, "正在扫描本地 LoRA…", 0);
+        tip(node, maT("正在扫描本地 LoRA…"), 0);
         const index = await scan(true);
         const choices = new Map();
         const missing = new Set(rows(node.loraData).map(r => r?.name).filter(Boolean));
@@ -306,9 +352,9 @@ async function rematch(node) {
             if (target) continue;
             const menu = candidates.slice(0, 12).map((p, i) => (i + 1) + ". " + p).join("\n");
             const answer = window.prompt(
-                "缺失的 LoRA\n" + old + "\n" + menu +
-                "\n输入候选编号或完整相对路径（含扩展名）。留空跳过，取消则放弃本轮。", "");
-            if (answer === null) { tip(node, "已取消本轮匹配"); return; }
+                maT("缺失的 LoRA\n") + old + "\n" + menu +
+                maT("\n输入候选编号或完整相对路径（含扩展名）。留空跳过，取消则放弃本轮。"), "");
+            if (answer === null) { tip(node, maT("已取消本轮匹配")); return; }
             const input = answer.trim();
             const dest = /^[1-9]\d*$/.test(input) && Number(input) <= 12
                 ? candidates[Number(input) - 1] : input;
@@ -316,10 +362,10 @@ async function rematch(node) {
             else skipped++;
         }
         const count = repairLive(node, index, choices);
-        tip(node, "已重新匹配 " + count + " 行，跳过 " + skipped + " 个路径。保存工作流后生效到文件。");
+        tip(node, maT("已重新匹配 ") + count + maT(" 行，跳过 ") + skipped + maT(" 个路径。保存工作流后生效到文件。"));
     } catch (err) {
         console.warn("[MA] LoRA rematch", err);
-        tip(node, "重新匹配未完成，请检查 LoRA 列表与控制台。");
+        tip(node, maT("重新匹配未完成，请检查 LoRA 列表与控制台。"));
     }
 }
 
@@ -385,9 +431,9 @@ function syncRelinkButton(node) {
     btn.style.setProperty("color", "#7d879c", "important");
     btn.style.setProperty("background", "transparent", "important");
     btn.style.setProperty("border-color", "transparent", "important");
-    btn.title = left.length > 0
-        ? "还有 " + left.length + " 行指向本机不存在的 LoRA。点这里重新扫描并手动指定"
-        : "重新扫描本地 LoRA，修复移动后的路径；重名时手动选择";
+    btn.title = maLang() === "en"
+        ? (left.length > 0 ? left.length + maT(" 行指向本机不存在的 LoRA。点这里重新扫描并手动指定") : maT("重新扫描本地 LoRA，修复移动后的路径；重名时手动选择"))
+        : (left.length > 0 ? maT("还有 ") + left.length + maT(" 行指向本机不存在的 LoRA。点这里重新扫描并手动指定") : maT("重新扫描本地 LoRA，修复移动后的路径；重名时手动选择"));
 }
 
 // 悬浮显示：鼠标移上去给一点底色反馈（顶部条里只有一个 20px 的小图标）
@@ -477,9 +523,10 @@ if (!globalThis[registered]) {
             const original = type.prototype.getExtraMenuOptions;
             type.prototype.getExtraMenuOptions = function (canvas, options) {
                 const result = original?.apply(this, arguments);
-                if (Array.isArray(options) && !options.some(o => o?.content === "重新匹配缺失 LoRA")) {
+                const menuLabel = maT("重新匹配缺失 LoRA");
+                if (Array.isArray(options) && !options.some(o => o?.content === menuLabel || o?.content === "重新匹配缺失 LoRA")) {
                     options.push({
-                        content: "重新匹配缺失 LoRA",
+                        content: menuLabel,
                         callback: () => rematch(this)
                     });
                 }

@@ -1,5 +1,60 @@
 import { app } from "../../scripts/app.js";
 
+function lgMarkNoTranslate(el) {
+    try {
+        if (el && el.nodeType === 1) {
+            el.classList.add("tl-no-translate", "notranslate");
+            el.setAttribute("translate", "no");
+            el.setAttribute("data-magic-i18n", "manual");
+        }
+    } catch (e) { /* ignore */ }
+    return el;
+}
+
+function lgLang() {
+    try {
+        const override = localStorage.getItem("MPL_LANG");
+        if (override === "zh" || override === "en") return override;
+    } catch (e) { /* ignore */ }
+    try {
+        let locale = "";
+        const settings = app?.ui?.settings;
+        if (settings && typeof settings.getSettingValue === "function") locale = settings.getSettingValue("Comfy.Locale") || "";
+        if (!locale) locale = localStorage.getItem("Comfy.Locale") || "";
+        if (String(locale).trim().toLowerCase().startsWith("zh")) return "zh";
+    } catch (e) { /* ignore */ }
+    return "en";
+}
+
+const LG_I18N_EN = {
+    "筛选…": "Filter…",
+    "按名称": "By name",
+    "按修改时间": "By modified time",
+    "↓ 倒序": "↓ Descending",
+    "↑ 正序": "↑ Ascending",
+    "视图：缩略图 / 图标 / 文本 · ": "View: Thumbnails / Icons / Text · ",
+    "缩略图": "Thumbnails",
+    "缩略图网格": "Thumbnail grid",
+    "图标": "Icons",
+    "单列列表，每行左侧常驻一张小缩略图": "Single-column list with a small thumbnail on the left of each row",
+    "文本": "Text",
+    "只显示名字，一张缩略图都不加载，速度最快": "Names only, no thumbnails loaded; fastest",
+    "刷新": "Refresh",
+    "重新扫描这个目录的模型（本地增删文件后点一下即可看到）": "Rescan models in this folder (click after adding/removing local files)",
+    "无法刷新": "Cannot refresh",
+    "刷新中…": "Refreshing…",
+    "列表格式异常": "Invalid list format",
+    "已是最新": "Up to date",
+    "已刷新": "Refreshed",
+    "刷新失败": "Refresh failed",
+    "删除此图片": "Delete this image",
+};
+
+function lgT(text) {
+    if (!text || lgLang() === "zh") return text;
+    return LG_I18N_EN[text] || text;
+}
+
 const API = "/malora/image_gallery";
 const THUMB_WIDTH = 200; // 与 image_gallery.py / nodes/ma_power_lora.py 保持一致，三处共用同一份 wst 文件
 const STYLE_ID = "malora-lg-styles";
@@ -844,7 +899,7 @@ function ensureOwnFilter(root, head) {
     const input = document.createElement("input");
     input.type = "text";
     input.className = "lyw-lg-filter";
-    input.placeholder = "筛选…";
+    input.placeholder = lgT("筛选…");
     input.spellcheck = false;
     input.autocomplete = "off";
     const row = head.querySelector(".lyw-lg-toprow");
@@ -933,7 +988,7 @@ function showPeek(entry, menuRoot) {
     if (!peek) {
         peek = document.createElement("div");
         peek.className = "lyw-lg-peek";
-        document.body.appendChild(peek);
+        document.body.appendChild(lgMarkNoTranslate(peek));
     }
     peek.__lywEntry = entry;
     peek.__lywRoot = menuRoot || entry.closest(".litecontextmenu") || entry.parentNode;
@@ -1049,7 +1104,7 @@ function ensureTools(root, head) {
 
     const sort = document.createElement("select");
     sort.className = "lyw-lg-sort";
-    [["name", "按名称"], ["mtime", "按修改时间"]].forEach(([value, label]) => {
+    [["name", lgT("按名称")], ["mtime", lgT("按修改时间")]].forEach(([value, label]) => {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = label;
@@ -1061,7 +1116,7 @@ function ensureTools(root, head) {
     order.type = "button";
     order.className = "lyw-lg-order";
     const paintOrder = () => {
-        order.textContent = (root.__lywSort || loadSortConfig()).desc ? "↓ 倒序" : "↑ 正序";
+        order.textContent = (root.__lywSort || loadSortConfig()).desc ? lgT("↓ 倒序") : lgT("↑ 正序");
     };
     paintOrder();
 
@@ -1070,7 +1125,7 @@ function ensureTools(root, head) {
     const modes = document.createElement("div");
     modes.className = "lyw-lg-modes";
     // 悬停就能看到当前加载的是哪一版前端脚本（排查缓存/加载问题用，不刷控制台也能看）
-    modes.title = "视图：缩略图 / 图标 / 文本 · " + (window.__lywBuildTag || "lyw-gallery");
+    modes.title = lgT("视图：缩略图 / 图标 / 文本 · ") + (window.__lywBuildTag || "lyw-gallery");
     const modeButtons = new Map();
     const paintModes = () => {
         const current = root.dataset.lywMode;
@@ -1084,9 +1139,9 @@ function ensureTools(root, head) {
         });
     };
     [
-        ["thumb", "缩略图", "缩略图网格"],
-        ["icon", "图标", "单列列表，每行左侧常驻一张小缩略图"],
-        ["text", "文本", "只显示名字，一张缩略图都不加载，速度最快"],
+        ["thumb", lgT("缩略图"), lgT("缩略图网格")],
+        ["icon", lgT("图标"), lgT("单列列表，每行左侧常驻一张小缩略图")],
+        ["text", lgT("文本"), lgT("只显示名字，一张缩略图都不加载，速度最快")],
     ].forEach(([key, label, tip]) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -1133,8 +1188,8 @@ function ensureTools(root, head) {
     const refreshList = document.createElement("button");
     refreshList.type = "button";
     refreshList.className = "lyw-lg-refresh";
-    refreshList.textContent = "刷新";
-    refreshList.title = "重新扫描这个目录的模型（本地增删文件后点一下即可看到）";
+    refreshList.textContent = lgT("刷新");
+    refreshList.title = lgT("重新扫描这个目录的模型（本地增删文件后点一下即可看到）");
     refreshList.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1204,15 +1259,16 @@ async function refreshComboList(root, button) {
     const widget = ctx.widget || null;
     const type = node && (node.type || node.comfyClass);
     const name = widget && widget.name;
-    let label = "刷新";
+    const refreshLabel = lgT("刷新");
+    let label = refreshLabel;
     if (!type || !name) {
-        button.textContent = "无法刷新";
-        setTimeout(() => { button.textContent = "刷新"; }, 1500);
+        button.textContent = lgT("无法刷新");
+        setTimeout(() => { button.textContent = refreshLabel; }, 1500);
         return;
     }
     button.dataset.busy = "1";
     button.disabled = true;
-    button.textContent = "刷新中…";
+    button.textContent = lgT("刷新中…");
     const prevFolder = root.dataset.lywFolder || "Root";
     const prevTerm = root.__lywFilter ? root.__lywFilter.value : "";
     const prevBody = root.querySelector(".lyw-lg-body");
@@ -1226,7 +1282,7 @@ async function refreshComboList(root, button) {
             || (defs.input && defs.input.optional && defs.input.optional[String(name)]))) || null;
         const first = spec && spec[0];
         const raw = Array.isArray(first) ? first : (Array.isArray(first && first.options) ? first.options : null);
-        if (!Array.isArray(raw)) throw new Error("列表格式异常");
+        if (!Array.isArray(raw)) throw new Error(lgT("列表格式异常"));
         const fresh = raw.filter((value) => typeof value === "string");
         const before = Array.isArray(widget.options && widget.options.values) ? widget.options.values : [];
         const changed = fresh.length !== before.length || fresh.some((value, index) => value !== before[index]);
@@ -1234,7 +1290,7 @@ async function refreshComboList(root, button) {
         if (!widget.options) widget.options = {};
         widget.options.values = fresh.slice();
         if (!changed) {
-            label = "已是最新";
+            label = lgT("已是最新");
         } else {
             const entries = rebuildComboEntries(root, fresh);
             // 清掉上一轮的构建状态，让下面这条路径当「首次构建」重跑
@@ -1256,16 +1312,16 @@ async function refreshComboList(root, button) {
             }
             const body = root.querySelector(".lyw-lg-body");
             if (body && prevScroll) body.scrollTop = prevScroll;
-            label = "已刷新";
+            label = lgT("已刷新");
         }
     } catch (error) {
         noteLywError(error, "refresh");
-        label = "刷新失败";
+        label = lgT("刷新失败");
     } finally {
         delete button.dataset.busy;
         button.disabled = false;
         button.textContent = label;
-        if (label !== "刷新") setTimeout(() => { if (!button.dataset.busy) button.textContent = "刷新"; }, 1600);
+        if (label !== refreshLabel) setTimeout(() => { if (!button.dataset.busy) button.textContent = refreshLabel; }, 1600);
     }
 }
 
@@ -1557,6 +1613,7 @@ function addGallery(root, entries, values, node, widget) {
     }
 
     root.classList.add("lyw-lg-gallery");
+        lgMarkNoTranslate(root);
     entries.forEach((entry, index) => {
         const file = values[index];
         if (typeof file !== "string" || !file) return;
@@ -1576,7 +1633,7 @@ function addGallery(root, entries, values, node, widget) {
         remove.type = "button";
         remove.className = "lyw-lg-del";
         remove.textContent = "×";
-        remove.title = "删除此图片";
+        remove.title = lgT("删除此图片");
         remove.addEventListener("pointerdown", (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2769,7 +2826,7 @@ function addModelGallery(root, entries, values) {
     // 告诉两个界面翻译插件「这块别翻」：
     // ComfyUI-Chinese-Translation 认 tl-no-translate，Magic-Assistant 认 data-magic-i18n=manual。
     // 不挡住的话，卡片一多它们会对整棵菜单树重跑翻译，输入一个字符就卡一秒。
-    root.classList.add("tl-no-translate");
+    root.classList.add("tl-no-translate"); // 已有保护
     root.dataset.magicI18n = "manual";
     const head = ensureHeader(root);
     ensureOwnFilter(root, head);

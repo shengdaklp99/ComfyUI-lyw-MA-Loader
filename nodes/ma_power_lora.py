@@ -448,7 +448,7 @@ def _pick_meta_image(meta):
     images = ((meta or {}).get("civitai") or {}).get("images") or []
     fallback = None
     for img in images:
-        if not isinstance(img, dict) or not img.get("url"):
+        if not isinstance(img, dict) or not _is_allowed_preview_url(img.get("url")):
             continue
         if str(img["url"]).lower().endswith(".mp4"):
             continue
@@ -1307,20 +1307,6 @@ class MAPowerLoraLoader:
                         lora_path = None
                         try:
                             lora_path = folder_paths.get_full_path("loras", lora_name) or folder_paths.get_full_path("loras", lora_name.replace("\\", "/"))
-                            if lora_path is None:
-                                lora_folders = folder_paths.get_folder_paths("loras") or []
-                                if lora_folders:
-                                    for lora_folder in lora_folders:
-                                        for name_variant in (lora_name, lora_name.replace("\\", "/"), lora_name.replace("/", "\\")):
-                                            potential_path = os.path.normpath(os.path.join(lora_folder, name_variant))
-                                            if os.path.isfile(potential_path):
-                                                lora_path = potential_path
-                                                break
-                                        if lora_path is not None:
-                                            break
-                                if lora_path is None and lora_folders:
-                                    fallback = os.path.normpath(os.path.join(lora_folders[0], lora_name))
-                                    lora_path = fallback if os.path.isfile(fallback) else None
                         except Exception:
                             pass
                         if not lora_path or not os.path.isfile(lora_path):
@@ -1800,6 +1786,22 @@ def _get_lora_metadata_inventory():
     if record_warning:
         result["record_warning"] = record_warning
     return result
+
+
+_PLUGIN_LOCALES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "locales")
+
+
+@PromptServer.instance.routes.get("/malora/node_defs")
+async def malora_node_defs(request):
+    """只返回本插件自己的节点中英文定义，供前端「界面语言」手动切换节点标题/端口/提示。"""
+    out = {}
+    for lang in ("zh", "en"):
+        try:
+            with open(os.path.join(_PLUGIN_LOCALES_DIR, lang, "nodeDefs.json"), "r", encoding="utf-8") as f:
+                out[lang] = json.load(f)
+        except Exception:
+            out[lang] = {}
+    return web.json_response(out, headers={"Cache-Control": "no-store"})
 
 
 @PromptServer.instance.routes.get("/malora/lora/list")
@@ -2621,6 +2623,31 @@ async def base_model_image(request):
 
 
 _CIVITAI_API_BASES = (("https://civitai.red/api/v1", False), ("https://civitai.com/api/v1", True))
+_CIVITAI_PREVIEW_HOSTS = ("civitai.com", "civitai.red")
+
+
+def _is_allowed_preview_url(url):
+    """预览图只允许从 Civitai 官方域名通过 HTTPS 获取，拒绝本地文件、内网地址及其他站点。"""
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username or parsed.password:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == base or host.endswith("." + base) for base in _CIVITAI_PREVIEW_HOSTS)
+
+
 _PROXY_CACHE = {"done": False, "value": ""}
 _OPENER_DIRECT = None
 _OPENER_PROXY = None
@@ -2826,7 +2853,7 @@ def _pick_civitai_preview(version):
     images = version.get("images") if isinstance(version.get("images"), list) else []
     best = None
     for img in images:
-        if not isinstance(img, dict) or not img.get("url"):
+        if not isinstance(img, dict) or not _is_allowed_preview_url(img.get("url")):
             continue
         if img.get("type") not in (None, "image"):
             continue
@@ -2836,12 +2863,14 @@ def _pick_civitai_preview(version):
     if best:
         return best
     for img in images:
-        if isinstance(img, dict) and img.get("url"):
+        if isinstance(img, dict) and _is_allowed_preview_url(img.get("url")):
             return img
     return None
 
 
 def _download_bytes(url, timeout=40):
+    if not _is_allowed_preview_url(url):
+        raise ValueError("仅允许从 Civitai 官方域名通过 HTTPS 下载预览图")
     # 图片域（image.civitai.com）往往必须走代理，优先代理再直连
     return _open_url(url, timeout=timeout, headers={"User-Agent": "ComfyUI-LoRA-Manager/1.0"}, prefer_proxy=True)
 
@@ -4384,6 +4413,8 @@ def _preview_proxies(url):
 
 def _open_preview_stream(url, headers):
     """返回 (可读流, content-type, closer)；代理优先，失败再直连。"""
+    if not _is_allowed_preview_url(url):
+        raise ValueError("仅允许从 Civitai 官方域名通过 HTTPS 下载预览图")
     attempts = [_preview_proxies(url), None]
     last = None
     for px in attempts:
@@ -4874,7 +4905,7 @@ def _metadata_source_content(data, kind, lora_filename):
         url = image.get("url")
         if not isinstance(url, str) or not url.strip():
             continue
-        if urllib.parse.urlparse(url).scheme.lower() not in ("https", "http"):
+        if not _is_allowed_preview_url(url):
             continue
         is_video = str(image.get("type", "")).lower() == "video" or urllib.parse.urlparse(url).path.lower().endswith(
             (".mp4", ".avi", ".mov", ".mkv", ".webm"))
@@ -5535,6 +5566,8 @@ async def save_lora_file(request):
         lora_path = folder_paths.get_full_path("loras", lora_name)
         if not lora_path or not os.path.exists(lora_path):
             return web.json_response({"status": "error", "message": f"LoRA file not found: {lora_name}"}, status=404)
+        if os.path.splitext(lora_path)[1].lower() not in _LORA_FILE_SUFFIXES:
+            return web.json_response({"status": "error", "message": "save_lora_file only accepts LoRA weight files"}, status=400)
         
         lora_dir = os.path.dirname(lora_path)
         lora_basename = os.path.splitext(os.path.basename(lora_path))[0]
