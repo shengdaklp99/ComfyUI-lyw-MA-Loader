@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.31 (unreleased)
+### 1.0.31
 
 - Added an interface language switch under Other settings: Follow ComfyUI / Chinese / English, applied to all node UI in this plugin
 - Filled in missing English UI strings and tooltips, and prevented other translation plugins from rewriting our English UI back to Chinese
