@@ -46,6 +46,23 @@
 
 ---
 
+## 1.0.32（未发布）：底模解析、模型缺失查找与外部联动接口
+
+### 新增
+- 「LORA 串导入」新增底模解析（Checkpoint / UNet）：支持从 API prompt、UI workflow、Civitai `meta.comfy` 外壳及 A1111/Civitai 参数中提取底模，仅展示不加入节点；只有底模没有 LoRA 的 JSON/图片也会放行并显示「已解析底模（无 LoRA）」。
+- 缺失查找升级为「模型缺失查找」：除缺失 LoRA 外同时查找缺失底模，复用「模型缺失补全」的候选搜索与类型过滤，按 LoRA / 底模分组展示；底模用橙色标识，本机匹配只展示、不提供替换文本按钮。
+- 弹窗布局调整：标题和底部按钮固定，中间候选列表独立滚动，底部按钮滚动时常驻。
+- 新增对外联动 API `window.__lywMALoader`：`refreshLocalLoras`、`getLocalLoras`、`resolveLoraName`、`resolveBaseModelName`、`openLoraStringImport`、`parseBaseModels`；`mplOpenTopbarLoraString` 支持 `{ text }` / `{ files }` / 预加载模式。
+
+### 修复
+- 缺失查找按钮文案改为「🔗 模型缺失查找 / 🔗 模型缺失查找已就绪」，统计与候选数量同时计入缺失底模。
+- 补齐相关英文词典条目，英文界面覆盖底模解析与模型缺失查找的新增文案。
+
+### 验证
+- `node --check web/ma_power_lora.js` 通过。
+
+---
+
 ## 1.0.31（已发布）：界面语言切换、英文界面补漏与本地匹配修复
 
 > 提交 `59ca71d`，已发布到 Comfy Registry。

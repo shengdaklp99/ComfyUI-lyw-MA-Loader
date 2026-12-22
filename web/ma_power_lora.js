@@ -232,6 +232,21 @@ const MPL_I18N_EN = {
     " · 本机 ": " · Local ",
     " · 缺失 ": " · Missing ",
     "🔗 LoRA缺失查找已就绪": "🔗 Missing LoRA lookup ready",
+    "🔗 模型缺失查找": "🔗 Find Missing Models",
+    "🔗 模型缺失查找已就绪": "🔗 Missing model lookup ready",
+    "对本机未定位的 LoRA / 底模自动搜索 C站/RED站候选，分组给出链接，点开即可下载": "Automatically search Civitai / RED for missing LoRAs and base models, grouped with links to download",
+    "候选已按 LoRA / 底模分组准备好，点击打开查看": "Candidates are grouped by LoRA / base model and ready; click to open",
+    "缺失模型下载入口（本机未定位 ": "Missing model download links (not found locally: ",
+    " 个：LoRA / 底模）": " items: LoRA / base models)",
+    "底模（仅解析展示，不加入节点）：": "Base model (display only, not added to node):",
+    "（含底模缺失 ": " (incl. missing base models: ",
+    "本机已有": "Local",
+    "缺失": "Missing",
+    "检查中…": "Checking…",
+    "已解析底模（无 LoRA）": "Base model parsed (no LoRA)",
+    " · 底模（仅展示，不加入节点）": " · Base model (display only, not added to node)",
+    "底模": "Base model",
+    "本机已经都有：没有未定位的 LoRA / 底模": "All available locally: no missing LoRA / base model",
     "候选已按 LoRA 分组准备好，点击打开查看": "Candidates are grouped by LoRA and ready; click to open",
     "🔗 正在查找候选…（": "🔗 Searching candidates… (",
     " 项）": " items)",
@@ -1020,6 +1035,81 @@ function mplFamiliesFromWorkflow(data) {
         texts.forEach(tx => mplBaseFamilies(tx).forEach(f => fams.add(f)));
     });
     return fams;
+}
+// —— 底模解析（LORA 串导入弹窗用）：只解析展示，不加入节点 ——
+// 从工作流 JSON / API prompt 里找 checkpoint / unet / diffusion 加载节点，取出模型文件名
+function mplBaseModelsFromJsonText(text) {
+    const out = [];
+    const seen = new Set();
+    const push = (name, kind) => {
+        name = String(name || "").trim();
+        if (!name || !mplLooksLikeModelFile(name)) return;
+        const key = name.replace(/\\/g, "/").toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({ name, kind: kind || "Checkpoint" });
+    };
+    const walkNode = (n) => {
+        if (!n || typeof n !== "object") return;
+        const t = String(n.class_type || n.type || "");
+        const isCkpt = /checkpoint/i.test(t);
+        const isUnet = /(unet|diffusion)/i.test(t);
+        if (!isCkpt && !isUnet) return;
+        const kind = (isUnet && !isCkpt) ? "UNet" : "Checkpoint";
+        const inputs = n.inputs;
+        if (inputs && typeof inputs === "object") {
+            Object.keys(inputs).forEach((k) => {
+                if (!/(ckpt|unet|diffusion|checkpoint|model_name|base_model)/i.test(k)) return;
+                const v = inputs[k];
+                if (typeof v === "string") push(v, kind);
+            });
+        }
+        if (Array.isArray(n.widgets_values)) {
+            n.widgets_values.forEach(v => {
+                if (typeof v === "string" && /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i.test(v)) push(v, kind);
+            });
+        } else if (typeof n.widgets_values === "string" && /\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i.test(n.widgets_values)) {
+            push(n.widgets_values, kind);
+        }
+    };
+    let data = null;
+    try { data = (typeof text === "string") ? mplParseLoose(text) : text; } catch (e) { data = null; }
+    if (data && typeof data === "object") {
+        // Civitai 的 meta.comfy 可能是 { prompt, workflow } 外壳（workflow 常为 null）：先拆出真正的 API prompt / UI workflow
+        if (!Array.isArray(data.nodes)) {
+            if (data.prompt && typeof data.prompt === "object" && Object.keys(data.prompt).length) data = data.prompt;
+            else if (data.workflow && typeof data.workflow === "object" && !Array.isArray(data.workflow)) data = data.workflow;
+        }
+        const nodes = Array.isArray(data.nodes) ? data.nodes : Object.values(data);
+        (nodes || []).forEach((n) => {
+            walkNode(n);
+            if (n && Array.isArray(n.nodes)) n.nodes.forEach(walkNode);   // 子图
+        });
+    }
+    return out;
+}
+function mplBaseModelsFromMedia(promptText, workflowText, parametersText) {
+    const all = [];
+    const seen = new Set();
+    const add = (arr) => (arr || []).forEach(it => {
+        const key = it.name.replace(/\\/g, "/").toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key); all.push(it);
+    });
+    // API prompt 优先（只含生效节点）；没有 prompt 再看 UI workflow
+    let fromPrompt = [];
+    try { fromPrompt = promptText ? mplBaseModelsFromJsonText(promptText) : []; } catch (e) { fromPrompt = []; }
+    if (fromPrompt.length) add(fromPrompt);
+    else { try { add(workflowText ? mplBaseModelsFromJsonText(workflowText) : []); } catch (e) {} }
+    // A1111 / Civitai 参数里的 Model / Checkpoint 行
+    String(parametersText || "").split(/\r?\n/).forEach(line => {
+        const m = line.match(/^\s*(Model|Checkpoint|Base Model)\s*[:：]\s*(.+?)\s*$/i);
+        if (!m) return;
+        const nm = m[2].replace(/\s*\[[0-9a-f]{6,}\]\s*$/i, "").trim();
+        if (!nm) return;
+        add([{ name: nm, kind: /unet|diffusion/i.test(nm) ? "UNet" : "Checkpoint" }]);
+    });
+    return all;
 }
 function mplLoraSearchQueries(name) {
     // RED /api/v1/models?query= 是【标题子串匹配】不是文件名匹配：
@@ -2250,7 +2340,21 @@ function mplOpenTopbarLoraModal() {
 
 // 顶栏 M 菜单里的「LORA 串导入」：和 LoRA 模型一样，画布没有 MA 加载器时用临时实例撑着，
 // 加入节点时再把它真正放进画布中央。
-function mplOpenTopbarLoraString() {
+// openOpts（可选，供其他插件联动调用）：{ text } 直接带一段 <lora:...> 文本打开并自动解析；
+// { files } 带文件（File[]）打开即解析。
+function mplOpenTopbarLoraString(openOpts) {
+    const pre0 = (openOpts && typeof openOpts === "object") ? openOpts : {};
+    // 预加载好的弹窗（其他插件打开自己的界面时在后台构建）：直接显示，省掉重建/解析/匹配的等待
+    if (!pre0.preload) {
+        const pre = document.querySelector(".mpl-lorastring-overlay");
+        if (pre && pre.__mplPreloaded === true
+            && String(pre.__mplPreloadText || "") === String(pre0.text || pre0.preloadKey || "")) {
+            pre.__mplPreloaded = false;
+            pre.style.display = "flex";
+            try { pre.querySelector(".mpl-lorastring-dialog textarea")?.focus(); } catch (e) {}
+            return;
+        }
+    }
     _mplStringImportFams = null;   // 每次打开都从干净状态开始，等导入文件时再推断底座家族
     const maNodes = mplMaNodes();
     let node = mplPickTopbarMaNode();
@@ -2277,7 +2381,12 @@ function mplOpenTopbarLoraString() {
     }
     // 画布上有多个 MA 加载器时，弹窗里给出「添加到哪个加载器」下拉
     const targets = maNodes.indexOf(node) >= 0 ? maNodes.slice() : (maNodes.length ? maNodes.concat([node]) : [node]);
-    node.showLoraStringModal({ targets: targets.length > 1 ? targets : null });
+    const modalOpts = { targets: targets.length > 1 ? targets : null };
+    if (typeof pre0.text === "string" && pre0.text.trim()) modalOpts.text = pre0.text;
+    if (Array.isArray(pre0.files) && pre0.files.length) modalOpts.files = pre0.files;
+    if (pre0.preloadKey) modalOpts.preloadKey = String(pre0.preloadKey);
+    if (pre0.preload) modalOpts.preload = true;
+    node.showLoraStringModal(modalOpts);
 }
 
 // 画布上没有 MA 加载器时，顶栏弹窗是用一个「不入图」的临时实例撑着的。
@@ -3021,6 +3130,53 @@ try {
     };
 } catch (e) {}
 try { window.__mplOpenPanel = mplOpenMissingModelsPanel; } catch (e) {}
+// ===== 对外联动 API（供自家插件调用，例如 Super Gallery 的模型资源弹窗）======
+// 约定保持小而稳：以后 Super Gallery 并进本插件时，这些方法可以直接当内部函数用。
+try {
+    window.__lywMALoader = Object.assign(window.__lywMALoader || {}, {
+        version: 1,
+        /* 重扫本机 LoRA 目录（清 ComfyUI 目录缓存）并返回最新文件名列表 */
+        refreshLocalLoras: () => mplRescanLoraNames(),
+        /* 当前缓存的 LoRA 文件名列表 */
+        getLocalLoras: () => loraNamesOptionsCache.slice(),
+        /* 按 MA 的本地匹配规则（精确/去底座前缀/相似度+关键片段）把任意名字解析成本机 LoRA 文件：
+           返回 { name, found, fuzzy, candidates } */
+        resolveLoraName: (raw, options, families) => mplResolveLoraFileName(raw, options, families),
+        /* 同上，但在 MA 的基础模型（Checkpoint / Diffusion）清单里匹配，返回 Promise<{ name, found, fuzzy }> */
+        resolveBaseModelName: async (raw) => {
+            try {
+                await mplLoadBaseList(false);
+                const items = Array.from(MPL_BASE_PAGE.byKey.values());
+                const names = items.map(it => it.file_name || it.model_name || it.file_path).filter(Boolean);
+                const r = mplResolveLoraFileName(raw, names);
+                if (r && r.found) {
+                    const hit = items.find(it => (it.file_name || it.model_name || it.file_path) === r.name);
+                    return { name: (hit && (hit.file_name || hit.model_name || hit.file_path)) || r.name, found: true, fuzzy: !!r.fuzzy };
+                }
+                return r && r.name ? r : { name: String(raw || ""), found: false };
+            } catch (e) {
+                return { name: String(raw || ""), found: false };
+            }
+        },
+        /* 打开「LORA 串导入」弹窗；{ text } / { files } 打开后自动解析 */
+        openLoraStringImport: (openOpts) => mplOpenTopbarLoraString(openOpts),
+        /* 底模解析（公共接口，供 Super-Gallery 等自家插件直接调用，不各写一套）：
+           接受 工作流/API prompt 对象或 JSON 字符串，或 { prompt, workflow, parameters } 元数据；
+           返回 [{ name, kind }]（kind: Checkpoint / UNet） */
+        parseBaseModels: (raw) => {
+            try {
+                if (typeof raw === "string") return mplBaseModelsFromJsonText(raw);
+                if (raw && typeof raw === "object") {
+                    if ("prompt" in raw || "workflow" in raw || "parameters" in raw) {
+                        return mplBaseModelsFromMedia(raw.prompt || "", raw.workflow || "", raw.parameters || "");
+                    }
+                    return mplBaseModelsFromJsonText(raw);
+                }
+            } catch (e) { /* ignore */ }
+            return [];
+        },
+    });
+} catch (e) { /* ignore */ }
 function mplOpenMissingModelsPanel() {
     document.querySelectorAll(".mpl-missing-models-overlay").forEach(e => e.remove());
     const ov = document.createElement("div");
@@ -11220,8 +11376,8 @@ app.registerExtension({
                 count.style.cssText = "color:#9aa3b2;font-size:12px;flex:1;min-width:0;";
                 // 本机补丁：缺失 LoRA 一键抓 C站/RED站链接按钮（放在统计文字同行右侧空白处）
                 const findLinksBtn = document.createElement("button");
-                findLinksBtn.textContent = mplT("🔗 查找缺失 LoRA 链接");
-                findLinksBtn.title = mplT("对本机未定位的 LoRA 自动搜索 C站/RED站，按 LoRA 分组给出链接，点开即可下载");
+                findLinksBtn.textContent = mplT("🔗 模型缺失查找");
+                findLinksBtn.title = mplT("对本机未定位的 LoRA / 底模自动搜索 C站/RED站候选，分组给出链接，点开即可下载");
                 findLinksBtn.style.cssText = "flex:none;padding:3px 8px;border:1px solid #4a6ca8;border-radius:5px;background:#1c2740;color:#9fc0ff;font:11px system-ui,sans-serif;cursor:pointer;white-space:nowrap;";
                 findLinksBtn.style.display = "none";  // 有缺失时才显示
                 // 本机补丁（12/05）：抓取提示词 / 抓取采样参数（在「查找缺失」左边空白处，拖入图片后出现）
@@ -11244,11 +11400,17 @@ app.registerExtension({
                 countRow.appendChild(findLinksBtn);
                 body.appendChild(countRow);
 
+                // 底模解析结果（只解析展示，不加入节点）
+                const baseBar = document.createElement("div");
+                baseBar.style.cssText = "display:none;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;border:1px solid #33353f;border-radius:7px;background:#171922;font-size:11.5px;color:#9aa3b2;";
+                body.appendChild(baseBar);
+
                 const list = document.createElement("div");
                 list.style.cssText = "flex:1 1 auto;min-height:80px;max-height:38vh;overflow:auto;background:#16171d;border:1px solid #33353f;border-radius:8px;padding:6px;";
                 body.appendChild(list);
 
                 let parsed = [];
+                let baseModels = [];   // 底模解析结果：[{name, kind, found, localName, localKnown}]，只展示不入节点
                 let lastMediaMeta = null;  // 本机补丁（12/05）：最近一次拖入内容的元数据原文（prompt/workflow/parameters）
                 const render = () => {
                     list.innerHTML = "";
@@ -11301,33 +11463,37 @@ app.registerExtension({
                     });
                     const ok = parsed.filter(x => x._found).length;
                     const miss = missingNow().length;
-                    count.textContent = mplT("解析 ") + parsed.length + mplT(" · 本机 ") + ok + mplT(" · 缺失 ") + miss +
-                        (miss ? mplT("（未定位保留，运行时提示缺失）") : "");
+                    const bmiss = baseMissingNow().length;
+                    count.textContent = mplT("解析 ") + parsed.length + mplT(" · 本机 ") + ok + mplT(" · 缺失 ") + (miss + bmiss) +
+                        (bmiss ? mplT("（含底模缺失 ") + bmiss + mplT("）") : "") +
+                        ((miss || bmiss) ? mplT("（未定位保留，运行时提示缺失）") : "");
                     updateFindLinksBtn();
                 };
                 // 按钮状态跟着预搜索走：解析出缺失就自动开查，查完直接显示“候选已就绪”，
                 // 不用等用户点一下才开始（点只是打开结果面板）
                 const updateFindLinksBtn = () => {
                     const miss = missingNow();
-                    if (!miss.length) { findLinksBtn.style.display = "none"; return; }
+                    const bmiss = baseMissingNow();
+                    const total = miss.length + bmiss.length;
+                    if (!total) { findLinksBtn.style.display = "none"; return; }
                     findLinksBtn.style.display = "";
                     const key = missingKeyOf(miss);
                     const ready = prefetch.done && prefetch.key === key ? prefetch.results : null;
                     if (ready) {
                         const hit = ready.filter(r => (r.candidates && r.candidates.length)
                             || (r.localNear && r.localNear.length)).length;
-                        findLinksBtn.textContent = mplT("🔗 LoRA缺失查找已就绪") + (hit ? mplT("（") + hit + "/" + miss.length + mplT("）") : "");
-                        findLinksBtn.title = mplT("候选已按 LoRA 分组准备好，点击打开查看");
+                        findLinksBtn.textContent = mplT("🔗 模型缺失查找已就绪") + (hit ? mplT("（") + hit + "/" + total + mplT("）") : "");
+                        findLinksBtn.title = mplT("候选已按 LoRA / 底模分组准备好，点击打开查看");
                         findLinksBtn.style.borderColor = "#3f8f6b";
                         findLinksBtn.style.background = "#12301f";
                         findLinksBtn.style.color = "#8fe3b2";
                     } else if (prefetch.running && prefetch.key === key) {
-                        findLinksBtn.textContent = mplT("🔗 正在查找候选…（") + miss.length + mplT(" 项）");
+                        findLinksBtn.textContent = mplT("🔗 正在查找候选…（") + total + mplT(" 项）");
                         findLinksBtn.style.borderColor = "#4a6ca8";
                         findLinksBtn.style.background = "#1c2740";
                         findLinksBtn.style.color = "#9fc0ff";
                     } else {
-                        findLinksBtn.textContent = mplT("🔗 查找缺失 LoRA 链接");
+                        findLinksBtn.textContent = mplT("🔗 模型缺失查找");
                         findLinksBtn.style.borderColor = "#4a6ca8";
                         findLinksBtn.style.background = "#1c2740";
                         findLinksBtn.style.color = "#9fc0ff";
@@ -11336,7 +11502,9 @@ app.registerExtension({
                 // —— 缺失链接搜索：拖入/粘贴后自动预取，点按钮直接打开 ——
                 const prefetch = { key: null, running: false, done: false, promise: null, results: [] };
                 const missingNow = () => parsed.filter(x => x.enabled !== false && !x._found);
-                const missingKeyOf = (list) => list.map(x => (x._rawName || "") + "|" + x.name).join("\u0001");
+                const baseMissingNow = () => baseModels.filter(b => b.localKnown && !b.found);
+                const missingKeyOf = (list) => list.map(x => (x._rawName || "") + "|" + x.name).join("\u0001")
+                    + "\u0002" + baseMissingNow().map(b => b.name).join("\u0001");
                 const searchMissingList = async (missing) => {
                     const results = [];
                     const searchOne = async (item) => {
@@ -11364,11 +11532,41 @@ app.registerExtension({
                         const rs = await Promise.all(missing.slice(i, i + 6).map(searchOne));
                         rs.forEach(r => results.push(r));
                     }
+                    // 底模缺失查找：复用「模型缺失补全」面板同一套候选搜索/类型过滤（Checkpoint 只认 checkpoint，UNet 认 checkpoint/unet）
+                    const bmiss = baseMissingNow();
+                    if (bmiss.length) {
+                        const localBase = baseLocalNames();
+                        const wantFor = (kind) => (kind === "UNet" ? ["checkpoint", "unet"] : ["checkpoint"]);
+                        const searchBaseOne = async (item) => {
+                            const queryName = mplHexAlias(item.name) || item.name;
+                            let localNear = [];
+                            try { localNear = mplApproxLocalMatches(queryName, localBase, _mplStringImportFams, 1, { quantSwap: true }); }
+                            catch (e) { localNear = []; }
+                            let cands = [];
+                            try {
+                                const raw = await mplSearchLoraCandidates(queryName, _mplStringImportFams);
+                                const want = wantFor(item.kind);
+                                cands = (raw || []).filter(c => !c.error && want.some(t =>
+                                        String(c.type || "").toLowerCase().includes(t) ||
+                                        String(c.mtype || "").toLowerCase().includes(t)))
+                                    .sort((a, b) => mplCandidateSim(b, item.name) - mplCandidateSim(a, item.name))
+                                    .slice(0, 1);
+                            } catch (e) {
+                                cands = [{ error: String(e?.message || e) }];
+                            }
+                            return { _base: true, kind: item.kind, name: item.name, raw: item.name, query: queryName, candidates: cands, localNear };
+                        };
+                        for (let i = 0; i < bmiss.length; i += 6) {
+                            const rs = await Promise.all(bmiss.slice(i, i + 6).map(searchBaseOne));
+                            rs.forEach(r => results.push(r));
+                        }
+                    }
                     return results;
                 };
                 const ensureMissingResults = () => {
                     const missing = missingNow();
-                    if (!missing.length) return Promise.resolve([]);
+                    const bmiss = baseMissingNow();
+                    if (!missing.length && !bmiss.length) return Promise.resolve([]);
                     const key = missingKeyOf(missing);
                     if (prefetch.done && prefetch.key === key) return Promise.resolve(prefetch.results);
                     if (prefetch.running && prefetch.key === key) return prefetch.promise;
@@ -11398,7 +11596,7 @@ app.registerExtension({
                     // 以前是 600ms，且结果只进缓存、界面上完全看不到在查
                     prefetchTimer = setTimeout(() => {
                         prefetchTimer = null;
-                        if (missingNow().length) void ensureMissingResults();
+                        if (missingNow().length || baseMissingNow().length) void ensureMissingResults();
                     }, 150);
                 };
                 const parseAndRender = () => {
@@ -11434,15 +11632,22 @@ app.registerExtension({
                     ov.className = "mpl-missing-links-overlay";
                     ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:10030;display:flex;align-items:center;justify-content:center;";
                     const box = document.createElement("div");
-                    box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:16px 18px;width:min(820px,92vw);max-height:82vh;overflow:auto;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
+                    box.style.cssText = "background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;padding:0;width:min(820px,92vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;color:#e8e8ee;font:13px system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.65);";
+                    // 标题/说明固定在顶部，卡片列表单独滚动，底部按钮固定常驻（不用滚到底才看见）
+                    const headWrap = document.createElement("div");
+                    headWrap.style.cssText = "flex:0 0 auto;padding:16px 18px 0;";
+                    const scroll = document.createElement("div");
+                    scroll.style.cssText = "flex:1 1 auto;min-height:0;overflow:auto;padding:4px 18px 0;";
                     const h = document.createElement("div");
-                    h.textContent = mplT("缺失 LoRA 下载入口（本机未定位 ") + count + mplT(" 个）");
+                    h.textContent = mplT("缺失模型下载入口（本机未定位 ") + count + mplT(" 个：LoRA / 底模）");
                     h.style.cssText = "font-size:15px;font-weight:700;margin-bottom:10px;color:#f2f3f7;";
-                    box.appendChild(h);
+                    headWrap.appendChild(h);
                     const hint = document.createElement("div");
                     hint.textContent = mplT("下面是候选：百分比是候选下载文件名与缺失 LoRA 名字的相似度（按整个文件名逐字比对，只有文件名完全一致才是 100%；同一系列的不同作品会明显更低），后面是实际下载文件名。先查档案站（civitaiarchive.com）的精确同名文件——它按文件名检索，命中给 RED 模型页；档案站没有才回落到 C站/RED 标题搜索（文件名 100% 命中即停）。跨底座家族的候选已过滤（XL/光辉视为同系，文件名里能认出底座时优先按它筛）。按相似度只留最像的 1 条（其它相近名字不再列）。「直下」直接用浏览器下载（浏览器里需登录过 RED 站），下载后放回本机重新导入即可自动定位。");
-                    hint.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:12px;line-height:1.5;";
-                    box.appendChild(hint);
+                    hint.style.cssText = "color:#9aa3b2;font-size:12px;margin-bottom:10px;line-height:1.5;";
+                    headWrap.appendChild(hint);
+                    box.appendChild(headWrap);
+                    box.appendChild(scroll);
                     const stemOf = (v) => String(v || "").replace(/\\/g, "/").split("/").pop()
                         .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
                     // 「本地匹配」：把这个缺失名字在下面的 LORA 串里整体换成该本地文件，
@@ -11464,28 +11669,39 @@ app.registerExtension({
                         if (changed) { ta.value = text; parseAndRender(); }
                         return changed;
                     };
-                    results.forEach(r => {
+                    // 底模缺失排在最上面（只展示，不加入节点），LoRA 条目保持原顺序跟在后面
+                    const ordered = results.slice().sort((a, b) => (b && b._base ? 1 : 0) - (a && a._base ? 1 : 0));
+                    ordered.forEach(r => {
                         const g = document.createElement("div");
                         g.style.cssText = "border:1px solid #353844;border-radius:8px;padding:8px 10px;margin-bottom:8px;";
                         const nm = document.createElement("div");
-                        nm.textContent = (r.query && r.query !== r.name) ? (r.name + "  →  " + r.query) : r.name;
-                        nm.style.cssText = "font-weight:700;color:#ef8a98;margin-bottom:6px;word-break:break-all;";
+                        if (r._base) {
+                            nm.textContent = r.name + (r.query && r.query !== r.name ? ("  →  " + r.query) : "") + "   [" + (r.kind || mplT("底模")) + mplT(" · 底模（仅展示，不加入节点）") + "]";
+                        } else {
+                            nm.textContent = (r.query && r.query !== r.name) ? (r.name + "  →  " + r.query) : r.name;
+                        }
+                        // 底模标题用橙色 #ff7632 区分，LoRA 保持原来的红色
+                        nm.style.cssText = "font-weight:700;color:" + (r._base ? "#ff7632" : "#ef8a98") + ";margin-bottom:6px;word-break:break-all;";
                         g.appendChild(nm);
                         // 本机已有：≥70% 才显示，只给一条
-                        const localList = (loraNamesOptionsCache && loraNamesOptionsCache.length)
-                            ? loraNamesOptionsCache : (_mplModelRawCache["loras"] || []);
+                        const localList = r._base ? baseLocalNames()
+                            : ((loraNamesOptionsCache && loraNamesOptionsCache.length)
+                                ? loraNamesOptionsCache : (_mplModelRawCache["loras"] || []));
                         const localHit = mplBestLocalMatch(r.raw || r.name, localList, _mplStringImportFams);
-                        if (localHit) g.appendChild(mplBuildLocalInfoRow(localHit, (n) => {
+                        // 底模只展示不加入节点：本地匹配行不给「替换文本」按钮
+                        if (localHit) g.appendChild(mplBuildLocalInfoRow(localHit, r._base ? null : (n) => {
                             const cnt = applyLocalFixInString(r.raw || r.name, n);
                             if (!cnt) void mplAlert(mplT("文本里没找到「") + (r.raw || r.name) + mplT("」，请手动改"));
                         }));
-                        const cands = mplDropApproxWhenBetterCands((r.candidates || []).map(c => Object.assign({}, c, {
-                            _sim: c.error ? 0 : mplCandidateSim(c, r.query || r.raw || r.name),
-                        })).sort((a, b) => (b._sim || 0) - (a._sim || 0) || (b.score || 0) - (a.score || 0))
-                            .slice(0, 5), localHit);   // 按相似度排序取前 5 条；本机已有更像的就撤掉近似
+                        const cands = r._base
+                            ? (r.candidates || []).slice(0, 1)
+                            : mplDropApproxWhenBetterCands((r.candidates || []).map(c => Object.assign({}, c, {
+                                _sim: c.error ? 0 : mplCandidateSim(c, r.query || r.raw || r.name),
+                            })).sort((a, b) => (b._sim || 0) - (a._sim || 0) || (b.score || 0) - (a.score || 0))
+                                .slice(0, 5), localHit);   // 按相似度排序取前 5 条；本机已有更像的就撤掉近似
                         // 本地近似：只在「网络没有候选 + 本机也没有匹配」时给一条（LoRA 不做固定近似）
                         const nearRows = localHit ? [] : (r.localNear || []);
-                        const appendNear = () => nearRows.forEach(l => g.appendChild(mplBuildLocalInfoRow(l, (n) => {
+                        const appendNear = () => nearRows.forEach(l => g.appendChild(mplBuildLocalInfoRow(l, r._base ? null : (n) => {
                             const cnt = applyLocalFixInString(r.raw || r.name, n);
                             if (!cnt) void mplAlert(mplT("文本里没找到「") + (r.raw || r.name) + mplT("」，请手动改"));
                         })));
@@ -11520,11 +11736,11 @@ app.registerExtension({
                             sr.appendChild(mplMakeCopyButton(href));
                         });
                         g.appendChild(sr);
-                        box.appendChild(g);
+                        scroll.appendChild(g);
                     });
                     // 底部：左下「关闭」（回到确认界面）；加入流程里右下还有金色「确认加入」
                     const foot = document.createElement("div");
-                    foot.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;";
+                    foot.style.cssText = "flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:0;padding:10px 18px 12px;border-top:1px solid #2f313c;background:#1e1f26;";
                     const close = document.createElement("button");
                     close.textContent = mplT("关闭");
                     close.style.cssText = "padding:5px 14px;border:1px solid #555;border-radius:6px;background:#2a2d38;color:#eee;cursor:pointer;";
@@ -11553,10 +11769,12 @@ app.registerExtension({
                     await mplRescanLoraNames();
                     reparseKeepEnabled();
                     const missing = missingNow();
-                    if (!missing.length) {
+                    const bmissing = baseMissingNow();
+                    if (!missing.length && !bmissing.length) {
                         findLinksBtn.disabled = false;
                         findLinksBtn.textContent = oldTxt;
-                        void mplAlert(mplT("本机已经都有：刚下载的 LoRA 已被识别，没有未定位的项"));
+                        try { updateFindLinksBtn(); } catch (e) {}
+                        void mplAlert(mplT("本机已经都有：没有未定位的 LoRA / 底模"));
                         return;
                     }
                     findLinksBtn.textContent = prefetch.done ? mplT("打开…") : mplT("搜索中…");
@@ -11566,7 +11784,7 @@ app.registerExtension({
                     try { updateFindLinksBtn(); } catch (e) { findLinksBtn.textContent = oldTxt; }
                     if (!results.length) { void mplAlert(mplT("没有可显示的结果")); return; }
                     // 这里预览时也提供金色「确认加入」：直接写入节点并关闭导入窗口
-                    openMissingLinksOverlay(results, missing.length, {
+                    openMissingLinksOverlay(results, missing.length + bmissing.length, {
                         onAdd: async () => {
                             const items = await collect();
                             if (!items) return;
@@ -11994,6 +12212,65 @@ app.registerExtension({
                 };
                 refreshMetaBtns();
 
+                // —— 底模解析（只展示，不加入节点）／底模本机定位 ——
+                let baseModelsKey = "";
+                function baseLocalNames() {
+                    try {
+                        return Array.from(MPL_BASE_PAGE.byKey.values())
+                            .map(it => it.file_name || it.model_name || it.file_path).filter(Boolean);
+                    } catch (e) { return []; }
+                }
+                function renderBaseBar() {
+                    baseBar.replaceChildren();
+                    if (!baseModels.length) { baseBar.style.display = "none"; return; }
+                    baseBar.style.display = "flex";
+                    const lab = document.createElement("span");
+                    lab.textContent = mplT("底模（仅解析展示，不加入节点）：");
+                    lab.style.cssText = "color:#8b93a3;font-size:11px;flex:0 0 auto;";
+                    baseBar.appendChild(lab);
+                    baseModels.forEach((it) => {
+                        const chip = document.createElement("span");
+                        const short = it.name.split(/[/\\]/).pop();
+                        const state = it.localKnown ? (it.found ? mplT("本机已有") : mplT("缺失")) : mplT("检查中…");
+                        chip.textContent = short + " · " + it.kind + " · " + state;
+                        chip.title = it.name + (it.found && it.localName && it.localName !== it.name ? ("\n→ " + it.localName) : "");
+                        chip.style.cssText = "display:inline-block;padding:1px 7px;border-radius:5px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid "
+                            + (it.localKnown ? (it.found ? "#3f8f6b" : "#8a4a55") : "#4a5560") + ";background:"
+                            + (it.localKnown ? (it.found ? "#12301f" : "#2c1a1f") : "#22242b") + ";color:"
+                            + (it.localKnown ? (it.found ? "#8fe3b2" : "#ef8a98") : "#9aa3b2") + ";";
+                        baseBar.appendChild(chip);
+                    });
+                }
+                async function refreshBaseModels(meta) {
+                    if (!meta) {
+                        baseModels = []; baseModelsKey = "";
+                        renderBaseBar();
+                        return;
+                    }
+                    const found = mplBaseModelsFromMedia(meta.prompt || "", meta.workflow || "", meta.parameters || "");
+                    const key = found.map(x => x.name + "|" + x.kind).join("\u0001") + "\u0002" + (meta.name || "");
+                    baseModelsKey = key;
+                    baseModels = found.map(x => ({ name: x.name, kind: x.kind, found: false, localName: "", localKnown: false }));
+                    renderBaseBar();
+                    try { updateFindLinksBtn(); } catch (e) {}
+                    if (!found.length) return;
+                    try {
+                        await mplLoadBaseList(false);
+                        if (baseModelsKey !== key) return;   // 已换文件，丢弃旧结果
+                        const names = baseLocalNames();
+                        baseModels.forEach((it) => {
+                            let r = null;
+                            try { r = mplResolveLoraFileName(it.name, names); } catch (e) { r = null; }
+                            it.localKnown = true;
+                            it.found = !!(r && r.found);
+                            it.localName = r && r.found ? r.name : "";
+                        });
+                        renderBaseBar();
+                        try { updateFindLinksBtn(); } catch (e) {}
+                        try { schedulePrefetch(); } catch (e) {}
+                    } catch (e) { /* ignore */ }
+                }
+
                 // —— 拖入/选择文件 → 解析出 LoRA 串 ——
                 // 从导入内容里推断底座家族（checkpoint / UNet 名字）
                 const fileFamilies = (raw) => {
@@ -12008,7 +12285,8 @@ app.registerExtension({
                     if (/\.json$/i.test(fname) || file.type === "application/json") {
                         const text = await file.text();
                         const entries = mplLorasFromJsonText(text);
-                        if (!entries.length&&!mplBranchPlan(text)) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
+                        // 没有 LoRA 但有底模（如只有 UNETLoader 的工作流）也放行：底模只解析展示，不加入节点
+                        if (!entries.length&&!mplBranchPlan(text)&&!mplBaseModelsFromMedia(text, "", "").length) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
                         // 本机补丁（12/05）：JSON 可能是 API prompt 或 UI workflow，两份都喂给元数据抓取（解析器各自认）
                         lastMediaMeta = { prompt: text, workflow: text, parameters: "", name: fname };
                         return { entries, fams: fileFamilies(text) };
@@ -12034,7 +12312,7 @@ app.registerExtension({
                         // Civitai-Saver / A1111 出的图只有哈希行，没有 <lora:…> 标签
                         entries.push(...mplLorasFromHashesText(data.parameters));
                     }
-                    if (!entries.length&&!mplBranchPlan(data.prompt)) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
+                    if (!entries.length&&!mplBranchPlan(data.prompt)&&!mplBaseModelsFromMedia(data.prompt || "", data.workflow || "", data.parameters || "").length) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
                     const fams = fileFamilies(data.prompt || data.workflow);
                     return { entries, fams };
                 };
@@ -12043,6 +12321,7 @@ app.registerExtension({
                     if (!list.length) return;
                     _mplStringImportFams = null;
                     lastMediaMeta=null;
+                    baseModels = []; baseModelsKey = ""; renderBaseBar();
                     dropStatus.textContent = mplT("解析中…");
                     const collected = [];
                     const importFams = new Set();
@@ -12062,7 +12341,9 @@ app.registerExtension({
                     if(plan)groups=mplBranchGroups(plan);
                 }
                 const merged = mplMergeLoraEntries(collected);
-                    if (!merged.length&&!groups.length) {
+                    const baseOnly = !merged.length && !groups.length && !errors.length && !!lastMediaMeta
+                        && mplBaseModelsFromMedia(lastMediaMeta.prompt || "", lastMediaMeta.workflow || "", lastMediaMeta.parameters || "").length > 0;
+                    if (!merged.length&&!groups.length&&!baseOnly) {
                         dropStatus.textContent = "";
                         void mplAlert(errors.length ? errors.join("\n") : mplT("没找到 LoRA 信息"));
                         return;
@@ -12094,8 +12375,9 @@ app.registerExtension({
                     if (nameInput.dataset.mplAuto !== "0" && list.length === 1) {
                         nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || mplT("LORA串");
                     }
-                    if(!groups.length){parseAndRender();dropStatus.textContent=mplTF`已解析 ${resolved.length} 个`;}
+                    if(!groups.length){parseAndRender();dropStatus.textContent=baseOnly?mplT("已解析底模（无 LoRA）"):mplTF`已解析 ${resolved.length} 个`;}
                     refreshMetaBtns();  // 本机补丁（12/05）：拖入成功后亮出「抓取提示词 / 抓取采样参数」
+                    void refreshBaseModels(lastMediaMeta);   // 底模解析（只展示，不加入节点）
                     if (errors.length) void mplAlert(errors.join("\n"));
                 };
                 const setDropActive = (on) => {
@@ -12262,6 +12544,18 @@ app.registerExtension({
                 if (Array.isArray(opts.files) && opts.files.length) {
                     const pre = Array.from(opts.files);
                     setTimeout(() => { void applyFiles(pre); }, 0);
+                }
+                // 外部联动（如 Super Gallery 的「MA加载器」按钮）：直接带一段 <lora:...> 文本打开，打开即自动解析
+                if (typeof opts.text === "string" && opts.text.trim()) {
+                    const preText = opts.text;
+                    setTimeout(() => { ta.value = preText; parseAndRender(); }, 0);
+                }
+                // 预加载模式（供其他插件调用）：弹窗照常建好、跑完解析/本机匹配/缺失预搜，但先隐藏，
+                // 等真正要打开时（mplOpenTopbarLoraString 收到同文本请求）直接显示，不再重建
+                if (opts.preload) {
+                    overlay.__mplPreloaded = true;
+                    overlay.__mplPreloadText = String(opts.text || opts.preloadKey || "");
+                    overlay.style.display = "none";
                 }
             };
 

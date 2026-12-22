@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.32 (unreleased)
+
+- LoRA string import now parses **base models (Checkpoint / UNet)** from images and workflows and shows whether each is available locally; base-model-only workflows or images (no LoRA) can now be imported, with base models shown for reference only and never added to the node
+- Missing lookup is now **Find Missing Models**: searches for missing LoRAs and base models together, grouping candidates by LoRA / base model (base models shown in orange; local matches are display-only and do not replace text)
+- The missing-model dialog now keeps its header and footer buttons fixed while only the candidate list scrolls, so the Close button is always visible
+
 ### 1.0.31
 
 - Added an interface language switch under Other settings: Follow ComfyUI / Chinese / English, applied to all node UI in this plugin
@@ -21,13 +27,13 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - Fixed MOSS prompt reconstruction from PNG dropping LoRA trigger words: disabling one trigger word now filters only that word instead of skipping the whole row; also compatible with older toggle values and folder-format data
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.29)</summary>
+
 ### 1.0.29
 
 - Fixed the node failing to load in an English UI and falling back to raw `lora_stack` controls (an interface-dictionary initialization order issue in 1.0.28)
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.28)</summary>
 
 ### 1.0.28
 
