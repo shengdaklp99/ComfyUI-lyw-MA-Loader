@@ -46,7 +46,9 @@
 
 ---
 
-## 1.0.32（未发布）：底模解析、模型缺失查找与外部联动接口
+## 1.0.32（已发布）：底模解析、模型缺失查找与外部联动接口
+
+> 提交 `46b841e`，已发布到 Comfy Registry。
 
 ### 新增
 - 「LORA 串导入」新增底模解析（Checkpoint / UNet）：支持从 API prompt、UI workflow、Civitai `meta.comfy` 外壳及 A1111/Civitai 参数中提取底模，仅展示不加入节点；只有底模没有 LoRA 的 JSON/图片也会放行并显示「已解析底模（无 LoRA）」。

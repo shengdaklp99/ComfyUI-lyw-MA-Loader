@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.32 (unreleased)
+### 1.0.32
 
 - LoRA string import now parses **base models (Checkpoint / UNet)** from images and workflows and shows whether each is available locally; base-model-only workflows or images (no LoRA) can now be imported, with base models shown for reference only and never added to the node
 - Missing lookup is now **Find Missing Models**: searches for missing LoRAs and base models together, grouping candidates by LoRA / base model (base models shown in orange; local matches are display-only and do not replace text)
