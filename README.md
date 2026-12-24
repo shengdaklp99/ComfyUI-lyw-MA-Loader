@@ -10,7 +10,7 @@ English: [README.en.md](README.en.md)
 
 ## 更新介绍
 
-### 1.0.33（未发布）
+### 1.0.33
 
 - 修复从图片生成参数（A1111 / Civitai 文本）识别底模时漏掉 `Steps: … Model: xxx` 同行写法的问题：现在也能从逗号分隔的 `Model / Checkpoint / Base Model` 字段中正确提取底模名，后面的 `Seed` 等字段不会混入
 

@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.33 (unreleased)
+### 1.0.33
 
 - Fixed base-model detection from image generation metadata (A1111 / Civitai text) missing the inline `Steps: … Model: xxx` form: it now correctly extracts the model name from comma-separated `Model / Checkpoint / Base Model` fields without pulling in the following `Seed` or other fields
 

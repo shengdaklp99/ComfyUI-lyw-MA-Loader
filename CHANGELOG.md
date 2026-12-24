@@ -46,7 +46,9 @@
 
 ---
 
-## 1.0.33（未发布）：修复 A1111 参数行内底模名识别
+## 1.0.33（已发布）：修复 A1111 参数行内底模名识别
+
+> 提交 `8d41d77`，已发布到 Comfy Registry。
 
 ### 问题
 - `mplBaseModelsFromMedia` 读取 A1111 / Civitai 文本参数时，只匹配整行以 `Model` / `Checkpoint` / `Base Model` 开头的写法，遇到 `Steps: 15, Model: abc.safetensors, Seed: 42` 这类逗号分隔的同行参数会直接跳过，导致底模解析为空。
