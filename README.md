@@ -10,6 +10,10 @@ English: [README.en.md](README.en.md)
 
 ## 更新介绍
 
+### 1.0.33（未发布）
+
+- 修复从图片生成参数（A1111 / Civitai 文本）识别底模时漏掉 `Steps: … Model: xxx` 同行写法的问题：现在也能从逗号分隔的 `Model / Checkpoint / Base Model` 字段中正确提取底模名，后面的 `Seed` 等字段不会混入
+
 ### 1.0.32
 
 - 「LORA 串导入」支持解析图片/工作流里的**底模（Checkpoint / UNet）**并显示本机是否已有；只有底模、没有 LoRA 的工作流或图片也能导入，底模只展示、不加入节点
@@ -23,12 +27,12 @@ English: [README.en.md](README.en.md)
 - 修复「模型缺失补全」点「本地匹配」后缺失提示不消失、保存后旧文件名又回来的问题
 - 安全加固：收紧预览图下载、LoRA 文件保存与 SDNQ 路径的校验
 
+<details>
+<summary>更早的版本（1.0.3 – 1.0.30）</summary>
+
 ### 1.0.30
 
 - 修复从 PNG 还原 MOSS 提示词时漏掉 LoRA 触发词的问题：单项屏蔽触发词时只过滤该词，不再整行跳过；同时兼容旧数据的关闭开关和文件夹结构
-
-<details>
-<summary>更早的版本（1.0.3 – 1.0.29）</summary>
 
 ### 1.0.29
 

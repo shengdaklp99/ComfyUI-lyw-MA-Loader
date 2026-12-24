@@ -46,6 +46,20 @@
 
 ---
 
+## 1.0.33（未发布）：修复 A1111 参数行内底模名识别
+
+### 问题
+- `mplBaseModelsFromMedia` 读取 A1111 / Civitai 文本参数时，只匹配整行以 `Model` / `Checkpoint` / `Base Model` 开头的写法，遇到 `Steps: 15, Model: abc.safetensors, Seed: 42` 这类逗号分隔的同行参数会直接跳过，导致底模解析为空。
+
+### 修复
+- 在 A1111 设置行（`Steps: N` 开头）或底模字段行中，按逗号分隔的 `Model / Checkpoint / Base Model` 边界提取模型名，并在下一个 `字段:` 前停止，避免后续 `Seed` 等字段混入；其余解析逻辑保持不变。
+
+### 验证
+- `node --check web/ma_power_lora.js` 通过。
+- 样例 `Steps: 15, Model: abc.safetensors, Seed: 42` 实测解析为 `abc.safetensors`，与协助者提供的离线验证结果一致。
+
+---
+
 ## 1.0.32（已发布）：底模解析、模型缺失查找与外部联动接口
 
 > 提交 `46b841e`，已发布到 Comfy Registry。

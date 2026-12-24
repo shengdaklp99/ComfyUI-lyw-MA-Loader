@@ -1103,7 +1103,9 @@ function mplBaseModelsFromMedia(promptText, workflowText, parametersText) {
     else { try { add(workflowText ? mplBaseModelsFromJsonText(workflowText) : []); } catch (e) {} }
     // A1111 / Civitai 参数里的 Model / Checkpoint 行
     String(parametersText || "").split(/\r?\n/).forEach(line => {
-        const m = line.match(/^\s*(Model|Checkpoint|Base Model)\s*[:：]\s*(.+?)\s*$/i);
+        // M1K2: also accept the comma-separated A1111 settings row.
+        const m = /^\s*(?:Steps\s*:\s*\d+|(?:Model|Checkpoint|Base Model)\s*[:：])/i.test(line)
+            && line.match(/(?:^|,\s*)\s*(Model|Checkpoint|Base Model)\s*[:：]\s*(.+?)(?=,\s*[\w -]+\s*:|$)/i);
         if (!m) return;
         const nm = m[2].replace(/\s*\[[0-9a-f]{6,}\]\s*$/i, "").trim();
         if (!nm) return;

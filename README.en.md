@@ -10,6 +10,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.33 (unreleased)
+
+- Fixed base-model detection from image generation metadata (A1111 / Civitai text) missing the inline `Steps: … Model: xxx` form: it now correctly extracts the model name from comma-separated `Model / Checkpoint / Base Model` fields without pulling in the following `Seed` or other fields
+
 ### 1.0.32
 
 - LoRA string import now parses **base models (Checkpoint / UNet)** from images and workflows and shows whether each is available locally; base-model-only workflows or images (no LoRA) can now be imported, with base models shown for reference only and never added to the node
@@ -23,13 +27,13 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Fixed Local match in Missing Model Repair not clearing the missing-model warning, with the old filename returning after saving
 - Security hardening for preview image downloads, LoRA file saving and SDNQ path validation
 
+<details>
+
+<summary>Earlier versions (1.0.3 – 1.0.30)</summary>
+
 ### 1.0.30
 
 - Fixed MOSS prompt reconstruction from PNG dropping LoRA trigger words: disabling one trigger word now filters only that word instead of skipping the whole row; also compatible with older toggle values and folder-format data
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.29)</summary>
 
 ### 1.0.29
 
