@@ -46,7 +46,9 @@
 
 ---
 
-## 1.0.34（未发布）：Civitai Key 统一设置、节点 GitHub 入口与英文提示补齐
+## 1.0.34（已发布）：Civitai Key 统一设置、节点 GitHub 入口与英文提示补齐
+
+> 提交 `8df86be`，已发布到 Comfy Registry。
 
 ### 新增
 - 「其他设置」与 MA 节点内「设置」弹窗新增「Civitai API Key」标签/设置面板（两者共用同一组件 `mplCreateCivitaiKeyPanel`）：

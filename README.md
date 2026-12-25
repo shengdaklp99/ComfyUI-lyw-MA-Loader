@@ -10,7 +10,7 @@ English: [README.en.md](README.en.md)
 
 ## 更新介绍
 
-### 1.0.34（未发布）
+### 1.0.34
 
 - 「其他设置」和 MA 节点内的「设置」都新增了 **Civitai API Key**：统一保存本插件的 Civitai Key，优先使用它，留空或清除时自动回退使用 Lora Manager 里填的 Key
 - 节点标题栏右上角新增 GitHub 图标，点击直接打开插件仓库地址

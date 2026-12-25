@@ -10,7 +10,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
-### 1.0.34 (Unreleased)
+### 1.0.34
 
 - Added a unified **Civitai API Key** setting under both Other settings and the MA node's Settings dialog: the key saved here is used first, and when unset or cleared the loader automatically falls back to the key in Lora Manager
 - Added a GitHub icon to the top-right of the node title bar that opens the plugin repository
