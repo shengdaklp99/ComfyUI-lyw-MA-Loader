@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.34 (Unreleased)
+
+- Added a unified **Civitai API Key** setting under both Other settings and the MA node's Settings dialog: the key saved here is used first, and when unset or cleared the loader automatically falls back to the key in Lora Manager
+- Added a GitHub icon to the top-right of the node title bar that opens the plugin repository
+- Filled in English translations for dynamic backend error and status messages, so English mode no longer shows Chinese notices
+
 ### 1.0.33
 
 - Fixed base-model detection from image generation metadata (A1111 / Civitai text) missing the inline `Steps: … Model: xxx` form: it now correctly extracts the model name from comma-separated `Model / Checkpoint / Base Model` fields without pulling in the following `Seed` or other fields
@@ -20,16 +26,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Missing lookup is now **Find Missing Models**: searches for missing LoRAs and base models together, grouping candidates by LoRA / base model (base models shown in orange; local matches are display-only and do not replace text)
 - The missing-model dialog now keeps its header and footer buttons fixed while only the candidate list scrolls, so the Close button is always visible
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.31)</summary>
+
 ### 1.0.31
 
 - Added an interface language switch under Other settings: Follow ComfyUI / Chinese / English, applied to all node UI in this plugin
 - Filled in missing English UI strings and tooltips, and prevented other translation plugins from rewriting our English UI back to Chinese
 - Fixed Local match in Missing Model Repair not clearing the missing-model warning, with the old filename returning after saving
 - Security hardening for preview image downloads, LoRA file saving and SDNQ path validation
-
-<details>
-
-<summary>Earlier versions (1.0.3 – 1.0.30)</summary>
 
 ### 1.0.30
 
@@ -338,6 +343,8 @@ After switching machines or moving the `models/loras` folder, a workflow still p
 
 When [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) is installed, the loader reuses the same sidecar format and its download endpoint, so both UIs show the same previews, titles and trigger words — and anything written here (including base models and notes) is pushed to Lora Manager immediately, no rescan needed. Without Lora Manager the loader falls back to its own crawl and still works standalone.
 
+You can save a unified Civitai API Key under **Other settings** or **MA node → Settings → Civitai API Key**: the key saved in this plugin is used first, and when unset or cleared the loader automatically falls back to `civitai_api_key` from Lora Manager.
+
 ### Colors
 
 Per-LoRA and per-folder colors, each with two modes:
@@ -353,7 +360,7 @@ The chosen mode is stored with the workflow.
 
 ### Language
 
-Node title, ports and dialogs follow ComfyUI's language setting (Settings → ComfyUI Locale): Chinese shows Chinese, everything else shows English. You can force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
+Node title, ports and dialogs follow ComfyUI's language setting (Settings → ComfyUI Locale): Chinese shows Chinese, everything else shows English. You can also switch manually under **Other settings → Interface language** (Follow ComfyUI / Chinese / English), or force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
 
 ### Performance notes
 

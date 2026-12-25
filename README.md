@@ -10,6 +10,12 @@ English: [README.en.md](README.en.md)
 
 ## 更新介绍
 
+### 1.0.34（未发布）
+
+- 「其他设置」和 MA 节点内的「设置」都新增了 **Civitai API Key**：统一保存本插件的 Civitai Key，优先使用它，留空或清除时自动回退使用 Lora Manager 里填的 Key
+- 节点标题栏右上角新增 GitHub 图标，点击直接打开插件仓库地址
+- 补齐英文界面下后端动态返回的错误 / 状态提示，英文模式不再夹杂中文提示
+
 ### 1.0.33
 
 - 修复从图片生成参数（A1111 / Civitai 文本）识别底模时漏掉 `Steps: … Model: xxx` 同行写法的问题：现在也能从逗号分隔的 `Model / Checkpoint / Base Model` 字段中正确提取底模名，后面的 `Seed` 等字段不会混入
@@ -20,15 +26,15 @@ English: [README.en.md](README.en.md)
 - 缺失查找升级为「模型缺失查找」：同时查找缺失的 LoRA 与底模，按 LoRA / 底模分组展示候选（底模用橙色标识，本机匹配只展示、不替换文本）
 - 缺失查找弹窗改为标题和底部按钮固定、中间候选列表单独滚动，关闭按钮不用滚到底才能看到
 
+<details>
+<summary>更早的版本（1.0.3 – 1.0.31）</summary>
+
 ### 1.0.31
 
 - 「其他设置」新增界面语言切换：跟随 ComfyUI / 中文 / English，同步切换本插件全部节点界面
 - 补齐英文界面漏翻的文案与悬浮提示，并避免其他翻译插件把英文改写回中文
 - 修复「模型缺失补全」点「本地匹配」后缺失提示不消失、保存后旧文件名又回来的问题
 - 安全加固：收紧预览图下载、LoRA 文件保存与 SDNQ 路径的校验
-
-<details>
-<summary>更早的版本（1.0.3 – 1.0.30）</summary>
 
 ### 1.0.30
 
@@ -336,6 +342,8 @@ M 菜单里的 **模型缺失补全** 扫一遍画布，只统计真正参与运
 
 安装了 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 时，复用它的 sidecar 格式和下载接口，两边显示的预览、标题、触发词保持一致；这里写进去的东西（包括基础模型和备注）会**立即推送**给它，不用再等它重扫。未安装则回退到插件自身的爬取，同样能下载预览图和触发词。
 
+Civitai API Key 可以在「其他设置」或 MA 节点内的「设置 → Civitai API Key」中统一保存；本插件保存的 Key 优先使用，未保存或清除后会自动回退到 Lora Manager 里填的 `civitai_api_key`。
+
 ### 颜色设置
 
 单条 LoRA 和单个文件夹都可设配色，每种都有两种模式：
@@ -351,7 +359,7 @@ M 菜单里的 **模型缺失补全** 扫一遍画布，只统计真正参与运
 
 ### 语言
 
-节点标题、端口与弹窗跟随 ComfyUI 的语言设置（Settings → ComfyUI Locale）：中文显示中文，其余显示英文。测试时可在浏览器控制台执行 `localStorage.setItem("MPL_LANG", "en")`（或 `"zh"`）强制切换。
+节点标题、端口与弹窗跟随 ComfyUI 的语言设置（Settings → ComfyUI Locale）：中文显示中文，其余显示英文。也可以在「其他设置 → 界面语言」里手动切换为 跟随 ComfyUI / 中文 / English；测试时还可在浏览器控制台执行 `localStorage.setItem("MPL_LANG", "en")`（或 `"zh"`）强制切换。
 
 ### 性能说明
 

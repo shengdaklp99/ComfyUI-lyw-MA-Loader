@@ -46,6 +46,29 @@
 
 ---
 
+## 1.0.34（未发布）：Civitai Key 统一设置、节点 GitHub 入口与英文提示补齐
+
+### 新增
+- 「其他设置」与 MA 节点内「设置」弹窗新增「Civitai API Key」标签/设置面板（两者共用同一组件 `mplCreateCivitaiKeyPanel`）：
+  - 支持保存与清除本插件自己的 Civitai API Key，界面只回传末 4 位掩码，不回传完整 Key
+  - Key 保存到插件 `userdata/mpl_settings.json`（POSIX 下权限 `0o600`，`userdata/` 不进发布包）
+  - 读取优先级：本插件保存的 Key → LoRA Manager `settings.json` 里的 `civitai_api_key` → 未配置（匿名访问）
+  - 保存/清除即时生效，不需要重启 ComfyUI
+- 新增接口 `GET /malora/settings/civitai`（返回 Key 来源、是否已配置、掩码）与 `POST /malora/settings/civitai`（保存或清除，带 `_write_guard` 跨站防护）
+- MA 加载器与 Style Filter 节点标题栏右上角新增 GitHub 图标按钮（黑色、向左留出圆角边距），点击在新标签页打开 `https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader`
+
+### 修复
+- 英文界面补齐后端动态返回的错误 / 状态提示兜底翻译：新增 `MPL_BACKEND_RULES_EN` 与 `mplBackendTextEn()`，`mplTranslateText()` 查不到静态词典时用规则翻译后端动态中文；`mplFlash()` / `mplAlert()` 等展示 `message/error/reason/record_warning/pausedResult.message` 的位置统一经过 `mplT()`
+- 节点「设置」弹窗底部按钮改为多词英文（`Save Settings` / `Cancel Changes`），避免页面翻译扩展把单字英文按钮回译成中文；中文界面显示「保存设置 / 取消修改」
+
+### 验证
+- `node --check web/ma_power_lora.js`、`python -m py_compile nodes/ma_power_lora.py` 通过
+- 重启 ComfyUI 后实测 Key 保存、清除、回退 LoRA Manager 与优先级切换正常
+- 英文界面（全局「其他设置」与节点「设置 → Civitai API Key」）扫描无中文残留；中文界面文案正常
+- 节点标题栏 GitHub 图标位置、黑色渲染与点击跳转实测通过
+
+---
+
 ## 1.0.33（已发布）：修复 A1111 参数行内底模名识别
 
 > 提交 `8d41d77`，已发布到 Comfy Registry。

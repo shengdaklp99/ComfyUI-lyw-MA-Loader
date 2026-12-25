@@ -874,6 +874,27 @@ const MPL_I18N_EN = {
     "English": "English",
     "默认跟随 ComfyUI 的语言设置；也可以在这里手动切换中文或英文，切换后重新打开面板或刷新页面即可全部生效。": "Follows ComfyUI's language setting by default; you can also switch between Chinese and English here. Reopen panels or refresh the page after switching.",
     "已切换界面语言，重新打开面板或刷新页面后全部生效。": "Interface language switched; reopen panels or refresh the page for it to apply everywhere.",
+    "保存后本插件所有 Civitai 请求统一使用这里的 Key；未保存或清除时自动回退到 LoRA Manager 的 Key。": "Once saved, all Civitai requests from this plugin use this key. When not saved or cleared, it falls back to the key in LoRA Manager.",
+    "保存 Key": "Save Key",
+    "清除 Key": "Clear Key",
+    "保存设置": "Save Settings",
+    "取消修改": "Cancel Changes",
+    "粘贴 Civitai API Key（可选）": "Paste Civitai API Key (optional)",
+    "已保存，留空保持不变": "Saved; leave blank to keep unchanged",
+    "正在读取 Key 状态…": "Loading key status…",
+    "当前使用：本插件保存的 Key": "Current key: saved in this plugin",
+    "当前使用：回退到 LoRA Manager 的 Key": "Current key: fallback to LoRA Manager",
+    "未配置 Key：将匿名访问 Civitai，可能受限额影响。": "No key configured: Civitai will be accessed anonymously and may be rate-limited.",
+    "请输入 Civitai API Key": "Please enter a Civitai API Key",
+    "已保存本插件 Key，后续 Civitai 请求将优先使用它。": "Key saved in this plugin; future Civitai requests will use it first.",
+    "已清除本插件 Key，后续将回退到 LoRA Manager 的 Key。": "Saved key cleared; future requests will fall back to LoRA Manager's key.",
+    "读取 Key 状态失败：": "Failed to load key status: ",
+    "保存 Key 失败：": "Failed to save key: ",
+    "清除 Key 失败：": "Failed to clear key: ",
+    "版本描述": "Version description",
+    "模型描述": "Model description",
+    "模型版本": "model version",
+    "模型介绍": "model description",
 };
 
 
@@ -938,6 +959,106 @@ const MPL_I18N_TPL = {
     "作者推荐权重 \u0001（\u0001）": "Author recommended weight \u0001 (\u0001)",
 };
 
+// 后端（Python）运行时返回给前端显示的中文消息 → 英文。
+// 这些文字不在静态界面里，mplT("字面量") 词典查不到；英文模式下统一由 mplBackendTextEn() 兜底翻译，
+// 中文模式不会调用这里（mplTranslateText 在 lang === "zh" 时直接返回原文）。
+const MPL_BACKEND_RULES_EN = [
+    // 推荐权重来源（如「版本描述：recommended weight 0.8」「手动」）
+    [/^版本描述$/g, "Version description"],
+    [/^模型描述$/g, "Model description"],
+    [/^模型版本$/g, "model version"],
+    [/^模型介绍$/g, "model description"],
+    [/版本描述[：:]\s*/g, "Version description: "],
+    [/模型描述[：:]\s*/g, "Model description: "],
+    [/备注[：:]\s*/g, "Notes: "],
+    // 推荐权重 / 元数据检查
+    [/来源预览条目没有有效的下载地址/g, "No valid download URL in the source preview entries"],
+    [/当前来源未找到此 LoRA，可稍后重查或手动补充/g, "This LoRA was not found at the current source; retry later or fill it in manually"],
+    [/已离线标记整理完成[:：]\s*(\d+)\s*个 LoRA/g, "Marked as organized offline: $1 LoRA(s)"],
+    [/已取消人工整理标记[:：]\s*(\d+)\s*个 LoRA/g, "Cleared manual organization marks: $1 LoRA(s)"],
+    [/已离线标记整理完成/g, "Marked as organized offline"],
+    [/已取消人工整理标记/g, "Cleared manual organization marks"],
+    [/；\s*(\d+)\s*个失败/g, "; $1 failed"],
+    [/，\s*(\d+)\s*个失败/g, ", $1 failed"],
+    [/(\d+)\s*个失败/g, "$1 failed"],
+    [/成功删除\s*(\d+)\s*个文件/g, "Successfully deleted $1 file(s)"],
+    [/Lora-Manager 下载接口不可用（HTTP\s*(\d+)）(.*)$/gm, "Lora-Manager download API is unavailable (HTTP $1)$2"],
+    [/Lora-Manager 下载接口不可用/g, "Lora-Manager download API is unavailable"],
+    [/调用 Lora-Manager 下载接口失败[:：]\s*(.*)$/gm, "Failed to call Lora-Manager download API: $1"],
+    [/Lora-Manager 返回 HTTP\s*(\d+)/g, "Lora-Manager returned HTTP $1"],
+    [/Lora-Manager 返回格式异常/g, "Lora-Manager returned malformed data"],
+    [/Lora-Manager 未找到来源信息/g, "Lora-Manager did not find source info"],
+    [/Lora[- ]Manager 已有信息/g, "Info already available in Lora-Manager"],
+    [/尚未成功检查来源/g, "Source has not been successfully checked yet"],
+    [/文件不在基础模型目录内/g, "File is not inside a base model directory"],
+    [/这个文件的 hash 和按文件名搜索都没在 Civitai 上找到（可能是本地合并版或改名了）/g, "Neither hash nor filename search found this file on Civitai (it may be a local merge or renamed)"],
+    [/来源预览字段缺失或格式异常/g, "Source preview field is missing or malformed"],
+    [/来源未提供预览图像/g, "Source did not provide a preview image"],
+    [/来源只有视频预览，当前环境无法提取预览帧/g, "Source only has video previews; this environment cannot extract preview frames"],
+    [/来源预览是视频，当前环境无法提取预览帧/g, "Source preview is a video; this environment cannot extract preview frames"],
+    [/来源触发词字段缺失或格式异常/g, "Source trigger words field is missing or malformed"],
+    [/来源未提供触发词/g, "Source did not provide trigger words"],
+    [/已通过 Lora-Manager 下载信息，两边显示已同步/g, "Downloaded metadata via Lora-Manager; both views are now in sync"],
+    [/检查记录未能读取或保存，后续可能需要重新检查[:：]\s*(.*)$/gm, "Check record could not be read or saved; you may need to recheck later: $1"],
+    [/检查记录读取失败，未确认的缺项将重新检查[:：]\s*(.*)$/gm, "Failed to read the check record; unconfirmed missing items will be rechecked: $1"],
+    [/所选信息已保留或已有来源检查结果，无需重复处理/g, "Selected info is already kept or has a source check result; no need to process again"],
+    [/未选择需要检查的信息/g, "No info selected for checking"],
+    [/已按人工整理标记跳过所选字段/g, "Skipped the selected fields because they were manually marked as organized"],
+    [/本地已有触发词与预览图，无需重新爬取/g, "Trigger words and preview image already exist locally; no need to fetch again"],
+    [/已复用相同模型的来源检查记录，无需重复获取/g, "Reused the source check record for the same model; no need to fetch again"],
+    [/检查完成，来源未提供所选信息/g, "Check complete; the source does not provide the selected info"],
+    [/检查完成，已保留本地信息或确认暂无可补充内容/g, "Check complete; kept local info or confirmed nothing can be added"],
+    [/曾保存的信息文件现在不存在，需重新补充/g, "Previously saved info file no longer exists; needs to be fetched again"],
+    [/本地已有可用信息/g, "Local info already available"],
+    [/本地信息文件已被删除，需重新补充/g, "Local info file was deleted; needs to be fetched again"],
+    [/本地文件为空，请手动修复或更新已有信息/g, "Local file is empty; repair it manually or update existing info"],
+    [/本地信息读取失败[:：]\s*(.*)$/gm, "Failed to read local info: $1"],
+    [/本地文件读取失败[:：]\s*(.*)$/gm, "Failed to read local file: $1"],
+    [/已手动标记为整理完成，普通补全将跳过；这不是来源检查结果/g, "Manually marked as organized; regular completion will skip it (this is not a source check result)"],
+    [/最近重查失败[:：]\s*(.*)$/gm, "Last recheck failed: $1"],
+    [/检查期间 LoRA 文件已变化，请重新检查/g, "LoRA file changed during check; please check again"],
+    [/检查期间 LoRA 文件已变化，已停止保存/g, "LoRA file changed during check; saving stopped"],
+    [/检查期间 LoRA 文件已变化，未保存本次检查记录/g, "LoRA file changed during check; this check record was not saved"],
+    [/计算哈希期间 LoRA 文件已变化，请重新检查/g, "LoRA file changed while computing its hash; please check again"],
+    [/检查期间(触发词|预览图像)目标文件被修改，已保留本地内容/g, (m, k) => `The ${k === "触发词" ? "trigger words" : "preview image"} destination file was modified during check; kept local content`],
+    [/检查期间(触发词|预览图像)被修改，已保留本地内容/g, (m, k) => `${k === "触发词" ? "Trigger words were" : "Preview image was"} modified during check; kept local content`],
+    [/已保留现有(触发词|预览图像)/g, (m, k) => `Kept existing ${k === "触发词" ? "trigger words" : "preview image"}`],
+    [/(触发词|预览图像)已保存/g, (m, k) => `${k === "触发词" ? "Trigger words" : "Preview image"} saved`],
+    [/来源信息已成功保存/g, "Source info saved successfully"],
+    [/来源模型版本响应格式异常/g, "Source model version response is malformed"],
+    [/来源模型版本身份缺失，尚不能确认信息为空/g, "Source model version identity is missing; cannot confirm the info is empty"],
+    [/LoRA\s*文件未找到或目录不可访问/g, "LoRA file not found or directory is inaccessible"],
+    [/LoRA\s*文件未找到|找不到该 LoRA 文件/g, "LoRA file not found"],
+    [/LoRA\s*路径不是文件/g, "LoRA path is not a file"],
+    [/检查记录路径不是数据库文件/g, "Check record path is not a database file"],
+    [/人工整理选项无效/g, "Invalid manual organization option"],
+    [/人工整理记录保存失败[:：]\s*(.*)$/gm, "Failed to save manual organization record: $1"],
+    [/Civitai 未找到匹配的模型（可能非公开或哈希未收录）/g, "No matching model found on Civitai (it may be private or the hash is not indexed)"],
+    [/Civitai 未返回有效的模型 ID/g, "Civitai did not return a valid model ID"],
+    [/Civitai 返回了无效的模型版本信息/g, "Civitai returned invalid model version info"],
+    [/Civitai 返回了不匹配的模型介绍/g, "Civitai returned a mismatched model description"],
+    [/格式不对：单值写 0\.70；范围写 0\.5~1\.5 或 -4~4/g, "Invalid format: use a single value like 0.70, or a range like 0.5~1.5 or -4~4"],
+    [/响应序列化失败[:：]\s*(.*)$/gm, "Response serialization failed: $1"],
+    [/SHA256 计算失败[:：]\s*(.*)$/gm, "SHA256 calculation failed: $1"],
+    [/预览下载失败或图像不可用/g, "Preview download failed or image is unavailable"],
+    [/预览下载失败（HTTP\s*(\d+)）/g, "Preview download failed (HTTP $1)"],
+    [/预览下载失败/g, "Preview download failed"],
+    [/替换后 JSON 非法，已跳过[:：]\s*(.*)$/gm, "JSON invalid after replacement; skipped: $1"],
+    [/处理失败[:：]\s*(.*)$/gm, "Processing failed: $1"],
+    [/拒绝跨站请求/g, "Cross-site request rejected"],
+    [/仅允许从 Civitai 官方域名通过 HTTPS 下载预览图/g, "Only HTTPS downloads from official Civitai domains are allowed for preview images"],
+    [/获取 Civitai (模型版本|模型介绍)失败（HTTP\s*(\d+)）/g, (m, phase, code) => `Failed to fetch Civitai ${phase === "模型版本" ? "model version" : "model description"} (HTTP ${code})`],
+];
+
+function mplBackendTextEn(text) {
+    if (typeof text !== "string" || !text || !/[\u4e00-\u9fff]/.test(text)) return text;
+    let out = text;
+    for (const [re, rep] of MPL_BACKEND_RULES_EN) {
+        try { out = out.replace(re, rep); } catch (e) { /* ignore malformed rule */ }
+    }
+    return out;
+}
+
 // 本机补丁（12/03）：修复引用/本地匹配【不需要】请求更新（app.refreshComboInNodes）。
 // 它会重新拉一遍 /object_info 并整图重建 combo —— 慢，而且每调一次弹一对「更新/已请求更新 → 已更新/节点定义已更新」。
 // 红框（缺失模型高亮）由 app.refreshMissingModels({reloadDefs:false}) 单独负责，不重载节点定义也能消，
@@ -954,7 +1075,7 @@ async function mplOpenInDefaultBrowser(url) {
             body: JSON.stringify({ url }),
         });
         const d = await resp.json();
-        if (!d.success) throw new Error(d.error || mplT("打开失败"));
+        if (!d.success) throw new Error(mplT(d.error || "打开失败"));
     } catch (e) {
         // 后端不可用时（如 ComfyUI 未重启），退回当前浏览器新标签，保证能用
         window.open(url, "_blank", "noopener");
@@ -1456,7 +1577,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
             body: JSON.stringify({ names: [oldName] }),
         });
         const data = await resp.json();
-        if (!data.success) throw new Error(data.error || mplT("扫描失败"));
+        if (!data.success) throw new Error(mplT(data.error || "扫描失败"));
         found = data.files || [];
     } catch (e) {
         // 磁盘扫描失败不再直接 return：画布条目照样要给（实时性优先）
@@ -1520,7 +1641,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
                     body: JSON.stringify({ pairs: [{ old: oldName, new: newName }], files }),
                 });
                 data = await resp.json();
-                if (!data.success) throw new Error(data.error || mplT("替换失败"));
+                if (!data.success) throw new Error(mplT(data.error || "替换失败"));
             }
             if (fixCanvas && canvasCtx && typeof canvasCtx.apply === "function") {
                 canvasFixed = await canvasCtx.apply();
@@ -1530,7 +1651,7 @@ async function mplOpenRefsReplacePanel(oldName, newName, onDone, canvasCtx) {
             let msg = [];
             if (files.length) {
                 msg.push(mplT("磁盘已替换 ") + data.total + mplT(" 处引用（") + ok.length + mplT(" 个文件）。") + (data.backup ? mplT("\n备份在：") + data.backup : ""));
-                if (bad.length) msg.push(mplT("失败 ") + bad.length + mplT(" 个：") + bad.map(b => b.error).join("; "));
+                if (bad.length) msg.push(mplT("失败 ") + bad.length + mplT(" 个：") + bad.map(b => mplT(b.error)).join("; "));
             }
             if (fixCanvas) {
                 msg.push(canvasFixed
@@ -1828,11 +1949,11 @@ function mplBuildCandidateRow(c, opts) {
     pct.title = c && c.error ? "" : mplT("候选下载文件名与缺失名字的相似度（按整个文件名逐字比对，只有完全同名才是 100%；★ 为最相近）");
     const title = document.createElement("span");
     title.textContent = c && c.error
-        ? (mplT("读取失败: ") + c.error)
+        ? (mplT("读取失败: ") + mplT(String(c.error)))
         : (mplT("（") + ((c && c.name) || "?") + (c && c.type ? " [" + String(c.type).replace(/^lora$/i, "LoRA") + "]" : "") + mplT("）"));
     title.style.cssText = "flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:"
         + (c && c.error ? "#ef8a98" : "#c9cbd6") + ";";
-    title.title = c && c.error ? String(c.error) : String((c && c.name) || "");
+    title.title = c && c.error ? mplT(String(c.error)) : String((c && c.name) || "");
     // 和「本地匹配」区分：网络候选统一用蓝色标签；档案站（CivArchive）命中是文件名维度，单独标金色
     const netTag = document.createElement("span");
     const isArchive = !!(c && c.tag === "archive");
@@ -4367,6 +4488,156 @@ function mplSetLanguageOverride(v) {
     } catch (e) { /* ignore */ }
 }
 
+// 可复用的「Civitai API Key」设置面板：全局「其他设置」与节点内「设置」共用同一套界面和保存逻辑。
+function mplCreateCivitaiKeyPanel() {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-direction:column;gap:14px;";
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;";
+    const left = document.createElement("div");
+    left.style.cssText = "flex:1;min-width:200px;";
+    const rowTitle = document.createElement("div");
+    rowTitle.textContent = mplT("Civitai API Key");
+    rowTitle.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
+    const rowDesc = document.createElement("div");
+    rowDesc.textContent = mplT("保存后本插件所有 Civitai 请求统一使用这里的 Key；未保存或清除时自动回退到 LoRA Manager 的 Key。");
+    rowDesc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
+    left.appendChild(rowTitle);
+    left.appendChild(rowDesc);
+
+    const keyRight = document.createElement("div");
+    keyRight.style.cssText = "flex:0 0 248px;max-width:100%;display:flex;flex-direction:column;gap:6px;";
+    const keyInput = document.createElement("input");
+    keyInput.type = "password";
+    keyInput.autocomplete = "off";
+    keyInput.spellcheck = false;
+    keyInput.placeholder = mplT("粘贴 Civitai API Key（可选）");
+    keyInput.style.cssText = "width:100%;box-sizing:border-box;padding:6px 8px;background:#15161c;border:1px solid #3b3c46;border-radius:7px;color:#e8e8ee;font-size:12.5px;outline:none;";
+    const keyBtns = document.createElement("div");
+    keyBtns.style.cssText = "display:flex;gap:6px;justify-content:flex-end;";
+    const saveKeyBtn = document.createElement("button");
+    saveKeyBtn.type = "button";
+    saveKeyBtn.textContent = mplT("保存 Key");
+    saveKeyBtn.style.cssText = "padding:5px 12px;background:#4a5fd6;border:1px solid #4a5fd6;border-radius:6px;color:#fff;font-size:12px;cursor:pointer;";
+    const clearKeyBtn = document.createElement("button");
+    clearKeyBtn.type = "button";
+    clearKeyBtn.textContent = mplT("清除 Key");
+    clearKeyBtn.style.cssText = "padding:5px 12px;background:#2c2e38;border:1px solid #3b3c46;border-radius:6px;color:#c8cad6;font-size:12px;cursor:pointer;";
+    clearKeyBtn.disabled = true;
+    clearKeyBtn.style.opacity = ".45";
+    keyBtns.appendChild(saveKeyBtn);
+    keyBtns.appendChild(clearKeyBtn);
+    keyRight.appendChild(keyInput);
+    keyRight.appendChild(keyBtns);
+    row.appendChild(left);
+    row.appendChild(keyRight);
+    wrap.appendChild(row);
+
+    const keyStatus = document.createElement("div");
+    keyStatus.textContent = mplT("正在读取 Key 状态…");
+    keyStatus.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;margin-top:-8px;word-break:break-word;";
+    wrap.appendChild(keyStatus);
+    const keyMsg = document.createElement("div");
+    keyMsg.style.cssText = "font-size:11.5px;line-height:1.6;margin-top:-8px;word-break:break-word;display:none;";
+    wrap.appendChild(keyMsg);
+
+    let currentKeyState = {};
+    const showKeyMsg = (text, color) => {
+        keyMsg.textContent = text;
+        keyMsg.style.color = color || "#8b8d9b";
+        keyMsg.style.display = "block";
+    };
+    const paintKeyState = (info) => {
+        const state = info && typeof info === "object" ? info : {};
+        currentKeyState = state;
+        const source = state.source || "none";
+        const maskedSuffix = state.masked ? mplT("（") + state.masked + mplT("）") : "";
+        if (source === "plugin") {
+            keyStatus.textContent = mplT("当前使用：本插件保存的 Key") + maskedSuffix;
+            keyStatus.style.color = "#7bd88f";
+        } else if (source === "loramanager") {
+            keyStatus.textContent = mplT("当前使用：回退到 LoRA Manager 的 Key") + maskedSuffix;
+            keyStatus.style.color = "#c8cad6";
+        } else {
+            keyStatus.textContent = mplT("未配置 Key：将匿名访问 Civitai，可能受限额影响。");
+            keyStatus.style.color = "#ffd166";
+        }
+        keyInput.placeholder = state.plugin_key_set ? mplT("已保存，留空保持不变") : mplT("粘贴 Civitai API Key（可选）");
+        clearKeyBtn.disabled = !state.plugin_key_set;
+        clearKeyBtn.style.opacity = state.plugin_key_set ? "1" : ".45";
+        clearKeyBtn.style.cursor = state.plugin_key_set ? "pointer" : "default";
+    };
+
+    (async () => {
+        try {
+            const res = await api.fetchApi("/malora/settings/civitai");
+            const data = await res.json().catch(() => ({}));
+            if (!row.isConnected) return;
+            if (!res.ok || data.status === "error") throw new Error(data.message || ("HTTP " + res.status));
+            paintKeyState(data);
+        } catch (e) {
+            if (!row.isConnected) return;
+            keyStatus.textContent = mplT("读取 Key 状态失败：") + mplT(String((e && e.message) || e || ""));
+            keyStatus.style.color = "#ff6b6b";
+            clearKeyBtn.disabled = true;
+            clearKeyBtn.style.opacity = ".45";
+        }
+    })();
+
+    saveKeyBtn.onclick = async () => {
+        if (saveKeyBtn.disabled) return;
+        const value = keyInput.value.trim();
+        if (!value) {
+            showKeyMsg(mplT("请输入 Civitai API Key"), "#ffd166");
+            keyInput.focus();
+            return;
+        }
+        saveKeyBtn.disabled = true;
+        saveKeyBtn.style.opacity = ".6";
+        try {
+            const res = await api.fetchApi("/malora/settings/civitai", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ civitai_api_key: value }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status === "error") throw new Error(data.message || ("HTTP " + res.status));
+            keyInput.value = "";
+            paintKeyState(data);
+            showKeyMsg(mplT("已保存本插件 Key，后续 Civitai 请求将优先使用它。"), "#7bd88f");
+        } catch (e) {
+            showKeyMsg(mplT("保存 Key 失败：") + mplT(String((e && e.message) || e || "")), "#ff6b6b");
+        } finally {
+            saveKeyBtn.disabled = false;
+            saveKeyBtn.style.opacity = "1";
+        }
+    };
+    clearKeyBtn.onclick = async () => {
+        if (clearKeyBtn.disabled) return;
+        clearKeyBtn.disabled = true;
+        clearKeyBtn.style.opacity = ".45";
+        try {
+            const res = await api.fetchApi("/malora/settings/civitai", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ clear: true }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.status === "error") throw new Error(data.message || ("HTTP " + res.status));
+            paintKeyState(data);
+            showKeyMsg(mplT("已清除本插件 Key，后续将回退到 LoRA Manager 的 Key。"), "#7bd88f");
+        } catch (e) {
+            showKeyMsg(mplT("清除 Key 失败：") + mplT(String((e && e.message) || e || "")), "#ff6b6b");
+            paintKeyState(currentKeyState);
+        }
+    };
+    keyInput.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); saveKeyBtn.click(); }
+    };
+    return wrap;
+}
+
 function mplShowManagerSettings() {
     const existing = document.getElementById("mpl-settings-page");
     if (existing) { existing.remove(); return; }
@@ -4514,6 +4785,9 @@ function mplShowManagerSettings() {
     row3.appendChild(langSelect);
     body.appendChild(row3);
 
+    // 第四项：Civitai API Key（与节点内设置共用同一套面板）
+    body.appendChild(mplCreateCivitaiKeyPanel());
+
     const foot = document.createElement("div");
     foot.style.cssText = "display:flex;justify-content:flex-end;padding:10px 16px;border-top:1px solid #3b3c46;";
     const closeBtn = document.createElement("button");
@@ -4622,7 +4896,7 @@ function mplLoadBaseList(force) {
         try {
             const resp = await api.fetchApi("/malora/base_models/list" + (force ? "?force=1" : ""));
             const data = await resp.json();
-            if (data && data.error) throw new Error(data.error);
+            if (data && data.error) throw new Error(mplT(data.error));
             mplBuildBaseIndex((data && data.items) || []);
             if (force) mplThumbDropNulls();
             st.loaded = true;
@@ -5334,7 +5608,7 @@ function mplUpdateBaseDownloadLabel() {
 function mplFlash(text, ms) {
     const tip = document.createElement("div");
     tip.style.cssText = "position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:10120;background:#2b2b2b;border:1px solid #4a515a;color:#e8e8ee;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.6);";
-    tip.textContent = text;
+    tip.textContent = mplT(String(text == null ? "" : text));
     mplBodyAppend(tip);
     setTimeout(() => tip.remove(), ms || 2400);
     return tip;
@@ -7351,7 +7625,8 @@ function mplConfirm(message, opts = {}) {
 }
 // 只提示，不返回值
 function mplAlert(message, title = mplT("提示")) {
-    return mplDialog({ title, message, withInput: false, okText: mplT("知道了"), cancelText: "" }).then(() => undefined);
+    const text = mplT(String(message == null ? "" : message));
+    return mplDialog({ title, message: text, withInput: false, okText: mplT("知道了"), cancelText: "" }).then(() => undefined);
 }
 
 // ===== 本机补丁（12/05）：LORA 串导入弹窗「抓取采样参数 / 抓取提示词」=====
@@ -9107,7 +9382,9 @@ function mplGetCurrentLanguage() {
 
 function mplTranslateText(text, lang) {
     if (!text || lang === "zh") return text;
-    return MPL_I18N_EN[text] || text;
+    const hit = MPL_I18N_EN[text];
+    if (hit !== undefined) return hit;
+    return mplBackendTextEn(text);
 }
 
 function mplT(text) {
@@ -16628,7 +16905,7 @@ app.registerExtension({
                     try {
                         const response = await api.fetchApi("/malora/lora/list?include_metadata=true" + (force ? "&force=1" : ""));
                         const data = await response.json();
-                        if (!response.ok || data.error || !Array.isArray(data.files)) throw new Error(data.error || data.message || mplT("读取本地 LoRA 列表失败"));
+                        if (!response.ok || data.error || !Array.isArray(data.files)) throw new Error(mplT(data.error || data.message || "读取本地 LoRA 列表失败"));
                         if (closed) return;
                         localFiles = data.files;
                         metadata = Object.fromEntries(Object.entries(data.metadata || {}).map(([name, values]) => [mplMetadataNameKey(name), values]));
@@ -16664,17 +16941,17 @@ app.registerExtension({
                             el("div", mplT("清单读取异常"), "", inventoryErrors);
                             for (const error of data.errors) {
                                 const errorLine = el("div", "", "", inventoryErrors);
-                                errorLine.textContent = `${error.path || ""}: ${error.error || ""}`;
+                                errorLine.textContent = `${error.path || ""}: ${mplT(error.error || "")}`;
                             }
                         }
                         if (data.record_warning) {
                             const warning = el("div", "", "", inventoryErrors);
-                            warning.textContent = `${mplT("检查记录未保存：")}${data.record_warning}`;
+                            warning.textContent = `${mplT("检查记录未保存：")}${mplT(data.record_warning)}`;
                         }
                         if (autoSelect) autoSelectPending();
                         if (!state.running) phase.textContent = mplT("准备就绪");
                     } catch (error) {
-                        inventoryErrors.textContent = `${mplT("读取本地 LoRA 列表失败")}: ${error.message}`;
+                        inventoryErrors.textContent = `${mplT("读取本地 LoRA 列表失败")}: ${mplT(error.message)}`;
                         if (!state.running) phase.textContent = mplT("读取本地 LoRA 列表失败");
                     } finally {
                         loadingFiles = false;
@@ -16729,7 +17006,7 @@ app.registerExtension({
                     try {
                         const response = await api.fetchApi("/malora/base_models/list?force=1");
                         const data = await response.json();
-                        if (data && data.error) throw new Error(data.error);
+                        if (data && data.error) throw new Error(mplT(data.error));
                         const items = (data && data.items) || [];
                         if (closed) return;
                         baseScopeFiles = [];
@@ -16771,7 +17048,7 @@ app.registerExtension({
                         autoSelectPending();
                         phase.textContent = `${mplT("基础模型")} ${baseScopeFiles.length} ${mplT("个（与 LoRA Manager 同步）")}`;
                     } catch (error) {
-                        inventoryErrors.textContent = `${mplT("读取基础模型列表失败")}: ${error.message}`;
+                        inventoryErrors.textContent = `${mplT("读取基础模型列表失败")}: ${mplT(error.message)}`;
                         phase.textContent = mplT("读取基础模型列表失败");
                     } finally {
                         loadingFiles = false;
@@ -16797,7 +17074,7 @@ app.registerExtension({
                     const name = el("span", "", "", rowTitle);
                     name.textContent = result.name;
                     const message = el("div", "", "mpl-metadata-result-message", row);
-                    message.textContent = result.message || "";
+                    message.textContent = mplT(result.message || "");
                     const recW = result.data?.recommendedWeight;
                     const recText = (typeof result.data?.recommendedWeightText === "string" && result.data.recommendedWeightText.trim())
                         ? result.data.recommendedWeightText.trim() : "";
@@ -16819,14 +17096,14 @@ app.registerExtension({
                         unavailable.textContent = result.unavailable.map(type => `${mplT(typeLabels[`download_${type}`] || type)}: ${mplT(explanations[result.field_states?.[type]?.state] || mplT("来源未提供"))}`).join("; ");
                     }
                     const failureDetails = mplMetadataFailureDetails(result, typeLabels)
-                        .map(detail => `${mplT(detail.label)}: ${detail.reason}`);
+                        .map(detail => `${mplT(detail.label)}: ${mplT(detail.reason)}`);
                     if (failureDetails.length) {
                         const failure = el("div", "", "mpl-metadata-result-message mpl-metadata-result-status-error", row);
                         failure.textContent = `${mplT("失败原因：")}${failureDetails.join("; ")}`;
                     }
                     if (result.record_warning) {
                         const warning = el("div", "", "mpl-metadata-warning", row);
-                        warning.textContent = `${mplT("检查记录未保存：")}${result.record_warning}`;
+                        warning.textContent = `${mplT("检查记录未保存：")}${mplT(result.record_warning)}`;
                     }
                     for (const status of Object.keys(counters)) {
                         counters[status].textContent = String(statusCounts[status]);
@@ -16865,19 +17142,19 @@ app.registerExtension({
                         });
                         const result = await response.json();
                         if (!["success", "partial", "error"].includes(result?.status) || !Array.isArray(result.updated) || !Array.isArray(result.errors)) {
-                            throw new Error(result?.message || `${mplT("请求失败")} (${response.status})`);
+                            throw new Error(mplT(result?.message || "请求失败") + (result?.message ? "" : ` (${response.status})`));
                         }
                         const updated = new Set(result.updated.map(mplMetadataNameKey));
                         const errorsByName = new Map();
                         for (const error of result.errors) {
                             const key = mplMetadataNameKey(error.name);
                             const previous = errorsByName.get(key);
-                            errorsByName.set(key, [previous, error.error || mplT("整理标记保存失败")].filter(Boolean).join("\n"));
+                            errorsByName.set(key, [previous, mplT(error.error || "整理标记保存失败")].filter(Boolean).join("\n"));
                         }
                         let failed = 0;
                         for (const name of names) {
                             const key = mplMetadataNameKey(name);
-                            const error = errorsByName.get(key) || (!updated.has(key) ? result.message || mplT("未收到此项的处理结果") : null);
+                            const error = errorsByName.get(key) || (!updated.has(key) ? mplT(result.message || "未收到此项的处理结果") : null);
                             if (error) {
                                 failed++;
                                 updateResults({ name, status: "error", message: error });
@@ -16892,8 +17169,8 @@ app.registerExtension({
                             ? mplT("整理标记未全部完成，请查看结果。")
                             : mplT(reviewed ? mplT("整理标记已保存。") : mplT("已恢复自动补全，尚未获取在线信息。"));
                     } catch (error) {
-                        for (const name of names) updateResults({ name, status: "error", message: error.message || String(error) });
-                        phase.textContent = `${mplT("整理标记处理失败：")}${error.message || String(error)}`;
+                        for (const name of names) updateResults({ name, status: "error", message: mplT(error.message || String(error)) });
+                        phase.textContent = `${mplT("整理标记处理失败：")}${mplT(error.message || String(error))}`;
                     } finally {
                         state.running = false;
                         state.localReview = false;
@@ -16966,12 +17243,12 @@ app.registerExtension({
                         if (state.pauseResult) {
                             const retryAfter = state.pauseResult.retry_after;
                             const retryHint = retryAfter == null ? "" : ` ${mplT(/^\d+(\.\d+)?$/.test(String(retryAfter)) ? "重试等待秒数：" : "建议重试时间：")}${retryAfter}`;
-                            phase.textContent = `${mplT("来源请求受限，已暂停后续处理：")}${state.pauseResult.message || mplT("请求失败")}${retryHint}`;
+                            phase.textContent = `${mplT("来源请求受限，已暂停后续处理：")}${mplT(state.pauseResult.message || "请求失败")}${retryHint}`;
                         } else {
                             phase.textContent = mplT(state.cancelRequested ? mplT("已停止，当前文件已处理完成。") : mplT("信息检查与补全完成"));
                         }
                     } catch (error) {
-                        phase.textContent = `${mplT("下载任务失败")}: ${error.message}`;
+                        phase.textContent = `${mplT("下载任务失败")}: ${mplT(error.message)}`;
                     } finally {
                         state.running = false;
                         currentName.textContent = "";
@@ -17023,11 +17300,11 @@ app.registerExtension({
                                     updateResults({ name, status: "success", message: detail + (result.civitai_name ? mplT("：") + result.civitai_name : "") });
                                 } else {
                                     notFound++;
-                                    updateResults({ name, status: "not_found", message: (result && result.error) || mplT("未找到该模型的 Civitai 来源") });
+                                    updateResults({ name, status: "not_found", message: mplT((result && result.error) || "未找到该模型的 Civitai 来源") });
                                 }
                             } catch (error) {
                                 failed++;
-                                updateResults({ name, status: "error", message: error.message || String(error) });
+                                updateResults({ name, status: "error", message: mplT(error.message || String(error)) });
                             }
                             progress.value = i + 1;
                             progressCount.textContent = `${i + 1} / ${targets.length}`;
@@ -17036,7 +17313,7 @@ app.registerExtension({
                         if (state.cancelRequested) phase.textContent = mplT("已停止");
                         await loadBaseScope();
                     } catch (error) {
-                        phase.textContent = `${mplT("下载任务失败")}: ${error.message}`;
+                        phase.textContent = `${mplT("下载任务失败")}: ${mplT(error.message)}`;
                     } finally {
                         state.running = false;
                         currentName.textContent = "";
@@ -19397,10 +19674,10 @@ app.registerExtension({
                         toast.textContent = mplT("已打开 Civitai");
                         window.open(data.url, "_blank", "noopener,noreferrer");
                     } else {
-                        toast.textContent = mplT("未找到 Civitai 地址：") + ((data && data.error) || ("HTTP " + resp.status));
+                        toast.textContent = mplT("未找到 Civitai 地址：") + mplT((data && data.error) || ("HTTP " + resp.status));
                     }
                 } catch (e) {
-                    toast.textContent = mplT("查询失败：") + (e && e.message ? e.message : e);
+                    toast.textContent = mplT("查询失败：") + mplT(e && e.message ? String(e.message) : String(e));
                 }
                 setTimeout(() => toast.remove(), 2600);
             };
@@ -19700,7 +19977,7 @@ app.registerExtension({
                             try {
                                 const resp = await api.fetchApi("/malora/base_models/list" + (force ? "?force=1" : ""));
                                 const data = await resp.json();
-                                if (data && data.error) throw new Error(data.error);
+                                if (data && data.error) throw new Error(mplT(data.error));
                                 buildBaseIndex((data && data.items) || []);
                                 baseLoaded = true;
                             } catch (e) {
@@ -21170,7 +21447,7 @@ app.registerExtension({
 
                     const renderDupResults = (data) => {
                         if (!data || !data.ok) {
-                            dupBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + (data && data.error ? data.error : mplT("未知错误")) + "</div>";
+                            dupBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + mplT(data && data.error ? String(data.error) : "未知错误") + "</div>";
                             return;
                         }
                         const summary = mplT("<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 ") + data.scoped_count + mplT(" 个 LoRA 路径，已读取 ") + data.scanned + mplT(" 个文件。</div>");
@@ -21198,7 +21475,7 @@ app.registerExtension({
 
                     const renderUpdResults = (data) => {
                         if (!data || !data.ok) {
-                            updBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + (data && data.error ? data.error : mplT("未知错误")) + "</div>";
+                            updBox.innerHTML = mplT("<div style='color:#f44336;font-size:12px;'>检测失败：") + mplT(data && data.error ? String(data.error) : "未知错误") + "</div>";
                             return;
                         }
                         const summary = mplT("<div style='color:#888;font-size:11px;margin-bottom:8px;'>本次扫描：范围内 ") + data.scoped_count + mplT(" 个 LoRA 路径，已读取 ") + data.scanned + mplT(" 个文件，查询 Civitai 中…</div>");
@@ -21537,6 +21814,7 @@ app.registerExtension({
                     { id: "mode", label: mplT("模式切换") },
                     { id: "layout", label: mplT("布局样式") },
                     { id: "data", label: mplT("预设收藏") },
+                    { id: "civitai", label: mplT("Civitai API Key") },
                 ];
                 let currentTab = "mode";
                 tabDefs.forEach((tab) => {
@@ -22098,6 +22376,13 @@ app.registerExtension({
                 content.appendChild(layoutTabContent);
                 content.appendChild(dataTabContent);
 
+                // ========== Civitai API Key Tab 内容 ==========
+                const civitaiTabContent = document.createElement("div");
+                civitaiTabContent.style.cssText = "display: none;";
+                tabContents["civitai"] = civitaiTabContent;
+                civitaiTabContent.appendChild(mplCreateCivitaiKeyPanel());
+                content.appendChild(civitaiTabContent);
+
                 // 点击遮罩层关闭
                 overlay.onclick = (e) => {
                     if (e.target === overlay) {
@@ -22123,7 +22408,7 @@ app.registerExtension({
 
                 // 确定按钮
                 const confirmBtn = document.createElement("button");
-                confirmBtn.textContent = mplT("确定");
+                confirmBtn.textContent = mplT("保存设置");
                 confirmBtn.style.cssText = "padding:8px 20px;background:#4CAF50;border:none;color:#fff;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;";
                 confirmBtn.onclick = () => {
                     const isAdaptiveSelected = radioAdaptive.checked;
@@ -22191,7 +22476,7 @@ app.registerExtension({
 
                 // 取消按钮
                 const cancelBtn = document.createElement("button");
-                cancelBtn.textContent = mplT("取消");
+                cancelBtn.textContent = mplT("取消修改");
                 cancelBtn.style.cssText = "padding:8px 18px;background:#2a2d38;border:1px solid #3a3f4d;color:#cfd3de;border-radius:7px;cursor:pointer;font-size:13px;";
                 cancelBtn.onclick = () => document.body.removeChild(overlay);
 
@@ -22622,6 +22907,43 @@ html.mpl-zoom-hidden .mpl-embedded-container { display: none !important; }
     else mplZoomHideBoot();
 }
 
+// 节点标题栏右上角 GitHub 图标：点击打开插件仓库地址
+const MPL_REPO_URL = "https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader";
+function mplAddRepoTitleButton(node) {
+    if (!node || typeof node.addTitleButton !== "function") return;
+    try {
+        const buttons = Array.isArray(node.title_buttons) ? node.title_buttons : [];
+        if (buttons.some((b) => b && b.name === "mpl_github")) return;
+        const btn = node.addTitleButton({
+            name: "mpl_github",
+            text: String.fromCodePoint(0xe9b5), // PrimeIcons pi-github
+            fontSize: 18,
+            height: 18,
+            fgColor: "#000000",
+            xOffset: -10, // 往左移一点，避免贴着节点右上圆角
+        });
+        if (btn && typeof btn.draw === "function") {
+            // 当前前端 LGraphButton 会沿用画布当前的标题文字颜色（白色），这里固定画成黑色。
+            const origDraw = btn.draw.bind(btn);
+            btn.draw = function (ctx, x, y) {
+                if (!this.visible) return;
+                const prevFill = ctx.fillStyle;
+                ctx.fillStyle = "#000000";
+                origDraw(ctx, x, y);
+                ctx.fillStyle = prevFill;
+            };
+        }
+        const origTitleButtonClick = node.onTitleButtonClick;
+        node.onTitleButtonClick = function (button) {
+            if (button && button.name === "mpl_github") {
+                window.open(MPL_REPO_URL, "_blank", "noopener,noreferrer");
+                return;
+            }
+            return origTitleButtonClick ? origTitleButtonClick.apply(this, arguments) : undefined;
+        };
+    } catch (e) { /* 标题栏接口不可用时忽略 */ }
+}
+
 // 本插件节点的标题 / 端口名 / widget 标签 / tooltip：跟随「其他设置 → 界面语言」；
 // 未手动选择时跟随 ComfyUI 语言设置，且切换后同步刷新画布上的旧节点。
 app.registerExtension({
@@ -22635,6 +22957,7 @@ app.registerExtension({
             if (!nodeType.prototype.__mplI18nWrapped) {
                 nodeType.prototype.__mplI18nWrapped = true;
                 nodeType.prototype.onNodeCreated = function () {
+                    mplAddRepoTitleButton(this);
                     const r = origOnCreated ? origOnCreated.apply(this, arguments) : undefined;
                     const self = this;
                     const apply = () => {
@@ -22670,6 +22993,7 @@ app.registerExtension({
     },
     nodeCreated(node) {
         if (!node || !MPL_LOCALIZED_NODE_TYPES.includes(node.type)) return;
+        mplAddRepoTitleButton(node);
         try { mplApplyLocaleToNode(node); } catch (e) {}
     },
 });

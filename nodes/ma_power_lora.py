@@ -4052,6 +4052,7 @@ class _LocalChangedError(RuntimeError):
 
 
 _LM_SETTINGS_PATH = os.path.join(os.environ.get("LOCALAPPDATA", ""), "ComfyUI-LoRA-Manager", "settings.json")
+_MPL_SETTINGS_PATH = os.path.join(MagicUtils.USER_DIR, "mpl_settings.json")
 _CIVITAI_HOST_CACHE = None
 
 
@@ -4064,9 +4065,93 @@ def _lm_settings():
         return {}
 
 
+def _load_mpl_settings():
+    try:
+        with open(_MPL_SETTINGS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_mpl_settings(data):
+    os.makedirs(MagicUtils.USER_DIR, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".mpl-settings-", suffix=".tmp", dir=os.path.dirname(_MPL_SETTINGS_PATH))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data if isinstance(data, dict) else {}, f, indent=2, ensure_ascii=False)
+        os.replace(temp_path, _MPL_SETTINGS_PATH)
+        try:
+            os.chmod(_MPL_SETTINGS_PATH, 0o600)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def _plugin_civitai_api_key():
+    value = str(_load_mpl_settings().get("civitai_api_key") or "").strip()
+    return value
+
+
+def _civitai_api_key_info():
+    """返回当前生效的 Civitai Key 状态（只回传掩码，不回传完整 Key）。"""
+    own = _plugin_civitai_api_key()
+    lm = str(_lm_settings().get("civitai_api_key") or "").strip()
+    active = own or lm
+    masked = ("••••••" + active[-4:]) if active else ""
+    return {
+        "has_key": bool(active),
+        "source": "plugin" if own else ("loramanager" if lm else "none"),
+        "masked": masked,
+        "plugin_key_set": bool(own),
+        "loramanager_key_set": bool(lm),
+    }
+
+
 def _civitai_api_key():
+    # 优先使用 MA 加载器自己保存的 Key；未保存时回退到 LoRA Manager 的 key。
+    own = _plugin_civitai_api_key()
+    if own:
+        return own
     value = str(_lm_settings().get("civitai_api_key") or "").strip()
     return value
+
+
+@PromptServer.instance.routes.get("/malora/settings/civitai")
+async def get_civitai_settings(request):
+    return web.json_response({"status": "success", **_civitai_api_key_info()})
+
+
+@PromptServer.instance.routes.post("/malora/settings/civitai")
+async def save_civitai_settings(request):
+    _deny = _write_guard(request)
+    if _deny is not None:
+        return _deny
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    settings = _load_mpl_settings()
+    if data.get("clear"):
+        settings.pop("civitai_api_key", None)
+        _save_mpl_settings(settings)
+        return web.json_response({"status": "success", **_civitai_api_key_info()})
+    raw = data.get("civitai_api_key")
+    if raw is None:
+        return web.json_response({"status": "error", "message": "Missing civitai_api_key"}, status=400)
+    key = "".join(str(raw).split())[:512]
+    if not key:
+        return web.json_response({"status": "error", "message": "Civitai API key cannot be empty"}, status=400)
+    settings["civitai_api_key"] = key
+    _save_mpl_settings(settings)
+    return web.json_response({"status": "success", **_civitai_api_key_info()})
 
 
 def _civitai_host():
