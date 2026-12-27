@@ -162,9 +162,9 @@ except ImportError:
     CV2_AVAILABLE = False
 
 try:
-    from utils import MagicUtils
+    from utils import MagicUtils, load_shared_civitai_api_key, save_shared_civitai_api_key
 except ImportError:
-    from ..utils import MagicUtils
+    from ..utils import MagicUtils, load_shared_civitai_api_key, save_shared_civitai_api_key
 
 # Load the independent standard-library helper without executing core's SDNQ exports.
 # ComfyUI may import this plugin under a generated package name, with no root on sys.path.
@@ -4094,8 +4094,8 @@ def _save_mpl_settings(data):
 
 
 def _plugin_civitai_api_key():
-    value = str(_load_mpl_settings().get("civitai_api_key") or "").strip()
-    return value
+    # 统一走共享 Key 文件：画廊设置和 MA 加载器设置读写的是同一份 Key。
+    return str(load_shared_civitai_api_key() or "").strip()
 
 
 def _civitai_api_key_info():
@@ -4140,8 +4140,7 @@ async def save_civitai_settings(request):
         data = {}
     settings = _load_mpl_settings()
     if data.get("clear"):
-        settings.pop("civitai_api_key", None)
-        _save_mpl_settings(settings)
+        save_shared_civitai_api_key("")
         return web.json_response({"status": "success", **_civitai_api_key_info()})
     raw = data.get("civitai_api_key")
     if raw is None:
@@ -4149,8 +4148,7 @@ async def save_civitai_settings(request):
     key = "".join(str(raw).split())[:512]
     if not key:
         return web.json_response({"status": "error", "message": "Civitai API key cannot be empty"}, status=400)
-    settings["civitai_api_key"] = key
-    _save_mpl_settings(settings)
+    save_shared_civitai_api_key(key)
     return web.json_response({"status": "success", **_civitai_api_key_info()})
 
 

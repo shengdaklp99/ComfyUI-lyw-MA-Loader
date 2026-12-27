@@ -42,3 +42,22 @@ node.zip
 
 # 档案站构建缓存（运行期生成）
 /.ca_build_cache.json
+
+# Running logs
+/logs/
+
+# 画廊运行期数据 / 缓存 / 备份（不进版本库、不进发布包）
+gallery/config.json
+gallery/civitai_favorites.json
+gallery/civitai_ui_state.json
+gallery/history_civitai.json
+gallery/danbooru_gallery/history_*.json
+gallery/danbooru_gallery/pixiv_favorites.json
+gallery/danbooru_gallery/pixiv_pximg_fallback.json
+gallery/danbooru_gallery/pixiv_asset_health.json
+gallery/danbooru_gallery/settings.json
+gallery/danbooru_gallery/cache/
+gallery/shared/data/
+gallery/shared/thumb_cache/
+*.bak-*
+*.obf-backup*

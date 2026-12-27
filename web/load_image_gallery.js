@@ -13,10 +13,7 @@ function lgMarkNoTranslate(el) {
 
 function lgLang() {
     try {
-        const override = localStorage.getItem("MPL_LANG");
-        if (override === "zh" || override === "en") return override;
-    } catch (e) { /* ignore */ }
-    try {
+        try { localStorage.removeItem("MPL_LANG"); localStorage.removeItem("SG_LANG"); } catch (e) { /* ignore */ }
         let locale = "";
         const settings = app?.ui?.settings;
         if (settings && typeof settings.getSettingValue === "function") locale = settings.getSettingValue("Comfy.Locale") || "";

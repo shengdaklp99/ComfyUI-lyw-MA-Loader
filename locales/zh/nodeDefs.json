@@ -1,4 +1,18 @@
 {
+  "SuperGalleryNode": {
+    "display_name": "lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)",
+    "description": "多站源图片画廊：浏览、筛选、收藏并下载 Danbooru / Gelbooru / Civitai / Pixiv 图片，支持 NSFW 模糊和虚拟滚动。",
+    "inputs": {
+      "selection_data": {
+        "name": "选择数据",
+        "tooltip": "画廊界面生成的已选图片与提示词数据。"
+      }
+    },
+    "outputs": {
+      "0": { "name": "images" },
+      "1": { "name": "prompts" }
+    }
+  },
   "MAPowerLoraLoader": {
     "display_name": "lyw-MA加载器",
     "description": "可视化 LoRA 加载器：预设、群组、多选、逐行权重与备注、Civitai 信息与预览、触发词输出。",

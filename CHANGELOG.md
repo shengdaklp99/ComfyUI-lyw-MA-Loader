@@ -46,6 +46,37 @@
 
 ---
 
+## 1.0.35（已发布）：新增多站源画廊节点、提示词增强与界面统一
+
+### 新增
+- 新增多站源画廊节点 `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)`（代码位于 `gallery/`、`web/gallery/`）：
+  - 内置 Danbooru、Gelbooru、Civitai、P站四个站源，支持搜索、排序、时间范围、分级筛选、工作流筛选、收藏夹、历史记录与分页浏览
+  - C 站 API Key 与 MA 加载器共用 `userdata/civitai_key.json`，任一处填写后另一边自动同步
+  - 分级选项统一为「全部 / 安全 / 限制」：Danbooru / Gelbooru 改为单选，P 站原「全年龄 / R18」更名为「安全 / 限制」
+  - 画廊设置侧边栏整理为「用户（站源已合并）/ NSFW 模糊 / 功能 / 预加载 / 缓存」，移除重复的语言入口
+  - NSFW 模糊改为不保留原图细节的双色渐变 SVG（仅取整体平均色），遮挡更彻底、渲染开销更低；设置中去掉重复复选框，支持「默认首次模糊」记忆
+- C 站 / P 站工作流卡片支持提示词提取与查看：
+  - C 站 `meta.prompt` 为空时，从 `meta.comfy`（对象或 JSON 字符串）提取正向提示词，覆盖 API 图与 UI 工作流，支持 Switch / PreviewAny / StringConcatenate 并过滤 LLM 系统指令
+  - P 站后端支持 UI 工作流 Subgraph 实例节点的 `widgets_values_named.text`、带连线覆盖判断的文本节点，以及 API 工作流采样器 positive 链、ComfySwitchNode / PrimitiveBoolean / PreviewAny / StringConcatenate 分支；前端详情增加同样口径的兜底提取
+  - C 站 / P 站右键详情显示「提示词」区，并支持「复制提示词」
+- P 站工具栏新增「提示词过滤」下拉（仅看提示词 / 不过滤提示词），默认「仅看提示词」；该模式按需并发获取详情，过滤没有可解析提示词的作品，状态保存到节点 `pixiv.promptFilter`
+- 全插件界面语言统一跟随 ComfyUI 的 `Comfy.Locale`；「其他设置 → 界面语言」支持中文 / English 并同步写回 `Comfy.Locale`，同时补齐画廊节点、MA 加载器与风格词过滤的英文词条、title 与 tooltip
+
+### 实现与修复
+- 语言读取不再使用旧 `MPL_LANG` / `SG_LANG` / `comfyui_global_language` 覆盖项；修复 `gallery_i18n.js` 从英文切回中文时无法恢复原文导致中英混杂的问题，并让画廊同步监听 `mpl-language-changed`
+- 画廊节点标题栏只保留右侧 `sg_github` 仓库入口，去掉重复 GitHub 图标
+- MA-Loader 提示词解析同步改进：StringConcatenate 过滤 LLM 系统/指令模板；支持 ComfySwitchNode + PrimitiveBoolean 分支、PreviewAny/source 穿透；跳过 ConditioningZeroOut 与已被连线覆盖的旧 widget 缓存
+- 合并协作者基于 1.0.34 的补丁（槽位保留、LoRA 家族匹配、重复提示等），保留本地修改
+
+### 验证
+- `node --check web/gallery/danbooru_gallery/danbooru_gallery.js`、`node --check web/ma_power_lora.js`、相关 gallery JS 检查通过。
+- `python -m py_compile gallery/danbooru_gallery/pixiv_gallery.py` 通过；重启 ComfyUI 正常加载。
+- P 站作品 `153750968`（Medusa feet (new style)）详情接口返回 1224 字正向提示词，右键详情正常显示并可复制。
+- C 站工作流测试图从 `meta.comfy` 提取 416 字用户正文，未混入 LLM 系统提示词；C 站列表抽样 46 条全部可提取提示词。
+- 无头浏览器验证 P 站工具栏存在提示词过滤下拉、默认值正确、右键提示词 1224 字；C 站右键提示词区正常显示。
+
+---
+
 ## 1.0.34（已发布）：Civitai Key 统一设置、节点 GitHub 入口与英文提示补齐
 
 > 提交 `8df86be`，已发布到 Comfy Registry。

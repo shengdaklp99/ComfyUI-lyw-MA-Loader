@@ -1,4 +1,18 @@
 {
+  "SuperGalleryNode": {
+    "display_name": "lyw-Gallery Super (Danbooru/Gelbooru/Civitai/Pixiv)",
+    "description": "Multi-source image gallery: browse, filter, favorite and download images from Danbooru, Gelbooru, Civitai and Pixiv, with NSFW blur and virtual scrolling.",
+    "inputs": {
+      "selection_data": {
+        "name": "selection_data",
+        "tooltip": "Serialized selected images and prompts produced by the gallery UI."
+      }
+    },
+    "outputs": {
+      "0": { "name": "images" },
+      "1": { "name": "prompts" }
+    }
+  },
   "MAPowerLoraLoader": {
     "display_name": "lyw-MA Loader",
     "description": "Visual LoRA loader: presets, folders, multi-select, per-row weights and notes, Civitai metadata and previews, trigger word output.",

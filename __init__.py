@@ -83,6 +83,24 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "MALLMStyleFilter": "lyw Style Filter",
 }
 
+# 画廊节点已从 ComfyUI-lyw-Super-Gallery 合并到本插件：
+# py 在 gallery/，前端在 web/gallery/。
+try:
+    from .gallery.danbooru_gallery import (
+        NODE_CLASS_MAPPINGS as _gallery_mappings,
+        NODE_DISPLAY_NAME_MAPPINGS as _gallery_names,
+    )
+    NODE_CLASS_MAPPINGS.update(_gallery_mappings)
+    NODE_DISPLAY_NAME_MAPPINGS.update(_gallery_names)
+except Exception as e:  # noqa: BLE001
+    print(f"[MA Loader] 加载 gallery.danbooru_gallery 失败: {e}")
+
+try:
+    # 仅 import 触发 C 站后端路由（/super_civitai_gallery/*）；旧的独立 C 站节点不再暴露。
+    from .gallery import civitai_gallery as _civitai_gallery  # noqa: F401
+except Exception as e:  # noqa: BLE001
+    print(f"[MA Loader] 加载 gallery.civitai_gallery 失败: {e}")
+
 WEB_DIRECTORY = "./web"
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

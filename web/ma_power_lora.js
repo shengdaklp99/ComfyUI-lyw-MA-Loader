@@ -873,6 +873,7 @@ const MPL_I18N_EN = {
     "中文": "Chinese",
     "English": "English",
     "默认跟随 ComfyUI 的语言设置；也可以在这里手动切换中文或英文，切换后重新打开面板或刷新页面即可全部生效。": "Follows ComfyUI's language setting by default; you can also switch between Chinese and English here. Reopen panels or refresh the page after switching.",
+    "语言跟随 ComfyUI 的语言设置（Comfy.Locale）；在这里切换也会同步修改 ComfyUI 语言设置。": "Language follows ComfyUI's language setting (Comfy.Locale). Switching here also updates ComfyUI's language setting.",
     "已切换界面语言，重新打开面板或刷新页面后全部生效。": "Interface language switched; reopen panels or refresh the page for it to apply everywhere.",
     "保存后本插件所有 Civitai 请求统一使用这里的 Key；未保存或清除时自动回退到 LoRA Manager 的 Key。": "Once saved, all Civitai requests from this plugin use this key. When not saved or cleared, it falls back to the key in LoRA Manager.",
     "保存 Key": "Save Key",
@@ -4476,16 +4477,21 @@ function mplSetGalleryEnabled(on) {
     try { localStorage.setItem("MA_GALLERY_ENABLED", on ? "1" : "0"); } catch (e) {}
 }
 function mplLanguageOverride() {
-    try {
-        const v = localStorage.getItem("MPL_LANG");
-        return (v === "zh" || v === "en") ? v : "";
-    } catch (e) { return ""; }
+    // 语言只跟随 ComfyUI 的 Comfy.Locale，清理旧版遗留的本地覆盖项
+    try { localStorage.removeItem("MPL_LANG"); localStorage.removeItem("SG_LANG"); } catch (e) { /* ignore */ }
+    return mplGetCurrentLanguage();
 }
 function mplSetLanguageOverride(v) {
+    // 切换到中文/英文时同步修改 ComfyUI 自己的语言设置，不再写入独立覆盖项
     try {
-        if (v === "zh" || v === "en") localStorage.setItem("MPL_LANG", v);
-        else localStorage.removeItem("MPL_LANG");
-    } catch (e) { /* ignore */ }
+        if (v !== "zh" && v !== "en") return false;
+        localStorage.removeItem("MPL_LANG");
+        localStorage.removeItem("SG_LANG");
+        const settings = (typeof app !== "undefined" && app && app.ui) ? app.ui.settings : null;
+        if (settings && typeof settings.setSettingValue === "function") settings.setSettingValue("Comfy.Locale", v);
+        try { localStorage.setItem("Comfy.Locale", v); } catch (e) { /* ignore */ }
+        return true;
+    } catch (e) { return false; }
 }
 
 // 可复用的「Civitai API Key」设置面板：全局「其他设置」与节点内「设置」共用同一套界面和保存逻辑。
@@ -4746,7 +4752,7 @@ function mplShowManagerSettings() {
     row2.appendChild(switch2);
     body.appendChild(row2);
 
-    // 第三项：界面语言（默认跟随 ComfyUI，可手动覆盖）
+    // 第三项：界面语言（只跟随 ComfyUI 的 Comfy.Locale）
     const row3 = document.createElement("div");
     row3.style.cssText = "display:flex;align-items:flex-start;gap:14px;";
     const left3 = document.createElement("div");
@@ -4755,7 +4761,7 @@ function mplShowManagerSettings() {
     row3Title.textContent = mplT("界面语言");
     row3Title.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
     const row3Desc = document.createElement("div");
-    row3Desc.textContent = mplT("默认跟随 ComfyUI 的语言设置；也可以在这里手动切换中文或英文，切换后重新打开面板或刷新页面即可全部生效。");
+    row3Desc.textContent = mplT("语言跟随 ComfyUI 的语言设置（Comfy.Locale）；在这里切换也会同步修改 ComfyUI 语言设置。");
     row3Desc.style.cssText = "font-size:11.5px;color:#8b8d9b;line-height:1.6;";
     left3.appendChild(row3Title);
     left3.appendChild(row3Desc);
@@ -4763,7 +4769,6 @@ function mplShowManagerSettings() {
     const langSelect = document.createElement("select");
     langSelect.style.cssText = "flex:0 0 auto;min-width:132px;padding:6px 8px;background:#15161c;border:1px solid #3b3c46;border-radius:7px;color:#e8e8ee;font-size:12.5px;outline:none;cursor:pointer;margin-top:2px;";
     [
-        ["", mplT("跟随 ComfyUI")],
         ["zh", mplT("中文")],
         ["en", mplT("English")],
     ].forEach(([value, label]) => {
@@ -5884,6 +5889,15 @@ function mplColorModeSwitch(parent, initial, onChange) {
 function mplNormalizeLoraName(name) {
     return String(name || "").replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
 }
+// 明确的家族目录优先于文件名中的风格词或尾缀。目录未知时依据分支和文件名。
+function mplImportFamilies(name, context) {
+    const parts = mplNormalizeLoraName(name).split("/");
+    for (let i = parts.length - 2; i >= 0; i--) {
+        const fams = mplBaseFamilies(parts[i]);
+        if (fams.size === 1) return fams;
+    }
+    return context?.size === 1 ? context : mplBaseFamilies(name);
+}
 function mplClampWeight(v) {
     return Math.max(-10, Math.min(10, Math.round(parseFloat(v) * 100) / 100));
 }
@@ -6033,7 +6047,7 @@ function mplLoraFuzzyEntries(list) {
         profiles: mplLoraCompactVariants(name).map(mplBigramProfile),
         compact: (mplLoraCompactVariants(name)[0] || ""),
         head: mplBigramProfile(mplLoraHeadText(name)),
-        fams: mplBaseFamilies(name),
+        fams: mplImportFamilies(name),
     }));
     MPL_LORA_MATCH_CACHE.set(list, { length: list.length, entries });
     return entries;
@@ -6120,14 +6134,14 @@ function mplResolveLoraFileName(raw, options, contextFamilies, candLimit) {
     const target = norm(wanted);
     const base = target.split("/").pop();
     // 目标底座家族：文件名 + 调用方上下文（如画布底模、导入来源工作流）
-    const targetFams = mplBaseFamilies(wanted);
-    (contextFamilies || []).forEach(f => targetFams.add(f));
+    const targetFams = mplImportFamilies(raw, contextFamilies);
+    const compatible = f => mplFamiliesCompatible(targetFams, mplImportFamilies(f));
     if (Array.isArray(list) && list.length) {
-        const exact = list.find(f => norm(f) === target);
+        const exact = list.find(f => norm(f) === target && compatible(f));
         if (exact) return { name: exact, found: true };
         // 十六进制改名只解出了原名的一段（电影布局 ← E794B5…），本地真名里包含它就认
         if (hexAlias) {
-            const inc = list.find(f => norm(f).includes(hexAlias.toLowerCase()));
+            const inc = list.find(f => norm(f).includes(hexAlias.toLowerCase()) && compatible(f));
             if (inc) return { name: inc, found: true };
         }
         // 同名文件可能在多个子目录：优先与引用同一目录的，其次同底座家族，最后取路径最短
@@ -6141,10 +6155,8 @@ function mplResolveLoraFileName(raw, options, contextFamilies, candLimit) {
                 // 引用里可能只写了作者/分类前缀（fengge\xxx），本地实际在 krea2\fengge\ 下
                 return fdir === dir || fdir.endsWith("/" + dir);
             }) : null;
-            const famHits = targetFams.size
-                ? byBaseHits.filter(f => mplFamiliesCompatible(targetFams, mplBaseFamilies(f)))
-                : [];
-            const pool = famHits.length ? famHits : byBaseHits;
+            const pool = byBaseHits.filter(compatible);
+            if (!pool.length) return { name: wanted, found: false };
             const pick = (sameDir && pool.indexOf(sameDir) >= 0 ? sameDir : null)
                 || pool.slice().sort((a, b) => a.length - b.length)[0];
             return { name: pick, found: true };
@@ -6212,10 +6224,48 @@ function mplResolveLoraFileName(raw, options, contextFamilies, candLimit) {
     return { name: wanted, found: false };
 }
 
-function mplParseLoraString(text, options, families) {
+// Dialog-only slot identities never enter the saved preset or execution stack.
+// Retain each occurrence across rescans, even if the resolved local path changes.
+const MPL_IMPORT_SLOT_IDS = new WeakMap();
+function mplRestoreImportSlots(rows, keepSlots, previousRows, keepWeights = true) {
+    const previous = new Map(), occurrences = new Map(), files = new Map();
+    for (const old of previousRows || []) {
+        for (const id of MPL_IMPORT_SLOT_IDS.get(old) || []) previous.set(id, old);
+    }
+    for (const row of rows) {
+        const raw = mplNormalizeLoraName(String(row._rawName || row.name).trim());
+        const idx = occurrences.get(raw) || 0;
+        occurrences.set(raw, idx + 1);
+        const id = JSON.stringify([raw, idx]);
+        MPL_IMPORT_SLOT_IDS.set(row, [id]);
+        const old = previous.get(id);
+        if (old) {
+            row.enabled = old.enabled;
+            if (keepWeights && MPL_IMPORT_SLOT_IDS.get(old)[0] === id) {
+                row.weight = old.weight;
+                row.clipWeight = old.clipWeight;
+                row.clipFollow = old.clipFollow;
+            }
+        }
+        const key = mplNormalizeLoraName(row.name);
+        const rec = files.get(key);
+        if (!rec) files.set(key, { first: row, raw, merge: !keepSlots });
+        else if (rec.raw !== raw) rec.merge = true;
+    }
+    // A local alias collision may only become visible after an async rescan.
+    // Merge that file only. A cancelled slot vetoes automatic re-enabling.
+    return rows.filter(row => {
+        const { first, merge } = files.get(mplNormalizeLoraName(row.name));
+        if (!merge || first === row) return true;
+        if (row.enabled === false) first.enabled = false;
+        MPL_IMPORT_SLOT_IDS.get(first).push(...MPL_IMPORT_SLOT_IDS.get(row));
+        return false;
+    });
+}
+
+function mplParseLoraString(text, options, families, keepSlots = false, previousRows, keepWeights = true) {
     const src = String(text || "");
     const out = [];
-    const seen = new Set();
     const clampW = (v) => Math.max(-10, Math.min(10, Math.round(v * 100) / 100));
     const push = (rawName, rawW, rawC) => {
         let resolved = mplResolveLoraFileName(rawName, options, families);
@@ -6238,9 +6288,7 @@ function mplParseLoraString(text, options, families) {
                 };
             }
         }
-        const key = resolved.name.toLowerCase();
-        if (!resolved.name || seen.has(key)) return;
-        seen.add(key);
+        if (!resolved.name) return;
         const wNum = parseFloat(rawW);
         const cNum = parseFloat(rawC);
         const mw = Number.isFinite(wNum) ? clampW(wNum) : 1;
@@ -6272,7 +6320,7 @@ function mplParseLoraString(text, options, families) {
             push(parts[0], parts[1], parts[2]);
         });
     }
-    return out;
+    return mplRestoreImportSlots(out, keepSlots, previousRows, keepWeights);
 }
 
 // ===== 从图片元数据 / 工作流 JSON 里抽 LoRA（用于「LORA 串导入」）=====
@@ -6609,8 +6657,43 @@ function mplBranchWorkflow(wf){
     }catch(_){return null;}
 }
 // M1K2 1.20 | Read-only projection of a ComfyUI API graph. No code from media is executed.
+// Keep duplicate slots only when one branch supplies a single explicit MA stack.
+function mplSingleMaStack(nodes, rows) {
+    if (rows.length < 2) return false;
+    const candidate = Object.values(nodes).filter(n => /lora/i.test(n.class_type || "") && !/trigger/i.test(n.class_type || ""));
+    if (candidate.length !== 1 || candidate[0].class_type !== "MAPowerLoraLoader") return false;
+    const field = candidate[0].inputs?.lora_stack;
+    const source = typeof field === "string" ? mplParseLoose(field) : field;
+    if (!Array.isArray(source)) return false;
+    const live = source.filter(mplLoraEnabled);
+    if (live.length !== rows.length || live.some((item, i) => String(item.name || "").trim() !== rows[i].name)) return false;
+    return new Set(rows.map(item => mplNormalizeLoraName(item.name))).size < rows.length;
+}
+
+function mplSetGroupText(group, fams, resolveGroup) {
+    if (group.singleMaStack) {
+        const ordered = group.loras.flatMap(entry => resolveGroup([entry], fams));
+        if (ordered.length === group.loras.length) {
+            ordered.forEach((row, i) => { row._rawName = group.loras[i].name; });
+            group.slotText = group.text = mplFormatLoraString(mplRestoreImportSlots(ordered, true));
+            return;
+        }
+    }
+    group.text = mplFormatLoraString(resolveGroup(mplMergeLoraEntries(group.loras), fams));
+}
+
 function mplBranchPlan(input) {
-    const obj=typeof input==="string"?mplMetaParseJson(input):input;
+    let obj=typeof input==="string"?mplMetaParseJson(input):input;
+    if(!obj && typeof input==="string" && /"prompt"\s*:\s*"/.test(input)){
+        try{obj=JSON.parse(input);}catch(_){}
+    }
+    // 兼容提交体 {prompt: API图}，避免把名为 prompt 的节点或普通文字当成执行图。
+    if(obj?.prompt && !obj.class_type && !Array.isArray(obj.nodes) &&
+       !Object.values(obj).some(n=>n?.class_type && n.inputs)){
+        const inner=typeof obj.prompt==="string"?mplMetaParseJson(obj.prompt):obj.prompt;
+        if(inner && typeof inner==="object" && !Array.isArray(inner) &&
+           Object.values(inner).some(n=>n?.class_type && n.inputs))obj=inner;
+    }
     const all=mplBranchWorkflow(obj);
     if(!all || typeof all!=="object" || Array.isArray(all) || Array.isArray(all.nodes))return null;
     const G=Object.create(null);
@@ -6732,7 +6815,7 @@ function mplBranchPlan(input) {
         const name=family==="krea2"?"K2":family?family.toUpperCase():model.split(/[\\/]/).pop()||(en?"Unknown model":"家族未确认");
         const label=(en?"Pass "+(k+1):(["一采","二采","三采"][k]||"第 "+(k+1)+" 采"))+" · "+name;
         const loras=mplBranchRawLoras(nodes);
-        return {id,k,label,model,family,name,loras,uncertain,a};
+        return {id,k,label,model,family,name,loras,uncertain,a,singleMaStack:mplSingleMaStack(nodes, loras)};
     });
     return {graph,stages,snap,uncertain};
 }
@@ -6768,11 +6851,11 @@ function mplBranchTexts(plan){
             const sep=String(a.delimiter||"");
             if(/⟪[^⟫]*⟫/.test(sep)){
                 const tags=[...new Set(l.split(",").map(x=>x.trim()).filter(x=>x&&!r.toLowerCase().includes(x.toLowerCase())))];
-                return [...tags,r].join(", ");
+                return _mplConcatFilteredText([...tags,r], ", ");
             }
-            return l+sep+r;
+            return _mplConcatFilteredText([l,r], sep) || "";
         }
-        for(const key of ["text","value","string","prompt","text_g","conditioning",side])if(a[key]!=null)return text(a[key],side,d+1);
+        for(const key of ["text","value","string","prompt","text_g","conditioning",side,"source"])if(a[key]!=null)return text(a[key],side,d+1);
         return "";
     }
     const parts=new Map();
@@ -7050,6 +7133,51 @@ function mplFormatLoraString(entries) {
 
 // 唯一的「是否启用」判定：只有显式 false / 0 / "false" 等才算停用，缺省一律启用。
 // 所有 UI 判断和序列化都必须走这里，避免两套语义（!enabled vs !== false）打架。
+// M1K2 · Display only. Preserve intentional stacking and per-row weights.
+function mplWarnOverlappingRows(node, bar = node.listContainer?.querySelector(".mpl-multisel-bar")) {
+    if (!bar) return;
+    const enabled = new Map();
+    function visit(rows, group) {
+        for (const row of rows || []) {
+            if (!mplLoraEnabled(row)) continue;
+            const name = String(row.name || "").trim().replace(/\\/g, "/");
+            if (!name) continue;
+            if (!enabled.has(name)) enabled.set(name, []);
+            enabled.get(name).push(group + " (M " + (row.weight ?? 1) + " / C " + (row.clipWeight ?? row.weight ?? 1) + ")");
+        }
+    }
+    const en = mplGetCurrentLanguage() === "en";
+    (node.loraData?.folders || []).forEach((folder, index) => {
+        if (folder && !folder.ignored) visit(folder.loras, "#" + (index + 1) + " " + (folder.name || ""));
+    });
+    visit(node.loraData?.loras, en ? "Loose" : "散装");
+    const overlap = [...enabled].filter(([, sources]) => sources.length > 1);
+    let btn = bar.querySelector(".mpl-overlap-hint");
+    if (!overlap.length) {
+        btn?.remove();
+        return;
+    }
+    if (!btn) {
+        btn = document.createElement("button");
+        btn.className = "mpl-overlap-hint";
+        btn.type = "button";
+        btn.style.cssText = "color:#ffdc99;border-color:#a37a39;font-weight:600";
+        btn.addEventListener("pointerdown", e => e.stopPropagation());
+        bar.appendChild(btn);
+    }
+    const count = overlap.length;
+    const heading = en ? "Repeated LoRAs in this node" : "本节点重复启用的 LoRA";
+    const hint = en ? "Repeated paths stack. Disable unwanted rows or ignore a group." : "同路径条目会叠加。可取消多余勾选或忽略对应组。";
+    const details = overlap.map(([name, sources]) => name + "\n" + sources.join(" + "));
+    btn.textContent = (en ? "⚠ Repeated " : "⚠ 重复 ") + count;
+    btn.title = hint + "\n\n" + details.join("\n\n");
+    btn.onclick = e => {
+        e.stopPropagation();
+        const more = count > 4 ? (en ? "\n… Hover for all rows." : "\n… 悬停查看全部条目。") : "";
+        void mplAlert(hint + "\n\n" + details.slice(0, 4).join("\n\n") + more, heading);
+    };
+}
+
 function mplLoraEnabled(item) {
     if (!item) return false;
     const v = item.enabled;
@@ -7781,6 +7909,25 @@ function mplSampleParamsFromPrompt(promptText) {
     }
     return segments.length ? segments : null;
 }
+// 判断一段文本是不是给 LLM 的系统/指令模板（不是图片正文提示词）。
+// 典型场景：工作流用 StringConcatenate 把「系统提示词 + 用户输入」拼起来再喂给 TextGenerate / LLM，
+// 图片实际是由 LLM 输出生成的；能从元数据里还原出来的只有用户输入那段，绝不能再把系统提示词当正向提示词。
+function _mplLooksLikeLlmInstructionText(s) {
+    const t = String(s || "").trim();
+    if (!t || t.length < 80) return false;
+    const head = t.slice(0, 1200);
+    if (/^(?:you are|you're)\s+(?:an?\s+)?(?:expert|helpful|professional|creative|senior|ai|assistant|prompt)/i.test(head)) return true;
+    if (/(?:expert\s+)?prompt engineer|text-to-image models?|image[- ]generation prompt|expand the user'?s prompt|follow these rules strictly|think step by step about the request/i.test(head)) return true;
+    if (/^(?:system|system prompt|instructions?)\s*:/i.test(head)) return true;
+    if (/\b(?:do not add new objects|follow these rules|output a single expanded prompt|faithfulness first|practical t2i structure)\b/i.test(head)) return true;
+    return false;
+}
+function _mplConcatFilteredText(parts, delim) {
+    const clean = (Array.isArray(parts) ? parts : []).filter(p => typeof p === "string" && p.trim());
+    if (!clean.length) return null;
+    const kept = clean.filter(p => !_mplLooksLikeLlmInstructionText(p));
+    return (kept.length ? kept : clean).join(delim == null ? "" : String(delim));
+}
 // 从 API prompt 抽正向/负向提示词 —— 口径对齐 ComfyMediaViewer（主人实测认可的那套）：
 // ① 类名含 Lora 的节点（Lora Loader / MAPowerLoraLoader / TriggerWord Toggle…）其字符串字段
 //    是 LoRA 串不是正文，一律穿透不读（12/05 修：之前抓成 LoRA 串的根因）；
@@ -7952,10 +8099,7 @@ function mplPromptsFromPrompt(promptText) {
             const b = Array.isArray(ins.string_b) ? textOf(L(ins.string_b), seen, depth + 1, side)
                 : (typeof ins.string_b === "string" ? ins.string_b : null);
             const d = _mplScalar(ins.delimiter) ? String(ins.delimiter) : "";
-            const parts = [];
-            if (a && a.trim()) parts.push(a.trim());
-            if (b && b.trim()) parts.push(b.trim());
-            return parts.length ? parts.join(d) : null;
+            return _mplConcatFilteredText([a, b], d);
         }
         // ShowText（pysssss 等）：「把链上的文本显示出来」的节点，text_0 就是最终正文。
         // 有些工作流把真正进 CLIP 的那条链接到了合并节点（ZML_MergeText 等）上，正文只剩在这里。
@@ -8129,6 +8273,7 @@ function mplPromptsFromWorkflowGraph(wf) {
             if (/^[[{]/.test(t)) continue;                                          // JSON 载荷（画框 / token 列表 / LoRA 栈）
             if (/^<lora:/i.test(t)) continue;                                       // LoRA 串
             if (/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i.test(t)) continue;    // 文件名
+            if (_mplLooksLikeLlmInstructionText(t)) continue;                     // LLM 系统/指令模板，不是图片正文
             return v;
         }
         return null;
@@ -8143,24 +8288,73 @@ function mplPromptsFromWorkflowGraph(wf) {
         }
         return null;
     };
+    const boolOf = (nodeId, seen) => {
+        if (!nodeId || seen[nodeId] || depthGuard(seen)) return null;
+        seen[nodeId] = 1;
+        const n = byId[nodeId];
+        if (!n) return null;
+        const ct = String(n.type || "");
+        const wv = Array.isArray(n.widgets_values) ? n.widgets_values : [];
+        for (const v of wv) {
+            if (typeof v === "boolean") return v;
+            if (typeof v === "number" && (v === 0 || v === 1)) return !!v;
+            if (typeof v === "string" && /^(true|false|1|0)$/i.test(v.trim())) return /^(true|1)$/i.test(v.trim());
+        }
+        if (/^GetNode$/i.test(ct)) {
+            const nm = String(wv[0] || "");
+            for (const s of (setByName[nm] || [])) {
+                const lk = inputLinkOf(s, ["value", "boolean", "bool", "conditioning", "text", "string"]);
+                const r = lk ? boolOf(linkSrc[lk].src, seen) : null;
+                if (r !== null) return r;
+            }
+        }
+        const lk = inputLinkOf(n, ["value", "boolean", "bool", "switch"]);
+        if (lk) return boolOf(linkSrc[lk].src, seen);
+        return null;
+    };
+    const depthGuard = (seen) => Object.keys(seen).length > 64;
     const textOf = (nodeId, seen, depth) => {
         if (!nodeId || seen[nodeId] || depth > 16) return null;
         seen[nodeId] = 1;
         const n = byId[nodeId];
         if (!n) return null;
         const ct = String(n.type || "");
+        const wv = Array.isArray(n.widgets_values) ? n.widgets_values : [];
         if (/^GetNode$/i.test(ct)) {
             const nm = String((Array.isArray(n.widgets_values) && n.widgets_values[0]) || "");
             for (const s of (setByName[nm] || [])) {
-                const lk = inputLinkOf(s, ["conditioning", "text", "string", "positive", "prompt", "clip"]);
+                const lk = inputLinkOf(s, ["conditioning", "text", "string", "positive", "prompt", "clip", "source"]);
                 const t = lk ? textOf(linkSrc[lk].src, seen, depth + 1) : null;
                 if (t && t.trim()) return t;
             }
             return null;
         }
         if (/ConditioningZeroOut/i.test(ct)) return null;   // 置零：负向就是空，别拿正向冒充
-        // 文本类输入有连线就追上游（CLIPTextEncode.text、WeiLin 的 positive 等）
-        const lk = inputLinkOf(n, ["text", "prompt", "positive", "string"]);
+        // ComfySwitchNode：按 switch 连到的 PrimitiveBoolean / 控件值选分支
+        if (/^ComfySwitchNode$/i.test(ct)) {
+            const swLk = inputLinkOf(n, ["switch"]);
+            let cond = swLk ? boolOf(linkSrc[swLk].src, {}) : null;
+            if (cond === null && wv.length && typeof wv[0] === "boolean") cond = wv[0];
+            if (cond !== null) {
+                const lk = inputLinkOf(n, [cond ? "on_true" : "on_false"]);
+                const t = lk ? textOf(linkSrc[lk].src, seen, depth + 1) : null;
+                if (t && t.trim()) return t;
+            }
+            return null;
+        }
+        // StringConcatenate：递归拼接；同时过滤 LLM 系统提示词，只保留用户正文
+        if (/^StringConcatenate$/i.test(ct)) {
+            const lkA = inputLinkOf(n, ["string_a"]);
+            const lkB = inputLinkOf(n, ["string_b"]);
+            const a = lkA ? textOf(linkSrc[lkA].src, seen, depth + 1)
+                : (typeof wv[0] === "string" ? wv[0] : null);
+            const b = lkB ? textOf(linkSrc[lkB].src, seen, depth + 1)
+                : (typeof wv[1] === "string" ? wv[1] : null);
+            const d = typeof wv[2] === "string" ? wv[2] : "";
+            return _mplConcatFilteredText([a, b], d);
+        }
+        // 文本类输入有连线就追上游（CLIPTextEncode.text、WeiLin 的 positive、PreviewAny.source 等）
+        const lk = inputLinkOf(n, ["text", "prompt", "positive", "string", "source"]);
         if (lk) {
             const t = textOf(linkSrc[lk].src, seen, depth + 1);
             if (t && t.trim()) return t;
@@ -8263,6 +8457,12 @@ function mplMetaFromWorkflow(wfText) {
                 if (!l) return;
                 const srcNode = byId[String(l[1])];
                 if (!srcNode) return;
+                // 若文本输入已改成连线（widget 只是失效的旧缓存），不要直接采信 widgets_values[0]，
+                // 交给下面 mplPromptsFromWorkflowGraph 按连线取真实正文。
+                const srcHasLinkedText = (Array.isArray(srcNode.inputs) ? srcNode.inputs : []).some(it => it
+                    && it.link !== null && it.link !== undefined && it.link !== ""
+                    && /^(text|prompt|positive|string|source)/i.test(String(it.name || "")));
+                if (srcHasLinkedText) return;
                 const t = (Array.isArray(srcNode.widgets_values) && typeof srcNode.widgets_values[0] === "string") ? srcNode.widgets_values[0] : null;
                 if (t) { prompts = prompts || { positive: "", negative: "" }; prompts[nm] = t; }
             });
@@ -9357,12 +9557,11 @@ function mplClearLoraPreview() {
 // ---------------------------------------------------------------------------
 // i18n helpers
 // ---------------------------------------------------------------------------
-// 语言判定：默认跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language。
-// 可在「其他设置 → 界面语言」中手动切换，底层用 localStorage MPL_LANG = "zh"/"en" 覆盖；取不到设置时默认英文。
+// 语言判定：只跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language，也不使用本地语言覆盖项；取不到设置时默认英文。
 function mplGetCurrentLanguage() {
     try {
-        const override = localStorage.getItem("MPL_LANG");
-        if (override === "zh" || override === "en") return override;
+        localStorage.removeItem("MPL_LANG");
+        localStorage.removeItem("SG_LANG");
     } catch (e) { /* ignore */ }
     try {
         let locale = "";
@@ -9394,7 +9593,7 @@ function mplT(text) {
 // ===== 节点本体中英文同步（标题 / 输入输出端口 / widget 标签 / tooltip / 节点面板） =====
 // 「其他设置 → 界面语言」不仅切换插件弹窗，也同步切换本插件所有节点界面；
 // 默认（未手动覆盖 MPL_LANG）仍然跟随 ComfyUI 自身语言设置。
-const MPL_LOCALIZED_NODE_TYPES = ["MAPowerLoraLoader", "MALLMStyleFilter"];
+const MPL_LOCALIZED_NODE_TYPES = ["MAPowerLoraLoader", "MALLMStyleFilter", "SuperGalleryNode"];
 const MPL_NODE_LOCALE_DEFS = { zh: {}, en: {} };
 let mplNodeDefsLoadPromise = null;
 
@@ -11552,7 +11751,7 @@ app.registerExtension({
             function chooseBranch(group) {
                 if(activeBranch){
                     activeBranch.text=ta.value;
-                    activeBranch.enabled=parsed.map(x=>x.enabled);
+                    activeBranch.importRows=parsed;
                 }
                 activeBranch=group;
                 for(const [btn,entry]of branchButtons){
@@ -11568,8 +11767,7 @@ app.registerExtension({
                 }
                 _mplStringImportFams=group.family?new Set([group.family]):null;
                 ta.value=group.text;
-                parseAndRender();
-                if(group.enabled){parsed.forEach((x,i)=>{if(i<group.enabled.length)x.enabled=group.enabled[i]});render();}
+                parseAndRender(group.importRows);
                 dropStatus.textContent=group.label+" · "+parsed.length+" LoRA";
             }
             const showBranchTabs=(groups)=>{
@@ -11878,20 +12076,20 @@ app.registerExtension({
                         if (missingNow().length || baseMissingNow().length) void ensureMissingResults();
                     }, 150);
                 };
-                const parseAndRender = () => {
-                    parsed = mplParseLoraString(ta.value, undefined, _mplStringImportFams);
+                const parseAndRender = (previousRows, keepWeights = true) => {
+                    parsed = mplParseLoraString(ta.value, undefined, _mplStringImportFams, activeBranch?.slotText === ta.value, previousRows, keepWeights);
                     render();
                     schedulePrefetch();
                 };
-                // 重扫后重算「本机/缺失」但保留用户勾选状态
                 const reparseKeepEnabled = () => {
-                    const prevEnabled = new Map(parsed.map(x => [x.name, x.enabled]));
-                    parsed = mplParseLoraString(ta.value, undefined, _mplStringImportFams);
-                    parsed.forEach(x => { if (prevEnabled.has(x.name)) x.enabled = prevEnabled.get(x.name); });
+                    parsed = mplParseLoraString(ta.value, undefined, _mplStringImportFams, activeBranch?.slotText === ta.value, parsed);
                     render();
                 };
-                // 手动改文本时不再沿用上一次导入文件推断出的底座家族
-                ta.addEventListener("input", () => { _mplStringImportFams = null; parseAndRender(); });
+                // Hand-edited text uses normal deduplication and its own weights.
+                ta.addEventListener("input", () => {
+                    _mplStringImportFams = null;
+                    parseAndRender(activeBranch?.slotText != null ? parsed : null, false);
+                });
                 parseAndRender();
                 // 打开面板先用已有名单渲染（不卡界面），随后实扫一遍本机：
                 // 刚下载/移动进 loras 目录的模型不会一直挂在「缺失」里
@@ -11945,7 +12143,7 @@ app.registerExtension({
                                 changed += hits.length;
                             }
                         });
-                        if (changed) { ta.value = text; parseAndRender(); }
+                        if (changed) { ta.value = text; parseAndRender(parsed); }
                         return changed;
                     };
                     // 底模缺失排在最上面（只展示，不加入节点），LoRA 条目保持原顺序跟在后面
@@ -12647,9 +12845,17 @@ app.registerExtension({
                     const resolved=groups.length?[]:resolveGroup(merged,importFams);
                 for(const group of groups){
                     const fams=group.family?new Set([group.family]):new Set();
-                    group.text=mplFormatLoraString(resolveGroup(mplMergeLoraEntries(group.loras),fams));
+                    mplSetGroupText(group, fams, resolveGroup);
                 }
                 showBranchTabs(groups);
+                if(list.length>1){
+                    const hint=document.createElement("span");
+                    hint.style.color="#f0c780";
+                    hint.textContent=mplGetCurrentLanguage()==="en"
+                        ? "Multiple files: matching entries are merged across images and branches. Drop one file at a time to reproduce its stack and weights."
+                        : "多文件汇总会跨图片和分支合并同名项。要复现单图的槽位和权重，请一次只拖入一个文件。";
+                    branchBar.style.display="flex";branchBar.appendChild(hint);
+                }
                 if(!groups.length)ta.value = mplFormatLoraString(resolved);
                     if (nameInput.dataset.mplAuto !== "0" && list.length === 1) {
                         nameInput.value = String(list[0].name || "").replace(/\.[^.]+$/, "") || mplT("LORA串");
@@ -14102,6 +14308,7 @@ app.registerExtension({
                     }
                     this._stackWidget.value = JSON.stringify(stack);
                 }
+                mplWarnOverlappingRows(this);
                 
                 // 更新 SDNQ 模式 widget
                 if (!this._sdnqModeWidget) {
@@ -14746,6 +14953,7 @@ app.registerExtension({
                 el.style.color = st.color;
                 el.title = st.title;
                 target.classList.toggle("mpl-bar-detached", !!st.detached);
+                mplWarnOverlappingRows(this, target);
 
                 let jump = target.querySelector(".mpl-ms-jump");
                 if (st.detached && st.activePeer) {
@@ -20806,37 +21014,60 @@ app.registerExtension({
                     let _renderToken = 0;
                     // 刷新（爬取/重新扫描）时记住滚动位置，用户一滚动就放弃恢复
                     let _pendingScrollTop = null;
-                    let _cardLoader = null;   // 下一批卡片的构造函数，滚到底时调用
-                    const appendCardsChunked = (taskList, batch = 30) => {
+                    let _cardLoader = null;   // 保留变量兼容旧滚动监听（虚拟化后恒为 null）
+                    // 虚拟滚动：滚动区里只保留视口附近（上下各 360px）的卡片 DOM，
+                    // 其余位置是等高的空占位格；滚回来再按需重建卡片。
+                    // 目录里有几百上千个 LoRA 时，不再把全部卡片和图片元素都留在页面里。
+                    let _vObserver = null;
+                    let _vSlots = [];
+                    const fillVirtualSlot = (slot, token) => {
+                        if (token !== _renderToken || !slot.isConnected || slot.__mplFilled) return;
+                        const build = slot.__mplBuild;
+                        if (!build) return;
+                        slot.__mplFilled = true;
+                        const card = build();
+                        if (card) slot.appendChild(card);
+                        else slot.__mplFilled = false;
+                    };
+                    const clearVirtualSlot = (slot) => {
+                        if (!slot.__mplFilled) return;
+                        slot.__mplFilled = false;
+                        slot.replaceChildren();
+                    };
+                    const appendCardsChunked = (taskList) => {
                         const token = ++_renderToken;
-                        let idx = 0;
-                        const runBatch = () => {
-                            if (token !== _renderToken) return; // 已被新的渲染取代
-                            const end = Math.min(idx + batch, taskList.length);
-                            const frag = document.createDocumentFragment();
-                            for (; idx < end; idx++) {
-                                const card = taskList[idx]();
-                                if (card) frag.appendChild(card);
+                        if (_vObserver) { _vObserver.disconnect(); _vObserver = null; }
+                        _vSlots = [];
+                        const frag = document.createDocumentFragment();
+                        for (let i = 0; i < taskList.length; i++) {
+                            const slot = document.createElement("div");
+                            slot.className = "mpl-vslot";
+                            slot.style.cssText = "position:relative;width:100%;height:100%;min-height:150px;min-width:0;border-radius:9px;";
+                            slot.__mplBuild = taskList[i];
+                            slot.__mplFilled = false;
+                            _vSlots.push(slot);
+                            frag.appendChild(slot);
+                        }
+                        content.appendChild(frag);
+                        if (_pendingScrollTop != null) {
+                            content.scrollTop = _pendingScrollTop;
+                            _pendingScrollTop = null;
+                        }
+                        // 首屏先同步填前两行，避免等 IntersectionObserver 回调那一帧出现空白
+                        for (let i = 0; i < Math.min(_vSlots.length, 24); i++) {
+                            fillVirtualSlot(_vSlots[i], token);
+                        }
+                        _vObserver = new IntersectionObserver((entries) => {
+                            for (const entry of entries) {
+                                const slot = entry.target;
+                                if (entry.isIntersecting) fillVirtualSlot(slot, token);
+                                else clearVirtualSlot(slot);
                             }
-                            content.appendChild(frag);
-                            mplFlushThumbQueue(); // 这一批一落地就整批发一次请求，不等逐张 <img src>
-                            if (_pendingScrollTop != null) {
-                                content.scrollTop = _pendingScrollTop;
-                                // 还没建够高，达不到原来位置：接着补到位，别让用户看到跳回顶部
-                                if (content.scrollTop < _pendingScrollTop - 1 && idx < taskList.length) {
-                                    setTimeout(runBatch, 0);
-                                    return;
-                                }
-                            }
-                            if (idx < taskList.length) {
-                                _cardLoader = runBatch;
-                            } else {
-                                _cardLoader = null;
-                                _pendingScrollTop = null;
-                                prefetchRestThumbs();
-                            }
-                        };
-                        runBatch();
+                        }, { root: content, rootMargin: "360px 0px" });
+                        for (const slot of _vSlots) _vObserver.observe(slot);
+                        _cardLoader = null;
+                        _pendingScrollTop = null;
+                        prefetchRestThumbs();
                     };
 
                     // 首屏出图结束后，延迟一点把「本目录还没加载的缩略图」整批拉回内存。
@@ -20926,6 +21157,8 @@ app.registerExtension({
                     const renderContent = (preserveScroll = false) => {
                         _renderToken++; // 使旧的批次渲染失效
                         _cardLoader = null; // 旧目录还没建完的批次一起作废
+                        if (_vObserver) { _vObserver.disconnect(); _vObserver = null; }
+                        _vSlots = [];
                         clearTimeout(_prefetchTimer); // 旧目录的后台补图别再跑了
                         _pendingScrollTop = preserveScroll ? content.scrollTop : null;
                         if (preserveScroll) {
@@ -22913,7 +23146,8 @@ function mplAddRepoTitleButton(node) {
     if (!node || typeof node.addTitleButton !== "function") return;
     try {
         const buttons = Array.isArray(node.title_buttons) ? node.title_buttons : [];
-        if (buttons.some((b) => b && b.name === "mpl_github")) return;
+        // SuperGallery 皮肤也会给画廊节点加 GitHub 按钮，任一已存在就不重复添加
+        if (buttons.some((b) => b && (b.name === "mpl_github" || b.name === "sg_github"))) return;
         const btn = node.addTitleButton({
             name: "mpl_github",
             text: String.fromCodePoint(0xe9b5), // PrimeIcons pi-github

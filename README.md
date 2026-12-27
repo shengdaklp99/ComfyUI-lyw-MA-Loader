@@ -1,6 +1,6 @@
 # ComfyUI-lyw-MA-Loader
 
-ComfyUI 的独立可视化 LoRA 加载器：把 LoRA 编成群组、管理预设与收藏、抓取 Civitai 预览图与触发词，并可选与 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 互通。
+ComfyUI 的独立可视化 LoRA 加载器：把 LoRA 编成群组、管理预设与收藏、抓取 Civitai 预览图与触发词，并内置 Danbooru / Gelbooru / Civitai / P站 多站源画廊节点，可选与 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) 互通。
 
 English: [README.en.md](README.en.md)
 
@@ -9,6 +9,14 @@ English: [README.en.md](README.en.md)
 📺 **中文视频教学（B 站）**：[教学 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [教学 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/) · [教学 3](https://www.bilibili.com/video/BV1S4kXzXE5R/)
 
 ## 更新介绍
+
+### 1.0.35
+
+- **多站源画廊节点**：内置 `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)`，支持 Danbooru、Gelbooru、Civitai、P站搜索、排序、时间范围、分级与工作流筛选、收藏夹、历史记录和分页浏览；C 站 API Key 与 MA 加载器共用
+- **画廊提示词**：C 站 / P 站带工作流的卡片自动从 ComfyUI 工作流提取正向提示词，右键详情可查看并复制；P 站支持「仅看提示词 / 不过滤提示词」过滤，默认仅看提示词
+- **画廊浏览体验**：分级统一为「全部 / 安全 / 限制」；NSFW 模糊使用不保留原图细节的低开销双色渐变；筛选条件随节点保存
+- **统一语言设置**：画廊、MA 加载器和风格词过滤都跟随 ComfyUI 的界面语言，也可在「其他设置 → 界面语言」中切换中文 / English
+- MA-Loader 提示词解析同步改进：过滤 LLM 系统指令，支持 Switch / PreviewAny / StringConcatenate 分支；合并协作者补丁（保留槽位、家族匹配、重复提示等）
 
 ### 1.0.34
 
@@ -20,14 +28,14 @@ English: [README.en.md](README.en.md)
 
 - 修复从图片生成参数（A1111 / Civitai 文本）识别底模时漏掉 `Steps: … Model: xxx` 同行写法的问题：现在也能从逗号分隔的 `Model / Checkpoint / Base Model` 字段中正确提取底模名，后面的 `Seed` 等字段不会混入
 
+<details>
+<summary>更早的版本（1.0.3 – 1.0.32）</summary>
+
 ### 1.0.32
 
 - 「LORA 串导入」支持解析图片/工作流里的**底模（Checkpoint / UNet）**并显示本机是否已有；只有底模、没有 LoRA 的工作流或图片也能导入，底模只展示、不加入节点
 - 缺失查找升级为「模型缺失查找」：同时查找缺失的 LoRA 与底模，按 LoRA / 底模分组展示候选（底模用橙色标识，本机匹配只展示、不替换文本）
 - 缺失查找弹窗改为标题和底部按钮固定、中间候选列表单独滚动，关闭按钮不用滚到底才能看到
-
-<details>
-<summary>更早的版本（1.0.3 – 1.0.31）</summary>
 
 ### 1.0.31
 
@@ -359,7 +367,7 @@ Civitai API Key 可以在「其他设置」或 MA 节点内的「设置 → Civi
 
 ### 语言
 
-节点标题、端口与弹窗跟随 ComfyUI 的语言设置（Settings → ComfyUI Locale）：中文显示中文，其余显示英文。也可以在「其他设置 → 界面语言」里手动切换为 跟随 ComfyUI / 中文 / English；测试时还可在浏览器控制台执行 `localStorage.setItem("MPL_LANG", "en")`（或 `"zh"`）强制切换。
+节点标题、端口、弹窗与画廊界面都跟随 ComfyUI 的语言设置（Settings → ComfyUI Locale）：中文显示中文，其余显示英文。也可以在「其他设置 → 界面语言」中切换中文 / English，该入口会直接同步修改 ComfyUI 的 `Comfy.Locale`；不再使用旧的本地语言覆盖项。
 
 ### 性能说明
 
@@ -382,6 +390,15 @@ Civitai API Key 可以在「其他设置」或 MA 节点内的「设置 → Civi
 选中项统一是 2px 绿边。三种视图共用同一套缩略图缓存与预解码，打开菜单时首屏封面基本已经就位；只有基础模型（Checkpoint / UNet）和 LoRA 能切换视图，CLIP、VAE、ControlNet、放大模型等固定文本。
 
 <img src="docs/view-thumb.png" width="330" alt="缩略图模式"> <img src="docs/view-text.png" width="330" alt="文本模式">
+
+### 画廊节点（Danbooru / Gelbooru / Civitai / P站）
+
+原 Super-Gallery 的画廊节点已合并进本插件，节点名为 `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)`；旧的独立 C 站节点不再暴露，MA 加载器与风格词过滤节点保持不变。
+
+- 支持 Danbooru、Gelbooru、Civitai、P站 四个站源；C 站 API Key 与 MA 加载器共用同一份
+- 分级统一为「全部 / 安全 / 限制」；P 站支持提示词过滤，默认「仅看提示词」；C 站、P 站带工作流的卡片会从工作流提取正向提示词
+- 右键详情可查看提示词、复制标签与复制提示词；支持工作流筛选、搜索、排序、时间范围、收藏夹、历史与分页
+- NSFW 模糊使用低开销的双色渐变，完全舍弃原图细节；筛选条件会保存在节点状态中
 
 ## 安装
 

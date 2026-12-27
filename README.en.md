@@ -1,6 +1,6 @@
 # ComfyUI-lyw-MA-Loader
 
-A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups, manage presets and favorites, fetch Civitai previews and trigger words, and optionally stay in sync with [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager).
+A standalone, visual LoRA loader node for ComfyUI — organize LoRAs into groups, manage presets and favorites, fetch Civitai previews and trigger words, and browse a built-in multi-site gallery node (Danbooru / Gelbooru / Civitai / Pixiv), with optional sync to [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager).
 
 中文说明：[README.md](README.md)
 
@@ -9,6 +9,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 📺 **Video tutorials (Bilibili, Chinese)**: [Tutorial 1](https://www.bilibili.com/video/BV1jN1vzdEy5/) · [Tutorial 2](https://www.bilibili.com/video/BV1Cmkez4Ekj/) · [Tutorial 3](https://www.bilibili.com/video/BV1S4kXzXE5R/)
 
 ## Changelog
+
+### 1.0.35
+
+- **Multi-site gallery node**: built-in `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)` with search, sorting, time range, rating and workflow filters, favorites, history and pagination across Danbooru, Gelbooru, Civitai and Pixiv; the Civitai API key is shared with the MA loader
+- **Gallery prompts**: workflow cards on Civitai / Pixiv automatically extract their positive prompt from the ComfyUI workflow, viewable and copyable from right-click details; Pixiv offers a Prompt only / No prompt filter (Prompt only by default)
+- **Gallery browsing**: ratings are unified as All / Safe / Restricted; NSFW blur uses a low-cost two-color gradient that keeps no original image details; filters are saved with the node
+- **Unified language setting**: the gallery, MA loader and Style Filter follow ComfyUI's interface language, and can also be switched between Chinese / English under Other settings → Interface language
+- MA-Loader prompt parsing now filters LLM instruction text and supports Switch / PreviewAny / StringConcatenate branches; collaborator patches merged (slot preservation, family matching, duplicate prompts, etc.)
 
 ### 1.0.34
 
@@ -20,14 +28,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - Fixed base-model detection from image generation metadata (A1111 / Civitai text) missing the inline `Steps: … Model: xxx` form: it now correctly extracts the model name from comma-separated `Model / Checkpoint / Base Model` fields without pulling in the following `Seed` or other fields
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.32)</summary>
+
 ### 1.0.32
 
 - LoRA string import now parses **base models (Checkpoint / UNet)** from images and workflows and shows whether each is available locally; base-model-only workflows or images (no LoRA) can now be imported, with base models shown for reference only and never added to the node
 - Missing lookup is now **Find Missing Models**: searches for missing LoRAs and base models together, grouping candidates by LoRA / base model (base models shown in orange; local matches are display-only and do not replace text)
 - The missing-model dialog now keeps its header and footer buttons fixed while only the candidate list scrolls, so the Close button is always visible
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.31)</summary>
 
 ### 1.0.31
 
@@ -360,7 +368,7 @@ The chosen mode is stored with the workflow.
 
 ### Language
 
-Node title, ports and dialogs follow ComfyUI's language setting (Settings → ComfyUI Locale): Chinese shows Chinese, everything else shows English. You can also switch manually under **Other settings → Interface language** (Follow ComfyUI / Chinese / English), or force a language for testing with `localStorage.setItem("MPL_LANG", "en")` (or `"zh"`) in the browser console.
+Node title, ports, dialogs and the gallery UI all follow ComfyUI's language setting (Settings → ComfyUI Locale): Chinese shows Chinese, everything else shows English. You can also switch under **Other settings → Interface language** between Chinese / English; that entry updates ComfyUI's `Comfy.Locale` directly. Legacy local language overrides are no longer used.
 
 ### Performance notes
 
@@ -383,6 +391,15 @@ Clicking a model widget opens a list window with folder tabs, a search box, sort
 The selected entry has a uniform 2px green border. All three views share the same thumbnail cache and idle pre-decoding, so first-screen covers are usually ready the moment the menu opens. Only base-model (Checkpoint / UNet) and LoRA lists can switch views; CLIP, VAE, ControlNet, upscale and the rest stay in text view.
 
 <img src="docs/view-thumb.png" width="330" alt="Thumbnail view"> <img src="docs/view-text.png" width="330" alt="Text view">
+
+### Gallery node (Danbooru / Gelbooru / Civitai / Pixiv)
+
+The gallery node from Super-Gallery is now merged into this plugin as `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)`; the standalone Civitai nodes are no longer exposed, while the MA loader and Style Filter nodes stay unchanged.
+
+- Four sources: Danbooru, Gelbooru, Civitai and Pixiv; the Civitai API key is shared with the MA loader
+- Ratings are unified as **All / Safe / Restricted**; Pixiv has a prompt filter that defaults to **Prompt only**; workflow cards on Civitai and Pixiv extract their positive prompt from the workflow
+- Right-click details can show the prompt, copy tags and copy the prompt; supports workflow filtering, search, sorting, time range, favorites, history and pagination
+- NSFW blur uses a low-cost two-color gradient that discards original image details; filters are saved in node state
 
 ## Installation
 
