@@ -48,6 +48,8 @@
 
 ## 1.0.35（已发布）：新增多站源画廊节点、提示词增强与界面统一
 
+> 提交 `2d0bda5`，已发布到 Comfy Registry。
+
 ### 新增
 - 新增多站源画廊节点 `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)`（代码位于 `gallery/`、`web/gallery/`）：
   - 内置 Danbooru、Gelbooru、Civitai、P站四个站源，支持搜索、排序、时间范围、分级筛选、工作流筛选、收藏夹、历史记录与分页浏览
