@@ -28,6 +28,239 @@ loggerClient.setConsoleOutput(true);
 const galleryQueuePreparers = new Map();
 let galleryQueueChain = Promise.resolve();
 
+/* P站提示词格式转换（由 P站面板「格式」下拉控制）：
+   - anima：NAI / 光辉 / 小马 → Anima（画师 `@name`，权重 `(tag:weight)`）
+   - illustrious：NAI / Anima / 小马 → 光辉（画师 `artist:name`，权重 `(tag:weight)`）
+   - no_artist：去掉画师标签，其余标签统一标准化输出
+   统一处理 NAI `0.8::tag::`、ComfyUI/Anima `(tag:0.8)`、`artist:name`、`@name`、
+   下划线转空格（保留 score_*）、括号转义、一个权重块内逗号分隔的多个标签。 */
+const sgPixivConvertPrompt = (raw, mode = "anima") => {
+    const src = String(raw == null ? "" : raw).trim();
+    if (!src) return "";
+    const target = (mode === "illustrious" || mode === "no_artist") ? mode : "anima";
+
+    const splitTopCommas = (text) => {
+        const out = [];
+        let buf = "";
+        let depth = 0;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (ch === "\\") { buf += ch; if (i + 1 < text.length) buf += text[++i]; continue; }
+            if (ch === "(") depth++;
+            else if (ch === ")") depth = Math.max(0, depth - 1);
+            if (ch === "," && depth === 0) { out.push(buf); buf = ""; continue; }
+            buf += ch;
+        }
+        out.push(buf);
+        return out.map(s => s.trim()).filter(Boolean);
+    };
+    const isWholeGroup = (text) => {
+        if (!text.startsWith("(") || !text.endsWith(")")) return false;
+        let depth = 0;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (ch === "\\") { i++; continue; }
+            if (ch === "(") depth++;
+            else if (ch === ")") {
+                depth--;
+                if (depth < 0) return false;
+                if (depth === 0 && i < text.length - 1) return false;
+            }
+        }
+        return depth === 0;
+    };
+    /* 顶层扫描：把 `0.8::...::` 权重块展开成带权重的 token，其余按顶层逗号切段 */
+    const segments = [];
+    {
+        let buf = "";
+        let depth = 0;
+        let i = 0;
+        const pushBuf = () => { if (buf.trim()) segments.push({ text: buf }); buf = ""; };
+        while (i < src.length) {
+            if (depth === 0) {
+                const m = /^(-?(?:\d+(?:\.\d+)?|\.\d+))\s*::/.exec(src.slice(i));
+                if (m) {
+                    const innerStart = i + m[0].length;
+                    const close = src.indexOf("::", innerStart);
+                    if (close !== -1) {
+                        pushBuf();
+                        for (const t of splitTopCommas(src.slice(innerStart, close))) {
+                            segments.push({ token: t, weight: m[1], weighted: true });
+                        }
+                        i = close + 2;
+                        continue;
+                    }
+                }
+                /* NAI 也有不带数字权重的 `::文本::` 块（默认权重 1），同样剥掉 `::` 拆成普通标签 */
+                if (src.startsWith("::", i)) {
+                    const innerStart = i + 2;
+                    const close = src.indexOf("::", innerStart);
+                    if (close !== -1) {
+                        pushBuf();
+                        for (const t of splitTopCommas(src.slice(innerStart, close))) {
+                            segments.push({ token: t, weight: null, weighted: false });
+                        }
+                        i = close + 2;
+                        continue;
+                    }
+                }
+            }
+            const ch = src[i];
+            if (ch === "\\") { buf += ch; if (i + 1 < src.length) buf += src[++i]; i++; continue; }
+            if (ch === "(") depth++;
+            else if (ch === ")") depth = Math.max(0, depth - 1);
+            if (ch === "," && depth === 0) { pushBuf(); i++; continue; }
+            buf += ch;
+            i++;
+        }
+        pushBuf();
+    }
+
+    const combineWeight = (a, b) => {
+        if (a == null && b == null) return null;
+        const av = a == null ? 1 : Number(a);
+        const bv = b == null ? 1 : Number(b);
+        if (!Number.isFinite(av) || !Number.isFinite(bv)) return b != null ? b : a;
+        return av * bv;
+    };
+    const expandSegment = (seg, inheritedWeight = null) => {
+        if (seg.token != null) {
+            return [{ token: seg.token, weight: combineWeight(inheritedWeight, seg.weight) }];
+        }
+        let text = String(seg.text || "").trim();
+        let weight = inheritedWeight;
+        if (!text) return [];
+        while (isWholeGroup(text)) {
+            let inner = text.slice(1, -1).trim();
+            let groupWeight = null;
+            const m = /^(.*):\s*(-?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(inner);
+            if (m) { inner = m[1].trim(); groupWeight = m[2]; }
+            else groupWeight = 1.1; // A1111/ComfyUI 裸括号默认 ×1.1
+            weight = combineWeight(weight, groupWeight);
+            text = inner;
+            if (!text) return [];
+        }
+        const parts = splitTopCommas(text);
+        if (parts.length > 1) return parts.flatMap(p => expandSegment({ text: p }, weight));
+        return [{ token: text, weight }];
+    };
+
+    const entries = [];
+    for (const seg of segments) {
+        for (const item of expandSegment(seg, null)) {
+            let token = String(item.token || "").trim();
+            if (!token) continue;
+            let isArtist = false;
+            if (/^artist\s*:/i.test(token)) {
+                isArtist = true;
+                token = token.replace(/^artist\s*:\s*/i, "");
+            } else if (token.startsWith("@")) {
+                isArtist = true;
+                token = token.slice(1).trim();
+            }
+            if (!token) continue;
+            entries.push({
+                token,
+                isArtist,
+                weight: item.weight,
+                naiWeighted: seg.token != null && seg.weight != null,
+            });
+        }
+    }
+    /* NAI 画师串里常有不写 `artist:` 的裸画师（0.2::ratatatat74::、0.8::mx2j::）。
+       识别为「连续带数字权重的 NAI 权重块」：其中只要有显式 artist: / @，同一串里
+       无空格、权重 <= 1 的裸标签也按画师处理（转为 @画师 / artist:画师，或无画师时删除）。 */
+    {
+        let i = 0;
+        while (i < entries.length) {
+            if (!entries[i].naiWeighted) { i++; continue; }
+            let j = i;
+            while (j < entries.length && entries[j].naiWeighted) j++;
+            const run = entries.slice(i, j);
+            if (run.some(x => x.isArtist)) {
+                for (const x of run) {
+                    if (x.isArtist) continue;
+                    const w = x.weight == null ? 1 : Number(x.weight);
+                    if (!/\s/.test(x.token) && (!Number.isFinite(w) || w <= 1.05)) x.isArtist = true;
+                }
+            }
+            i = j;
+        }
+    }
+
+    const out = [];
+    for (const item of entries) {
+        if (target === "no_artist" && item.isArtist) continue;
+        let token = item.token;
+        // 统一去转义再转义，避免重复反斜杠
+        let name = token.replace(/\\([()])/g, "$1");
+        if (!/^score_\d+(?:_up)?$/i.test(name) && !/^[\^@_\-.;:]+$/.test(name)) {
+            name = name.replace(/_/g, " ");
+        }
+        name = name.replace(/\s+/g, " ").trim();
+        if (!name) continue;
+        name = name.replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+        let tag = name;
+        if (item.isArtist) {
+            tag = target === "illustrious" ? `artist:${name}` : `@${name}`;
+        }
+        const wRaw = item.weight == null ? null : String(item.weight).trim();
+        const wNum = wRaw == null ? 1 : Number(wRaw);
+        if (wRaw != null && Number.isFinite(wNum) && Math.abs(wNum - 1) < 1e-6) {
+            out.push(tag);
+        } else if (wRaw != null) {
+            const wText = Number.isFinite(wNum) ? String(Number(wNum.toFixed(3))) : wRaw;
+            out.push(`(${tag}:${wText})`);
+        } else {
+            out.push(tag);
+        }
+    }
+    return out.join(", ");
+};
+
+/* 面板「格式」下拉公共选项（P站 / D站 / G站共用） */
+const sgPromptFormatOptions = [
+    ["anima", "转为 Anima 格式"],
+    ["illustrious", "转为光辉格式"],
+    ["no_artist", "无画师"],
+];
+const sgPromptFormatTitle = "格式：转为 Anima 格式（NAI/光辉/小马 → Anima）；转为光辉格式（NAI/Anima/小马 → 光辉）；无画师（去除提示词里的画师）";
+
+/* D站 / G站提示词格式转换：D/G 的提示词来自 Danbooru/Gelbooru 标签串（下划线分词、画师在 artist 分类里），
+   没有 NAI 权重块，也没有 Anima 图片；这里把画师分类标签按目标格式标记并统一转成模型可读的标签串：
+   - anima：画师 → `@name`，其余标签下划线转空格、括号转义
+   - illustrious：画师 → `artist:name`，其余同上
+   - no_artist：去掉画师标签，其余同上 */
+const sgDgConvertPrompt = (entries, mode = "anima") => {
+    const target = (mode === "illustrious" || mode === "no_artist") ? mode : "anima";
+    const list = Array.isArray(entries)
+        ? entries
+        : String(entries == null ? "" : entries).split(",").map(token => ({ token }));
+    const out = [];
+    for (const ent of list) {
+        let token = String((ent && (ent.token ?? ent.text)) || "").trim();
+        if (!token) continue;
+        let isArtist = Boolean(ent && ent.isArtist);
+        if (/^artist\s*:/i.test(token)) {
+            isArtist = true;
+            token = token.replace(/^artist\s*:\s*/i, "");
+        } else if (token.startsWith("@")) {
+            isArtist = true;
+            token = token.slice(1).trim();
+        }
+        if (!token) continue;
+        if (target === "no_artist" && isArtist) continue;
+        let name = token.replace(/\\([()])/g, "$1");
+        name = name.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+        if (!name) continue;
+        name = name.replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+        let tag = name;
+        if (isArtist) tag = target === "illustrious" ? `artist:${name}` : `@${name}`;
+        out.push(tag);
+    }
+    return out.join(", ");
+};
+
 /* 把 C站图片 meta 里的两份资源清单合并成完整清单（对齐 C站网页「Resources used」的 5 个模型）：
    - meta.civitaiResources：带 modelVersionId 和 weight，但经常只列了部分模型
      （实测某图网页显示 5 个模型，civitaiResources 里只有 3 个 LoRA，少了底模和另一个 LoRA）
@@ -681,6 +914,10 @@ app.registerExtension({
 
                 /* 收藏夹模式下「排序 / 时间 / 分级」是否被锁掉（提前声明，fetch 层要读它） */
                 let favoritesLocked = null;
+                /* P站提示词格式（anima / illustrious / no_artist；每个节点独立，控件初始化/节点状态恢复时同步） */
+                let pixivPromptFormat = "anima";
+                /* D/G 站提示词格式（同一套三选项，但转换走 Danbooru/Gelbooru 标签串适配） */
+                let dgPromptFormat = "anima";
 
                 // 确保widget不可见
                 if (filterWidget) {
@@ -1289,12 +1526,23 @@ app.registerExtension({
                             if (button) { button.disabled = false; button.innerHTML = button.dataset.originalHTML || button.innerHTML; }
                             return { success: false, error: msg };
                         }
-                        const idStr = String(postId);
+                        const idStr = (post && post.source_site === "pixiv" && post.pixiv_id)
+                            ? `px_${post.pixiv_id}`
+                            : String(postId);
                         const added = data.status === "added";
                         if (added) {
                             if (!userFavorites.includes(idStr)) userFavorites.push(idStr);
+                            /* 多图作品平铺出的多张卡片共用作品收藏状态：一起标记已收藏 */
+                            const pages = (post && post.source_site === "pixiv" && post.pixiv_id)
+                                ? posts.filter(pp => pp && pp.source_site === "pixiv" && String(pp.pixiv_id || "") === String(post.pixiv_id))
+                                : [];
+                            for (const pp of pages) pp._favorited = true;
                         } else {
                             userFavorites = userFavorites.filter(x => x !== idStr);
+                            const pages = (post && post.source_site === "pixiv" && post.pixiv_id)
+                                ? posts.filter(pp => pp && pp.source_site === "pixiv" && String(pp.pixiv_id || "") === String(post.pixiv_id))
+                                : [];
+                            for (const pp of pages) pp._favorited = false;
                         }
                         if (post) post._favorited = added;
                         if (button) {
@@ -1899,6 +2147,29 @@ app.registerExtension({
                         createFormattingCheckbox("replaceUnderscores", t('replaceUnderscores')),
                     ])
                 ]);
+                formattingDropdown.style.display = "none"; // 旧「格式」勾选项不再展示，改由下方三选项下拉控制
+
+                /* D/G 站「格式」下拉：与 P站同款三选项，但转换逻辑走 sgDgConvertPrompt 适配 D/G 标签串 */
+                const dgFormatSel = $el("select.dg-format-select.sg-select", { title: sgPromptFormatTitle });
+                sgPromptFormatOptions.forEach(([value, label]) => {
+                    dgFormatSel.appendChild($el("option", { value, textContent: label }));
+                });
+                {
+                    const stDg = readNodeUiState();
+                    const nodeFormat = stDg && stDg.dg ? stDg.dg.promptFormat : undefined;
+                    let initFormat = (nodeFormat !== undefined && nodeFormat !== null)
+                        ? nodeFormat
+                        : (loadFromLocalStorage("dgPromptFormat", "anima") ?? "anima");
+                    if (!sgPromptFormatOptions.some(([v]) => v === initFormat)) initFormat = "anima";
+                    dgPromptFormat = initFormat;
+                    dgFormatSel.value = initFormat;
+                }
+                dgFormatSel.addEventListener("change", () => {
+                    dgPromptFormat = dgFormatSel.value;
+                    saveToLocalStorage("dgPromptFormat", dgPromptFormat);
+                    try { if (typeof snapshotNodeUiState === "function") snapshotNodeUiState(); } catch (e) { /* 忽略 */ }
+                    try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
+                });
 
                 sourceSelect.addEventListener('change', () => {
                     uiSettings.source_site = sourceSelect.value;
@@ -3608,7 +3879,8 @@ app.registerExtension({
                                 closeSettingsDialog();
                                 showToast(t('saveSuccess'), 'success');
 
-                                // 重新过滤当前已加载的帖子
+                                // 重新过滤当前已加载的帖子（先退出 P站合集页，保证封面列表回位）
+                                try { if (pixivCollectionView) closePixivCollectionView(); } catch (e) { /* 忽略 */ }
                                 const filteredPosts = posts.filter(post => !isPostFiltered(post));
                                 imageGrid.innerHTML = "";
                                 filteredPosts.forEach(post => renderPost(post));
@@ -4687,6 +4959,8 @@ app.registerExtension({
                     if (/^[[{]/.test(s)) return true;
                     if (/^\s*<lora:/i.test(s)) return true;
                     if (/\.(?:safetensors|ckpt|pt|pth|bin|gguf|onnx)\b/i.test(s)) return true;
+                    /* 图片文件名（如 ComfyUI 放大工作流留下的 `ComfyUI temp kevjk 00001 .png`）不是提示词 */
+                    if (s.length <= 240 && !/[\r\n]/.test(s) && /[^\s\\/:*?"<>|][^\r\n]*\.(?:png|jpe?g|webp|gif|bmp|tiff?)\s*$/i.test(s)) return true;
                     if (/^(?:https?:\/\/|[A-Za-z]:[\\/]|\/)/.test(s)) return true;
                     return false;
                 }
@@ -5406,31 +5680,50 @@ app.registerExtension({
                 const applyPixivDetailToPost = (post, detail) => {
                     if (!post || !detail) return post;
                     post._pixivDetail = detail;
-                    /* 提示词：优先后端提取好的 detail.prompt；空时前端再从工作流兜底提取
-                       （P站 ComfyUI 作品的 ai_json 是 UI 工作流，正文常在 Subgraph 实例节点里）。 */
-                    let resolvedPixivPrompt = typeof detail.prompt === "string" ? detail.prompt.trim() : "";
-                    if (!resolvedPixivPrompt && Array.isArray(detail.prompts)) {
-                        resolvedPixivPrompt = (detail.prompts.find(x => typeof x === "string" && x.trim()) || "").trim();
+                    const pageIndex = Math.max(0, Number(post._pixivPageIndex) || 0);
+                    const imgs = Array.isArray(detail.images) ? detail.images : [];
+                    const pageImage = imgs[pageIndex] || imgs[0] || null;
+                    /* 提示词：按当前页取 images[pageIndex].prompt（多图作品每页提示词可能不同）；
+                       空时再退回 detail.prompt / prompts / 工作流兜底提取。 */
+                    let resolvedPixivPrompt = "";
+                    const pxPrompt = (v) => {
+                        const s = typeof v === "string" ? v.trim() : "";
+                        if (!s || sgLooksLikePayload(s)) return "";
+                        return s;
+                    };
+                    if (pageImage) resolvedPixivPrompt = pxPrompt(pageImage.prompt);
+                    if (!resolvedPixivPrompt) resolvedPixivPrompt = pxPrompt(detail.prompt);
+                    if (!resolvedPixivPrompt && Array.isArray(detail.prompts) && typeof detail.prompts[pageIndex] === "string") {
+                        resolvedPixivPrompt = pxPrompt(detail.prompts[pageIndex]);
+                    }
+                    if (!resolvedPixivPrompt && pageIndex === 0 && Array.isArray(detail.prompts)) {
+                        resolvedPixivPrompt = pxPrompt(detail.prompts.find(x => typeof x === "string" && x.trim()));
                     }
                     if (!resolvedPixivPrompt && detail.workflow) {
-                        resolvedPixivPrompt = sgPromptFromComfyData(detail.workflow, 0);
+                        resolvedPixivPrompt = pxPrompt(sgPromptFromComfyData(detail.workflow, 0));
+                    }
+                    if (!resolvedPixivPrompt && pageImage && pageImage.is_comfy_workflow && pageImage.ai_json) {
+                        resolvedPixivPrompt = pxPrompt(sgPromptFromComfyData(pageImage.ai_json, 0));
                     }
                     if (!resolvedPixivPrompt && Array.isArray(detail.images)) {
                         const firstComfy = detail.images.find(im => im && im.is_comfy_workflow && im.ai_json);
-                        if (firstComfy) resolvedPixivPrompt = sgPromptFromComfyData(firstComfy.ai_json, 0);
+                        if (firstComfy) resolvedPixivPrompt = pxPrompt(sgPromptFromComfyData(firstComfy.ai_json, 0));
                     }
                     post._pixivPrompt = resolvedPixivPrompt;
-                    if (!post.prompt && resolvedPixivPrompt) post.prompt = resolvedPixivPrompt;
+                    post.prompt = resolvedPixivPrompt || "";
                     post._pixivHydrated = true;
-                    const imgs = Array.isArray(detail.images) ? detail.images : [];
-                    if (imgs.length) {
-                        const first = imgs[0];
-                        if (first.original_url) {
-                            post.file_url = first.original_url;
-                            post.large_file_url = first.original_url;
-                            post.image_url = first.original_url;
+                    if (pageImage) {
+                        if (pageImage.original_url) {
+                            post.file_url = pageImage.original_url;
+                            post.large_file_url = pageImage.original_url;
+                            post.image_url = pageImage.original_url;
                         }
-                        if (!post.preview_file_url && first.asset_url) post.preview_file_url = first.asset_url;
+                        if (!post.preview_file_url && pageImage.asset_url) post.preview_file_url = pageImage.asset_url;
+                        if (pageImage.image_type) {
+                            post.image_type = pageImage.image_type;
+                            if (!post.ai_type) post.ai_type = pageImage.image_type;
+                        }
+                        if (pageImage.model) post.model = pageImage.model;
                     }
                     if (detail.file_ext) post.file_ext = detail.file_ext;
                     if (Array.isArray(detail.tags) && detail.tags.length) {
@@ -5445,6 +5738,136 @@ app.registerExtension({
                     /* 详情接口是按真实 ai_json 判定的 has_workflow；拿到后回写，校正列表里按 AI_type 预判的结果 */
                     if (typeof detail.has_workflow === "boolean") post.has_workflow = detail.has_workflow;
                     return post;
+                };
+                /* P站多图作品：把同一个帖子里所有页都爬出来，直接平铺成多张可选卡片
+                   （不必再开详情页展开）。列表接口已经带 original_urls / image_count，
+                   详情已加载时直接用 images[] 里每页自己的地址和提示词。 */
+                const expandPixivPostPages = (post) => {
+                    if (!post || post.source_site !== "pixiv") return [post];
+                    if (Number(post._pixivPageIndex) > 0) return [post];
+                    const detail = post._pixivDetail || null;
+                    const detailImages = detail && Array.isArray(detail.images) ? detail.images : [];
+                    let originals = Array.isArray(post.original_urls) ? post.original_urls : [];
+                    originals = originals.filter(u => typeof u === "string" && /^https?:/i.test(u));
+                    let total = Math.max(1, Number(post.image_count) || 1, originals.length, detailImages.length);
+                    if (total <= 1) return [post];
+                    const wid = String(post.pixiv_id || String(post.id || "").replace(/^px_/, ""));
+                    const basePreview = String(post.preview_file_url || "");
+                    const baseAssetKey = basePreview.replace(/_p0\.webp(\?.*)?$/i, "");
+                    const pages = [];
+                    for (let idx = 0; idx < total; idx++) {
+                        const dimg = detailImages[idx] || {};
+                        const orig = String(dimg.original_url || originals[idx] || "").trim();
+                        let preview = "";
+                        if (idx === 0) {
+                            preview = basePreview;
+                        } else if (dimg.asset_url) {
+                            preview = (typeof pixivCanonicalAsset === "function") ? pixivCanonicalAsset(dimg.asset_url) : dimg.asset_url;
+                        } else if (baseAssetKey && /_p0\.webp/i.test(basePreview)) {
+                            preview = baseAssetKey + `_p${idx}.webp`;
+                        } else {
+                            preview = orig || basePreview;
+                        }
+                        if (!preview) preview = orig || basePreview;
+                        const fileUrl = orig || dimg.asset_url || (idx === 0 ? String(post.file_url || post.image_url || "") : "") || preview;
+                        let pagePrompt = "";
+                        if (dimg && typeof dimg.prompt === "string") pagePrompt = dimg.prompt.trim();
+                        if (!pagePrompt && detail && Array.isArray(detail.prompts) && typeof detail.prompts[idx] === "string") {
+                            pagePrompt = detail.prompts[idx].trim();
+                        }
+                        if (!pagePrompt && detail && typeof detail.prompt === "string") {
+                            pagePrompt = detail.prompt.trim();
+                        }
+                        if (!pagePrompt && idx === 0) pagePrompt = String(post._pixivPrompt || post.prompt || "").trim();
+                        let ext = post.file_ext || "webp";
+                        const em = /\.([A-Za-z0-9]+)(?:\?|$)/.exec(fileUrl);
+                        if (em) ext = em[1].toLowerCase();
+                        const page = Object.assign({}, post, {
+                            id: idx === 0 ? post.id : `${post.id}_p${idx}`,
+                            pixiv_id: wid,
+                            preview_file_url: preview,
+                            file_url: fileUrl,
+                            large_file_url: fileUrl,
+                            image_url: fileUrl,
+                            md5: `px${wid}_p${idx}`,
+                            image_count: total,
+                            _pixivPageIndex: idx,
+                            _pixivPageCount: total,
+                            _pixivPrompt: pagePrompt,
+                            _pixivHydrated: Boolean(detail) || (idx === 0 && post._pixivHydrated === true),
+                            _pixivDetail: detail,
+                            image_type: String(dimg.image_type || post.image_type || ""),
+                            model: String(dimg.model || post.model || ""),
+                            ai_type: String(dimg.image_type || post.ai_type || ""),
+                            file_ext: ext,
+                        });
+                        if (idx === 0 || pagePrompt) page.prompt = pagePrompt || page.prompt || "";
+                        pages.push(page);
+                    }
+                    return pages;
+                };
+                const expandPixivPostList = (list) => (Array.isArray(list) ? list : []).flatMap(expandPixivPostPages);
+                /* 多图作品默认只显示封面卡；点封面左下角合集徽标时，跳转到只显示该合集所有图片的页面，
+                   点页卡左下角「返回封面」回到原来的封面列表（保留原列表 DOM 与滚动位置）。 */
+                let pixivCollectionView = null;
+                const findPixivCardElement = (postId) => {
+                    const target = String(postId);
+                    for (const el of imageGrid.children) {
+                        if (el && el.dataset && el.dataset.postId === target) return el;
+                    }
+                    return null;
+                };
+                const openPixivCollectionView = async (workPost) => {
+                    if (!workPost || workPost.source_site !== "pixiv" || pixivCollectionView) return;
+                    if (posts.indexOf(workPost) < 0) return;
+                    if (!workPost._pixivHydrated) {
+                        try { await hydratePixivPost(workPost); } catch (e) { /* 详情失败也能用列表原图 */ }
+                    }
+                    if (pixivCollectionView || posts.indexOf(workPost) < 0) return; // 等待期间列表被刷新
+                    const wid = String(workPost.pixiv_id || String(workPost.id || "").replace(/^px_/, ""));
+                    const pagesRaw = expandPixivPostPages(workPost);
+                    if (!Array.isArray(pagesRaw) || pagesRaw.length <= 1) return;
+                    const pages = pagesRaw.map(p => Object.assign(p, {
+                        _pixivExpanded: true,
+                        _pixivCollectionView: true,
+                        _pixivCollectionId: wid,
+                    }));
+                    const coverEl = findPixivCardElement(workPost.id);
+                    const galleryPage = coverEl && coverEl.dataset ? (coverEl.dataset.galleryPage || null) : null;
+                    const wasSelected = !!(coverEl && coverEl.classList.contains("selected"));
+                    /* 把原列表的卡片节点先摘下来保存，返回时原样装回去 */
+                    const savedPosts = posts;
+                    const savedScrollTop = imageGrid.scrollTop || 0;
+                    const savedChildren = Array.from(imageGrid.children);
+                    for (const el of savedChildren) el.remove();
+                    posts = pages;
+                    const pageEls = pages.map(p => createPostElement(p, galleryPage));
+                    if (pageEls.some(el => !el)) {
+                        /* 创建失败就还原原列表 */
+                        posts = savedPosts;
+                        for (const el of savedChildren) imageGrid.appendChild(el);
+                        return;
+                    }
+                    for (const el of pageEls) imageGrid.appendChild(el);
+                    if (wasSelected && pageEls[0]) pageEls[0].classList.add("selected");
+                    pixivCollectionView = { wid, workPost, pages, savedPosts, savedChildren, galleryPage, scrollTop: savedScrollTop };
+                    imageGrid.__sgSig = "";
+                    try { imageGrid.scrollTop = 0; } catch (e) { /* 忽略 */ }
+                    try { layoutAbs(imageGrid, true); } catch (e) { /* 布局兜底 */ }
+                    try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
+                };
+                const closePixivCollectionView = () => {
+                    const view = pixivCollectionView;
+                    if (!view) return;
+                    for (const el of Array.from(imageGrid.children)) el.remove();
+                    posts = view.savedPosts;
+                    for (const el of view.savedChildren) imageGrid.appendChild(el);
+                    pixivCollectionView = null;
+                    imageGrid.__sgSig = "";
+                    try { layoutAbs(imageGrid, true); } catch (e) { /* 布局兜底 */ }
+                    try { imageGrid.scrollTop = view.scrollTop; } catch (e) { /* 忽略 */ }
+                    try { if (typeof restoreSelectionMarks === "function") restoreSelectionMarks(); } catch (e) { /* 忽略 */ }
+                    try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
                 };
                 const hydratePixivPost = async (post) => {
                     if (!post || post.source_site !== "pixiv" || post._pixivHydrated) return post;
@@ -5517,6 +5940,7 @@ app.registerExtension({
                         posts = [];
                         endOfResults = false;
                         errorCellsBySignature.clear();
+                        try { pixivCollectionView = null; } catch (e) { /* 忽略 */ }
                         // reset 始终清空 seenPostIds/lastPostId——否则标签不变时
                         // seenPostIds残留旧ID导致新结果全被过滤, 总是"未找到结果"
                         lastPostId = null;
@@ -5564,6 +5988,7 @@ app.registerExtension({
                             if (requestGeneration !== postsRequestGeneration) return;
                             // 清空主网格，渲染历史图
                             posts = [];
+                            try { pixivCollectionView = null; } catch (e) { /* 忽略 */ }
                             seenPostIds.clear();
                             imageGrid.innerHTML = "";
                             /* 关键：清空后立刻按容器实宽算一次列宽（写 --sg-card-w）。
@@ -5608,15 +6033,19 @@ app.registerExtension({
                                 } else if (histSource === "pixiv") {
                                     // P站历史条目 = selection 记录（post_id / prompt / image_url / preview_url / pixiv_id …）
                                     const rawWid = String(it.pixiv_id || it.post_id || it.id || "").replace(/^px_/, "");
+                                    const histPageIdx = Math.max(0, Number(it.page_index) || 0);
+                                    const histUid = histPageIdx > 0 ? `${rawWid}_p${histPageIdx}` : rawWid;
                                     const surl = it.image_url || it.preview_url || "";
                                     const preview = it.preview_url || it.image_url || it.url || "";
                                     if (!rawWid || !preview) return;
                                     const tags = Array.isArray(it.tags) ? it.tags.map(String) : [];
                                     post = {
-                                        id: `px_${rawWid}`,
-                                        post_id: `px_${rawWid}`,
+                                        id: `px_${histUid}`,
+                                        post_id: `px_${histUid}`,
                                         source_site: "pixiv",
                                         pixiv_id: rawWid,
+                                        _pixivPageIndex: histPageIdx,
+                                        _pixivPageCount: Number(it.image_count) || 1,
                                         userId: it.userId || "",
                                         username: it.username || "",
                                         title: it.title || "",
@@ -5635,7 +6064,7 @@ app.registerExtension({
                                         prompt: it.prompt || "",
                                         image_width: it.image_width || 0,
                                         image_height: it.image_height || 0,
-                                        md5: `px${rawWid}`,
+                                        md5: `px${histUid}`,
                                         rating: "general",
                                         file_ext: it.file_ext || "webp",
                                         media_type: "image",
@@ -6145,6 +6574,7 @@ app.registerExtension({
                 }
 
                 const maybeLoadMore = () => {
+                    if (pixivCollectionView) return;
                     if (isLoading || endOfResults) {
                         logger.warn(`[maybeLoadMore] 跳过: isLoading=${isLoading} endOfResults=${endOfResults}`);
                         return;
@@ -6847,8 +7277,11 @@ app.registerExtension({
                     if (postData && postData.source_site === "pixiv") {
                         const edited = temporaryTagEdits[postData.id];
                         const hydrated = (edited && edited._pixivPrompt) || postData._pixivPrompt || postData.prompt || "";
-                        if (hydrated) return String(hydrated);
-                        return (Array.isArray(postData.tags) ? postData.tags : []).join(", ");
+                        let prompt = hydrated
+                            ? String(hydrated)
+                            : (Array.isArray(postData.tags) ? postData.tags : []).join(", ");
+                        prompt = sgPixivConvertPrompt(prompt, pixivPromptFormat);
+                        return prompt;
                     }
                     // Synchronous by design: list responses are categorized by
                     // the backend's local index before they reach the UI.
@@ -6861,10 +7294,14 @@ app.registerExtension({
                     const categorizedPromptTags = buildCategorizedTagLists(promptPost);
                     const filterTagSet = getFilterTagSet();
 
-                    const orderedFilteredTags = categoriesToUse.flatMap(category => categorizedPromptTags[category] || [])
-                        .filter(tag => shouldKeepPromptTag(tag, filterTagSet));
-
-                    return orderedFilteredTags.map(formatPromptTag).filter(Boolean).join(', ');
+                    const dgEntries = [];
+                    for (const category of categoriesToUse) {
+                        for (const tag of (categorizedPromptTags[category] || [])) {
+                            if (!shouldKeepPromptTag(tag, filterTagSet)) continue;
+                            dgEntries.push({ token: tag, isArtist: category === "artist" });
+                        }
+                    }
+                    return sgDgConvertPrompt(dgEntries, dgPromptFormat);
                 };
 
                 // 辅助函数：收集所有选中图片的数据并更新 widget
@@ -6891,7 +7328,7 @@ app.registerExtension({
                                 image_width: updatedPostData.image_width,
                                 image_height: updatedPostData.image_height,
                                 /* 记录“加载时刻是否已收藏”：本地收藏列表不全时，历史卡片靠它显示红心 */
-                                _favorited: (() => { try { const ft = currentFavoriteTag(); return (hasFavoriteAuth() && ft && searchInput.value.includes(ft)) || userFavorites.includes(String(postId)); } catch (e) { return false; } })(),
+                                _favorited: (() => { try { const ft = currentFavoriteTag(); const fk = (sourceSite === "pixiv" && updatedPostData.pixiv_id) ? `px_${updatedPostData.pixiv_id}` : String(postId); return (hasFavoriteAuth() && ft && searchInput.value.includes(ft)) || userFavorites.includes(String(postId)) || userFavorites.includes(fk); } catch (e) { return false; } })(),
                                 source_site: sourceSite,
                                 _queue_prepared: sourceSite !== "gelbooru" || hydrationRequirementsMet(
                                     updatedPostData,
@@ -6907,6 +7344,7 @@ app.registerExtension({
                                     created_at: updatedPostData.created_at || "",
                                     tags: Array.isArray(updatedPostData.tags) ? updatedPostData.tags : [],
                                     image_count: updatedPostData.image_count || 1,
+                                    page_index: Number(updatedPostData._pixivPageIndex) || 0,
                                     file_ext: updatedPostData.file_ext || "webp",
                                 } : {}),
                             });
@@ -7898,6 +8336,7 @@ app.registerExtension({
                         let tooltipPromptText = "";
                         if (postForTooltip.source_site === "pixiv") {
                             tooltipPromptText = String(postForTooltip._pixivPrompt || "").trim();
+                            tooltipPromptText = sgPixivConvertPrompt(tooltipPromptText, pixivPromptFormat).trim();
                         } else if (postForTooltip.source_site === "civitai") {
                             tooltipPromptText = String(postForTooltip._civPrompt || "").trim();
                             if (!tooltipPromptText) {
@@ -8028,7 +8467,8 @@ app.registerExtension({
                     const inFavoritesMode = hasFavoriteAuth() && postFavoriteTag && currentSearch.includes(postFavoriteTag);
                     // post._favorited 是历史记录里存下的“加载时刻已收藏”状态；本地收藏列表可能不全，
                     // 所以历史卡片优先用它，避免已收藏的图在历史里显示成未收藏。
-                    const isFavorited = inFavoritesMode || post._favorited === true || userFavorites.includes(String(post.id));
+                    const postFavKey = (post && post.source_site === "pixiv" && post.pixiv_id) ? `px_${post.pixiv_id}` : String(post.id);
+                    const isFavorited = inFavoritesMode || post._favorited === true || userFavorites.includes(String(post.id)) || userFavorites.includes(postFavKey);
                     const favoriteButton = $el("button.danbooru-favorite-button", {
                         "data-post-id": post.id,
                         innerHTML: isFavorited ?
@@ -8053,7 +8493,7 @@ app.registerExtension({
 
                             // 在操作收藏前验证用户名和API Key的有效性
 
-                            const currentlyFavorited = userFavorites.includes(String(post.id)) || inFavoritesMode
+                            const currentlyFavorited = userFavorites.includes(String(post.id)) || userFavorites.includes(postFavKey) || inFavoritesMode
                                 || (pixivFavoritesMode && post.source_site === "pixiv");
                             let result;
 
@@ -8639,6 +9079,46 @@ app.registerExtension({
                     if (img.complete && img.naturalWidth) attachNsfwBlurThumb(wrapper, img);
                     wrapper.appendChild(leftButtonsContainer);
                     wrapper.appendChild(buttonsContainer);
+                    /* P站多图作品：封面卡左下角显示合集张数（点击展开）；展开后的页卡左下角提供「返回封面」。
+                       右下角不再显示 AI 类型角标，类型仍保留在 post.ai_type / image_type 里供内部识别。 */
+                    if (post.source_site === "pixiv") {
+                        if (post._pixivExpanded) {
+                            const backBtn = $el("button.pixiv-collection-back", {
+                                type: "button",
+                                title: t("backToCover"),
+                                innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10.7 5.3a1 1 0 0 1 0 1.4L7.4 10H19a1 1 0 1 1 0 2H7.4l3.3 3.3a1 1 0 1 1-1.4 1.4l-5-5a1 1 0 0 1 0-1.4l5-5a1 1 0 0 1 1.4 0Z"/></svg><span>${t("backToCover")}</span>`,
+                            });
+                            backBtn.addEventListener("click", (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                closePixivCollectionView();
+                            });
+                            wrapper.appendChild(backBtn);
+                        } else {
+                            const pxPageCount = Math.max(1, Number(post._pixivPageCount || post.image_count) || 1);
+                            if (pxPageCount > 1) {
+                                const badge = $el("button.pixiv-collection-badge", {
+                                    type: "button",
+                                    title: t("collectionExpandTitle"),
+                                    innerHTML: `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 18V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2Z"/><circle cx="12" cy="10" r="2"/><path d="m9 18 3-3 3 3"/></svg><span data-px-count>${pxPageCount}</span>`,
+                                });
+                                badge.addEventListener("click", async (e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (badge.dataset.busy) return;
+                                    badge.dataset.busy = "1";
+                                    badge.style.opacity = "0.7";
+                                    try {
+                                        await openPixivCollectionView(post);
+                                    } finally {
+                                        badge.dataset.busy = "";
+                                        badge.style.opacity = "";
+                                    }
+                                });
+                                wrapper.appendChild(badge);
+                            }
+                        }
+                    }
                     observeGelbooruPrefetch(wrapper, post);
                     /* 鼠标在卡片上停留 60ms 就先预取放大镜快速大图：从卡片移到按钮再点下去基本已命中 */
                     let cardBigPrefetchTimer = null;
@@ -9377,7 +9857,7 @@ app.registerExtension({
                     periodSelect,
                     ratingSelect,
                     categoryDropdown,
-                    formattingDropdown,
+                    SG_UI.field("格式", dgFormatSel, {}),
                 ]);
                 const civControls = $el("div.danbooru-civ-controls", {
                     style: { display: "flex", alignItems: "center", gap: "8px", flex: "0 1 auto", minWidth: "0" }
@@ -9464,6 +9944,31 @@ app.registerExtension({
                     if (!PIXIV_PROMPT_FILTER.some(([, v]) => v === initPromptFilter)) initPromptFilter = "prompt";
                     pixivPromptSel.value = initPromptFilter;
                 }
+                /* P站提示词格式下拉：放在提示词过滤下拉与刷新按钮之间。
+                   选中/右键/复制提示词都会按当前格式输出。 */
+                const PIXIV_PROMPT_FORMATS = sgPromptFormatOptions;
+                const pixivFormatSel = $el("select.pixiv-format-select.sg-select", {
+                    title: sgPromptFormatTitle,
+                });
+                PIXIV_PROMPT_FORMATS.forEach(([value, label]) => {
+                    pixivFormatSel.appendChild($el("option", { value, textContent: label }));
+                });
+                {
+                    const nodeStFormat = pixivNodeState();
+                    const nodeFormat = nodeStFormat ? nodeStFormat.promptFormat : undefined;
+                    let initFormat = (nodeFormat !== undefined && nodeFormat !== null)
+                        ? nodeFormat
+                        : (loadFromLocalStorage("pixivPromptFormat", "anima") ?? "anima");
+                    if (!PIXIV_PROMPT_FORMATS.some(([v]) => v === initFormat)) initFormat = "anima";
+                    pixivPromptFormat = initFormat;
+                    pixivFormatSel.value = initFormat;
+                }
+                pixivFormatSel.addEventListener("change", () => {
+                    pixivPromptFormat = pixivFormatSel.value;
+                    saveToLocalStorage("pixivPromptFormat", pixivPromptFormat);
+                    try { if (typeof snapshotNodeUiState === "function") snapshotNodeUiState(); } catch (e) { /* 忽略 */ }
+                    try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
+                });
                 {
                     const nodeSt = pixivNodeState();
                     const nodeSort = nodeSt ? nodeSt.sort : undefined;
@@ -9587,6 +10092,7 @@ app.registerExtension({
                     SG_UI.field("", pixivPeriodSel, {}),
                     SG_UI.field("", pixivRatingSel, {}),
                     SG_UI.field("", pixivPromptSel, {}),
+                    SG_UI.field("格式", pixivFormatSel, {}),
                 ]);
 
                 const authorField = SG_UI.field('', authorWrap, { className: "danbooru-author-field", title: "按作者筛选：填 Danbooru / Gelbooru 的作者 tag 名" });
@@ -9665,9 +10171,23 @@ app.registerExtension({
                             fillPixivPeriodOptions(pixivSortSel.value, st.pixiv.period);
                             setSel(pixivRatingSel, st.pixiv.rating);
                             setSel(pixivPromptSel, st.pixiv.promptFilter);
+                            if (st.pixiv.promptFormat !== undefined && st.pixiv.promptFormat !== null) {
+                                const v = String(st.pixiv.promptFormat);
+                                if (PIXIV_PROMPT_FORMATS.some(([val]) => val === v)) {
+                                    pixivPromptFormat = v;
+                                    pixivFormatSel.value = v;
+                                }
+                            }
                             pixivWfBox.checked = st.pixiv.wf === "1";
                             try { if (typeof pixivWfCheck !== "undefined" && pixivWfCheck) pixivWfCheck.classList.toggle("is-on", pixivWfBox.checked); } catch (e) { /* 忽略 */ }
                             /* 搜索词刻意不从节点恢复（与 C站一致） */
+                        }
+                        if (st.dg && typeof st.dg === "object") {
+                            const v = st.dg.promptFormat;
+                            if (v !== undefined && v !== null && sgPromptFormatOptions.some(([val]) => val === String(v))) {
+                                dgPromptFormat = String(v);
+                                dgFormatSel.value = dgPromptFormat;
+                            }
                         }
                         /* 旧版本节点里可能存了 dg.search / civ.search，一并忽略并清掉。 */
                         if (st.dg && Object.prototype.hasOwnProperty.call(st.dg, "search")) delete st.dg.search;
@@ -9684,6 +10204,9 @@ app.registerExtension({
                         writeNodeUiState({
                             source_site: uiSettings.source_site || "danbooru",
                             nsfw_blur: nsfwBlurEnabled,
+                            dg: {
+                                promptFormat: dgPromptFormat,
+                            },
                             civ: {
                                 nsfw: civNsfwSel.value,
                                 sort: civSortSel.value,
@@ -9698,6 +10221,7 @@ app.registerExtension({
                                 period: pixivPeriodSel.value,
                                 rating: pixivRatingSel.value,
                                 promptFilter: pixivPromptSel.value,
+                                promptFormat: pixivPromptFormat,
                                 wf: pixivWfBox.checked ? "1" : "0",
                             },
                         });
@@ -10524,6 +11048,48 @@ $el("style", {
         gap: 2px;
         z-index: 15;
     }
+    /* P站合集徽标 / 返回封面按钮：左下角，可点击；不显示 AI 类型角标 */
+    .pixiv-collection-badge, .pixiv-collection-back {
+        position: absolute;
+        bottom: 4px;
+        left: 4px;
+        z-index: 20;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        color: #fff;
+        font-size: 10px;
+        line-height: 1;
+        font-weight: 600;
+        padding: 3px 6px 3px 5px;
+        border: none;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.62);
+        backdrop-filter: blur(2px);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+        cursor: pointer;
+        pointer-events: auto;
+        font-family: inherit;
+        box-shadow: none;
+    }
+    .pixiv-collection-badge svg, .pixiv-collection-back svg {
+        width: 13px;
+        height: 13px;
+        display: block;
+        flex: 0 0 auto;
+    }
+    .pixiv-collection-badge span, .pixiv-collection-back span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        transform: translateY(0.5px);
+    }
+    .pixiv-collection-badge:hover, .pixiv-collection-back:hover {
+        background: rgba(0, 0, 0, 0.84);
+    }
 
     .danbooru-favorite-button {
         opacity: 0;
@@ -10743,6 +11309,7 @@ $el("style", {
         /* P站搜索框 / 工具栏控件（与 C站搜索框同款，宽度自适应） */
         .pixiv-search-container { flex: 1 1 200px; min-width: 160px; }
         .danbooru-pixiv-controls .sg-select { min-width: 96px; }
+        .danbooru-pixiv-controls .pixiv-format-select { width: 136px; }
 
         .danbooru-tooltip-tags {
             display: flex;

@@ -46,6 +46,34 @@
 
 ---
 
+## 1.0.38（未发布）：画廊格式转换、P站多图合集与提示词识别修复
+
+> 待发布到 Comfy Registry。
+
+### 新增
+- P站 / Danbooru / Gelbooru 面板新增「格式」下拉菜单（`web/gallery/danbooru_gallery/danbooru_gallery.js`）：
+  - 「转为 Anima 格式」：NAI / 光辉 / 小马提示词统一转换为 Anima 格式，画师输出 `@name`（带权重时 `(@name:0.8)`），保留权重并转义括号
+  - 「转为光辉格式」：NAI / Anima / 小马提示词统一转换为光辉格式，画师输出 `artist:name`
+  - 「无画师」：删除提示词中的显式 `artist:` / `@` 画师以及 NAI 画师串中的裸画师标签
+  - 支持 NAI `0.8::tag::` 权重块、默认权重 `::tag::` 块、ComfyUI/Anima `(tag:0.8)` 权重、下划线转空格、`score_*` 保留
+  - NAI 画师串中未写 `artist:` 的裸画师（如 `ratatatat74`、`mx2j`）会自动识别为画师，Anima 下补 `@`、光辉下补 `artist:`，无画师模式一并删除
+  - D/G 站按 artist 分类标签适配同一套三选项，移除旧版「()` 转义」「`_` 转空格」勾选项（对象保留兼容旧状态）
+- P站多图作品合集模式：
+  - 多图作品默认只显示封面卡，左下角显示合集图标 + 图片数量；点击进入只包含该合集所有图片的合集页面，页内左下角返回按钮回到原封面列表，并恢复原列表节点与滚动位置
+  - 合集封面按钮使用居中相框图标与居中对齐数字；隐藏卡片右下角 AI 类型角标（NAI / SD / ComfyUI 仍在内部识别）
+  - 多图各页提示词按页索引读取，收藏与选择历史使用统一作品键 + 页索引，历史恢复生成对应页 id
+- 占位 / 图片文件名误判修复：
+  - 前端 `sgLooksLikePayload` 增加图片文件名识别（长度 ≤240、无换行、常见图片扩展名结尾）
+  - 后端 `pixiv_gallery.py` 新增 `_looks_like_image_filename()`，接入 `_looks_like_payload()`、`_extract_prompt_obj()`、`extract_prompt_text()`，过滤工作流提示词中的 `ComfyUI temp xxx 00001.png` 等文件名
+- 补齐格式下拉、合集/返回、高级设置等中英文词条（`gallery_i18n.js`、`translations/danbooru_translations.js`）
+
+### 验证
+- `node --check web/gallery/danbooru_gallery/danbooru_gallery.js`、`node --check web/gallery/global/gallery_i18n.js`、`node --check web/gallery/global/translations/danbooru_translations.js` 通过
+- `python -m py_compile gallery/danbooru_gallery/pixiv_gallery.py` 通过
+- 转换抽测：NAI 画师串（含裸画师 `ratatatat74` / `mx2j`、无权重 `::...::` 块、负权重标签）在 Anima / 光辉 / 无画师三种模式下输出符合预期
+
+---
+
 ## 1.0.37（已发布）：其他设置里的画廊开关改为下拉菜单
 
 > 提交 `58cf181`，已发布到 Comfy Registry。

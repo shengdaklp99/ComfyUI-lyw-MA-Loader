@@ -163,6 +163,8 @@ export const danbooruTranslations = {
         multiSelectEnable: "启用多选模式",
         clearAllSelection: "清除选择",
         selectedCount: "已选择 {count} 张",
+        collectionExpandTitle: "查看合集",
+        backToCover: "返回封面",
     },
     en: {
         // 搜索和控制
@@ -323,6 +325,8 @@ export const danbooruTranslations = {
         multiSelectEnable: "Enable Multi-Select",
         clearAllSelection: "Clear Selection",
         selectedCount: "{count} selected",
+        collectionExpandTitle: "View collection",
+        backToCover: "Back to cover",
     }
 };
 

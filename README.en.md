@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.38
+
+- **Pixiv multi-image collections**: multi-image posts are merged into one cover card with a collection icon and image count at the bottom-left; click to open a page showing only that collection's images, and click the bottom-left back button to return to the cover list; AI-type corner badges are hidden (still detected internally)
+- **Gallery format conversion**: Pixiv / Danbooru / Gelbooru panels add a Format dropdown with Convert to Anima, Convert to Illustrious and No artists; converts NAI weights and artist tags (including adding `@` to bare artists, cleaning up `::` blocks and preserving weights), adapted to Danbooru / Gelbooru tag categories
+- **Prompt detection fix**: image filenames in workflow prompts (such as `ComfyUI temp ... .png`) are treated as no prompt instead of being shown as prompt text
+
 ### 1.0.37
 
 - **Advanced dropdown setting**: the gallery switch under Other settings is now a dropdown with **Enable advanced dropdown** and **ComfyUI native picker**; your choice is saved and takes effect after restarting ComfyUI
@@ -19,6 +25,9 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - **Trigger management upgrades**: the trigger right-click panel now supports search, per-word enable/mute, whole-group toggles and **Solo**, and opens for single triggers too; left-click quickly mutes or restores the whole row; triggers group by double separators, blank lines or matching outfit markers, and duplicate words can be toggled independently by position and saved with the workflow
 - **Loader ↔ gallery shortcuts**: the MA Loader title bar adds **Go to Gallery**, and the gallery node title bar adds **Go to Loader**; with multiple nodes a clickable list opens, and the gallery list shows each node's source site; when no gallery exists you can confirm to create and focus one
 - **Viewport-aware context menus**: base model, preset, LoRA row, add-card and folder menus stay inside the visible viewport and scroll when long, so top or bottom options are no longer unreachable
+
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.35)</summary>
 
 ### 1.0.35
 

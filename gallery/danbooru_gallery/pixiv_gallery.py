@@ -809,6 +809,14 @@ def _looks_like_llm_instruction(text):
     return False
 
 
+def _looks_like_image_filename(text):
+    """ComfyUI 放大工作流常把输出文件名写进 prompt_text（如 `ComfyUI temp kevjk 00001 .png`），不是提示词。"""
+    s = str(text or "").strip()
+    if not s or len(s) > 240 or "\n" in s or "\r" in s:
+        return False
+    return bool(re.search(r"[^\s\\/:*?\"<>|][^\r\n]*\.(?:png|jpe?g|webp|gif|bmp|tiff?)\s*$", s, re.I))
+
+
 def _looks_like_payload(text):
     s = str(text or "").strip()
     if not s:
@@ -818,6 +826,8 @@ def _looks_like_payload(text):
     if re.match(r"^\s*<lora:", s, re.I):
         return True
     if re.search(r"\.(?:safetensors|ckpt|pt|pth|bin|gguf|onnx)\b", s, re.I):
+        return True
+    if _looks_like_image_filename(s):
         return True
     if re.match(r"^(?:https?://|[A-Za-z]:[\\/]|/)", s):
         return True
@@ -1146,6 +1156,8 @@ def _extract_prompt_obj(data, depth=0):
         v = data.get(key)
         if isinstance(v, str) and v.strip():
             s = v.strip()
+            if _looks_like_image_filename(s):
+                continue
             if "Negative prompt" in s or "Steps:" in s:
                 return _prompt_from_parameters(s) or s
             return s
@@ -1159,6 +1171,8 @@ def _extract_prompt_obj(data, depth=0):
 def extract_prompt_text(prompt_text, ai_json):
     """从作品的 prompt_text / ai_json 中提取正向提示词。"""
     txt = _clean_text(prompt_text)
+    if txt and _looks_like_image_filename(txt):
+        txt = ""
     if txt:
         if "Negative prompt" in txt or "Steps:" in txt:
             return _prompt_from_parameters(txt) or txt
