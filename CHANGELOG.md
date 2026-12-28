@@ -46,9 +46,9 @@
 
 ---
 
-## 1.0.38（未发布）：画廊格式转换、P站多图合集与提示词识别修复
+## 1.0.38（已发布）：画廊格式转换、P站多图合集与提示词识别修复
 
-> 待发布到 Comfy Registry。
+> 提交 `def7696`，已发布到 Comfy Registry。
 
 ### 新增
 - P站 / Danbooru / Gelbooru 面板新增「格式」下拉菜单（`web/gallery/danbooru_gallery/danbooru_gallery.js`）：
