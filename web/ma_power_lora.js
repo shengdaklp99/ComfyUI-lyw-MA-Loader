@@ -5145,12 +5145,7 @@ function mplBaseContextMenu(item, ev) {
     mk(mplT("复制文件路径"), () => mplBaseCopyText(item.file_path || ""));
 
     mplBodyAppend(menu);
-    const rect = menu.getBoundingClientRect();
-    let left = ev.clientX, top = ev.clientY;
-    if (left + rect.width > window.innerWidth - 6) left = window.innerWidth - rect.width - 6;
-    if (top + rect.height > window.innerHeight - 6) top = window.innerHeight - rect.height - 6;
-    menu.style.left = Math.max(6, left) + "px";
-    menu.style.top = Math.max(6, top) + "px";
+    mplFitContextMenu(menu,ev.clientX,ev.clientY);
     const close = () => {
         menu.remove();
         document.removeEventListener("mousedown", outside, true);
@@ -6832,8 +6827,7 @@ function mplBranchTrigger(node){
     const rows=mplParseLoose(String(node.inputs.lora_stack||"[]"))||[];
     const flat=Array.isArray(rows)?rows:[...(rows.folders||[]).flatMap(f=>f.loras||[]),...(rows.loras||[])];
     return flat.filter(it=>it&&mplLoraEnabled(it)&&it.triggerEnabled!==false&&!/^(false|0|no|off)$/i.test(String(it.triggerEnabled))).map(it=>{
-        const w=String(it.tags||it.triggerWords||"").trim();
-        return mplTriggerDisabledList(it).length?mplSplitTriggerWords(w).filter(x=>!mplIsTriggerWordDisabled(it,x)).join(", "):w;
+        return mplActiveTriggerString(it);
     }).filter(Boolean).join(", ");
 }
 function mplBranchTexts(plan){
@@ -7978,13 +7972,7 @@ function mplMossChains(raw) {
                 // M1K2: mirror _active_trigger_text when reconstructing a MOSS prompt from PNG.
                 if (!mplLoraEnabled(it) || it.triggerEnabled === false ||
                     (typeof it.triggerEnabled === "string" && /^(false|0|no|off)$/i.test(it.triggerEnabled.trim()))) continue;
-                var w = String(it.tags || it.triggerWords || "").trim();
-                if (w && mplTriggerDisabledList(it).length) {
-                    var words = mplSplitTriggerWords(w);
-                    if (words.length) w = words.filter(function(word) {
-                        return !mplIsTriggerWordDisabled(it, word);
-                    }).join(", ");
-                }
+                var w = mplActiveTriggerString(it);
                 if (w) parts.push(w);
             }
             return { text: parts.join(", "), boxes: [], caption: "", hasBox: false };
@@ -9877,36 +9865,170 @@ function mplTriggerDisabledList(lora) {
 function mplSameTriggerWord(a, b) {
     return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 }
-function mplIsTriggerWordDisabled(lora, word) {
-    return mplTriggerDisabledList(lora).some(x => mplSameTriggerWord(x, word));
-}
-function mplTriggerEffectivelyDisabled(lora, word) {
-    return !lora || lora.triggerEnabled === false || mplIsTriggerWordDisabled(lora, word);
-}
-function mplSetTriggerWordEnabled(lora, word, enabled) {
-    if (!lora) return;
-    const words = mplSplitTriggerWords(lora.tags || lora.triggerWords);
-    if (!words.length) return;
-    const target = words.find(w => mplSameTriggerWord(w, word)) || word;
-    let disabled = mplTriggerDisabledList(lora);
-    if (enabled) {
-        if (lora.triggerEnabled === false) {
-            lora.triggerEnabled = true;
-            disabled = words.filter(w => !mplSameTriggerWord(w, target));
-        } else {
-            disabled = disabled.filter(w => !mplSameTriggerWord(w, target));
+// All indices refer to the original mplSplitTriggerWords result. Never deduplicate tags.
+function mplTriggerGroups(words, raw) {
+    if (!Array.isArray(words) || !words.length) return [];
+    const tags = words.map(w => String(w).trim());
+    const all = tags.map((_, i) => i);
+    const flat = () => [{ title: "触发词", indices: all }];
+    const group = (indices, common = false) => ({
+        title: tags[indices[0]], indices, ...(common ? { common: true } : { variant: true })
+    });
+    // A letter-case boundary, dash or underscore distinguishes a trained trigger
+    // from ordinary attributes like "dress", "white dress" and "long_sleeves".
+    const outfit = /(?:[_-]?)(outfit|costume|bunnysuit|suit|bunny|dress|gown|wedding|maid|schooluniform|uniform|armor|armour|casual|swimwear|swimsuit|bikini|hoodie|jacket|kimono|yukata|pajamas|pyjamas|default|normal|formal|sport|sportswear|winter|summer|coat|lingerie|alt|style)\d*$/i;
+    function marker(tag) {
+        if (/\s/.test(tag)) return "";
+        const match = tag.match(outfit);
+        if (!match || !/^[_A-Z-]/.test(match[0])) return "";
+        const stem = tag.slice(0, match.index).toLowerCase();
+        return stem.length >= 2 && !/^(?:white|black|pink|blue|green|gold|red|short|long|school|high|bunny|animal|wedding|evening|maid|summer|winter|casual|formal)$/.test(stem) ? stem : "";
+    }
+    function segmented(starts) {
+        const heads = starts.map(i => tags[i]);
+        const root = marker(heads[1]);
+        const common = !marker(heads[0]) && (
+            (root && heads[0].toLowerCase().includes(root)) ||
+            /^(?:base|common|shared|character|通用|基础|人物|角色)(?:词|组|触发词)?$/i.test(heads[0])
+        );
+        return starts.map((start, i) => group(all.slice(start, starts[i + 1]), i === 0 && common));
+    }
+    // Respect source boundaries before attempting any inference. CRLF is ONE
+    // newline. A trailing comma and an ordinary comma + newline are not sections.
+    if (typeof raw === "string" && raw) {
+        const sections = raw.replace(/\r\n?/g, "\n")
+            .split(/[,，;；][ \t\u3000]*[,，;；]+|\n[ \t\u3000]*\n+/)
+            .map(s => s.split(/[\n,，;；]+/).map(t => t.trim()).filter(Boolean))
+            .filter(s => s.length);
+        const starts = [];
+        let i = 0;
+        for (const section of sections) {
+            starts.push(i);
+            for (const tag of section) if (tags[i++] !== tag) return flat();
         }
-    } else {
-        if (lora.triggerEnabled !== false) {
-            const has = disabled.some(w => mplSameTriggerWord(w, target));
-            if (!has) disabled.push(target);
+        if (i !== tags.length) return flat();
+        if (starts.length > 1) return segmented(starts);
+    }
+    // Only infer a lost delimiter when at least two distinct outfit markers
+    // share the character stem. Different stems or unrecognised words stay flat.
+    const anchors = [];
+    for (let i = 0; i < tags.length; i++) if (marker(tags[i])) anchors.push(i);
+    if (anchors.length < 2) return flat();
+    const root = marker(tags[anchors[0]]);
+    if (!anchors.every(i => marker(tags[i]) === root) ||
+        new Set(anchors.map(i => tags[i].toLowerCase())).size < 2) return flat();
+    if (anchors[0] !== 0) {
+        if (!tags[0].toLowerCase().includes(root)) return flat();
+        anchors.unshift(0);
+    }
+    return segmented(anchors);
+}
+
+// Use the visible browser viewport for all MA context menus (canvas zoom is irrelevant).
+function mplFitContextMenu(menu, x, y, panel = false) {
+    const clear = new AbortController();
+    const signal = clear.signal;
+    const view = window.visualViewport;
+    Object.assign(menu.style, { boxSizing: "border-box", overscrollBehavior: "contain",
+        overflowY: "auto", overflowX: "hidden", overflowWrap: "anywhere" });
+    if (!panel) {
+        for (const child of menu.children) {
+            child.style.whiteSpace = "normal";
+            child.style.overflowWrap = "anywhere";
         }
     }
-    lora.triggerDisabled = disabled;
+    const min = parseFloat(menu.style.minWidth) || 0;
+    function place() {
+        if (!menu.isConnected) return;
+        const w = view?.width || window.innerWidth, h = view?.height || window.innerHeight;
+        const ox = view?.offsetLeft || 0, oy = view?.offsetTop || 0, gap = 6;
+        const maxW = Math.max(1, w - gap * 2), maxH = Math.max(1, h - gap * 2);
+        menu.style.minWidth = Math.min(min, maxW) + "px";
+        menu.style.maxWidth = maxW + "px";
+        menu.style.maxHeight = Math.min(maxH, panel ? 560 : maxH) + "px";
+        if (panel) {
+            // At very low heights the header must scroll too.
+            menu.style.display = maxH < 245 ? "block" : "flex";
+            menu.querySelector(".mt-list").style.overflowY = maxH < 245 ? "visible" : "auto";
+        }
+        const r = menu.getBoundingClientRect();
+        menu.style.left = Math.max(ox+gap, Math.min(Number(x)||0, ox+w-gap-r.width)) + "px";
+        menu.style.top = Math.max(oy+gap, Math.min(Number(y)||0, oy+h-gap-r.height)) + "px";
+    }
+    if (!panel) menu.style.width = "max-content";
+    const removed = new MutationObserver(() => {
+        if (!menu.isConnected) { removed.disconnect(); clear.abort(); }
+    });
+    removed.observe(menu.parentNode, {childList: true});
+    window.addEventListener("resize", place, {signal});
+    view?.addEventListener("resize", place, {signal});
+    view?.addEventListener("scroll", place, {signal});
+    menu.addEventListener("wheel", e => e.stopPropagation(), {passive: true, signal});
+    place();
+    return { signal, place };
 }
+
+// Existing workflows store disabled words by value. Only duplicates split across
+// groups additionally need their occurrence. Keep the source in lora_data_state.
+function mplTriggerOn(lora) {
+    return !!lora && lora.triggerEnabled !== false &&
+        !(typeof lora.triggerEnabled === "string" && /^(false|0|no|off)$/i.test(lora.triggerEnabled.trim()));
+}
+function mplTriggerMask(lora, words, ignoreMaster = false) {
+    if (!ignoreMaster && !mplTriggerOn(lora)) return words.map(() => false);
+    const muted = new Set(mplTriggerDisabledList(lora).map(w => w.toLowerCase()));
+    const mask = words.map(w => !muted.has(w.toLowerCase()));
+    if (Array.isArray(lora.triggerDisabledAt)) {
+        for (const pair of lora.triggerDisabledAt) {
+            if (Array.isArray(pair) && Number.isInteger(pair[0]) && words[pair[0]] === pair[1]) mask[pair[0]] = false;
+        }
+    }
+    return mask;
+}
+function mplStoreTriggerMask(lora, words, mask) {
+    const active = new Set(words.filter((_,i) => mask[i]).map(w => w.toLowerCase()));
+    const disabled = new Map(), slots = [];
+    words.forEach((word,i) => {
+        if (mask[i]) return;
+        const key = word.toLowerCase();
+        if (active.has(key)) slots.push([i,word]);
+        else if (!disabled.has(key)) disabled.set(key,word);
+    });
+    lora.triggerEnabled = active.size > 0;
+    lora.triggerDisabled = [...disabled.values()];
+    if (slots.length) lora.triggerDisabledAt = slots;
+    else delete lora.triggerDisabledAt;
+}
+function mplTriggerToggleAll(lora, words) {
+    if (mplTriggerOn(lora) && (!words.length || mplTriggerMask(lora, words).some(Boolean))) {
+        lora.triggerEnabled = false;
+    } else {
+        lora.triggerEnabled = true;
+        if (words.length && !mplTriggerMask(lora, words).some(Boolean)) mplStoreTriggerMask(lora, words, words.map(() => true));
+    }
+}
+function mplActiveTriggerString(item) {
+    if (!mplTriggerOn(item)) return "";
+    const raw = String(item.tags || item.triggerWords || "").trim();
+    if (!mplTriggerDisabledList(item).length && !item.triggerDisabledAt?.length) return raw;
+    const words = mplSplitTriggerWords(raw), active = mplTriggerMask(item, words);
+    return words.filter((_,i) => active[i]).join(", ");
+}
+// The unmodified Python loader matches words by value. Resolve only split
+// duplicates before queuing so one outfit cannot change another outfit's words.
+function mplTriggerStackItem(lora, masked) {
+    if (!lora.triggerDisabledAt?.length) return masked ? {...lora,triggerEnabled:false} : lora;
+    const selected = mplActiveTriggerString(lora);
+    const item = {...lora, tags:selected, triggerWords:selected, triggerDisabled:[],
+        triggerEnabled: !masked && mplTriggerOn(lora) && !!selected};
+    delete item.triggerDisabledAt;
+    return item;
+}
+
 function mplSetTriggerWords(lora, value) {
     if (!lora) return;
     const v = String(value == null ? "" : value).trim();
+    if (String(lora.tags || lora.triggerWords || "").trim() !== v) delete lora.triggerDisabledAt;
     const words = mplSplitTriggerWords(v);
     if (Array.isArray(lora.triggerDisabled) && lora.triggerDisabled.length) {
         lora.triggerDisabled = lora.triggerDisabled.filter(w => words.some(x => mplSameTriggerWord(x, w)));
@@ -11571,9 +11693,7 @@ app.registerExtension({
                     menu.appendChild(row);
                 });
                 mplBodyAppend(menu);
-                const r = menu.getBoundingClientRect();
-                if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
-                if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
+                mplFitContextMenu(menu,x,y);
                 setTimeout(() => document.addEventListener("mousedown", onDown, true), 0);
             };
 
@@ -14294,7 +14414,7 @@ app.registerExtension({
                     const masked = this.triggerMaster === false;
                     const pushLora = (l) => {
                         if (!l || !mplLoraEnabled(l)) return;
-                        stack.push(masked ? Object.assign({}, l, { triggerEnabled: false }) : l);
+                        stack.push(mplTriggerStackItem(l, masked));
                     };
                     if(this.loraData.folders) {
                         this.loraData.folders.forEach(f => {
@@ -18704,44 +18824,36 @@ app.registerExtension({
                 tagBtn.setAttribute("translate", "no");
                 const _rawTrigText = String(lora.tags || lora.triggerWords || "").trim();
                 const _trigWords = mplSplitTriggerWords(_rawTrigText);
-                const _activeTrigWords = _trigWords.filter(w => !mplTriggerEffectivelyDisabled(lora, w));
-                const _trigText = _activeTrigWords.join(", ");
-                const _trigOn = lora.triggerEnabled !== false;
-                const _trigOffCount = _trigWords.filter(w => mplTriggerEffectivelyDisabled(lora, w)).length;
-                const _trigPartial = _trigWords.length >= 2 && _trigOffCount > 0 && _trigOffCount < _trigWords.length;
-                tagBtn.dataset.label = "";
-                tagBtn.setAttribute("aria-label", "");
-                if (_activeTrigWords.length) {
-                    const label = _trigText.length > 12 ? _trigText.slice(0, 12) + "…" : _trigText;
-                    tagBtn.dataset.label = label;
-                    tagBtn.setAttribute("aria-label", label);
-                    if (_trigWords.length >= 2) {
-                        const state = _trigPartial ? mplTF`部分屏蔽 ${_trigOffCount}/${_trigWords.length}` : mplT("全部启用");
-                        tagBtn.title = mplTF`【触发词${state}】${_trigText}\n右键选择全部屏蔽或单项屏蔽`;
-                    } else {
-                        tagBtn.title = mplTF`【触发词开】${_trigText}\n右键切换触发词开/关`;
-                    }
-                } else if (_trigWords.length) {
-                    tagBtn.title = mplTF`【触发词全部屏蔽】${_trigWords.length} 个已隐藏\n右键选择单项启用或全部启用`;
-                } else {
-                    // 没有触发词时留空框占位，不显示「触发词」文字；爬取到信息后自动同步
-                    tagBtn.classList.add("mpl-trigger-empty");
-                    tagBtn.title = mplT("暂无触发词（爬取信息后自动同步）\n右键切换开/关");
-                }
-                if (!_trigOn || (_trigWords.length && !_activeTrigWords.length)) tagBtn.classList.add("mpl-trigger-off");
-                if (_trigPartial) tagBtn.classList.add("mpl-trigger-partial");
-                tagBtn.oncontextmenu = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (_trigWords.length >= 2) {
-                        this.showTriggerWordMenu(lora, e.clientX, e.clientY);
-                        return;
-                    }
-                    lora.triggerEnabled = (lora.triggerEnabled === false);
-                    this.renderEmbeddedList();
-                    this.updateWidget();
+                const _mask = mplTriggerMask(lora, _trigWords);
+                const _active = _trigWords.filter((w,i) => _mask[i]);
+                const _en = mplGetCurrentLanguage() === "en";
+                const _off = !mplTriggerOn(lora) || (_trigWords.length > 0 && !_active.length);
+                const _partial = _active.length > 0 && _active.length < _trigWords.length;
+                tagBtn.type = "button";
+                tagBtn.dataset.label = !_trigWords.length ? "" : _off ? (_en ? "Muted" : "已屏蔽") :
+                    (_partial ? _active.length + "/" + _trigWords.length + "  " : "") + _active[0].slice(0,24) + (_active.length > 1 ? " …" : "");
+                tagBtn.classList.toggle("mpl-trigger-empty", !_trigWords.length);
+                tagBtn.classList.toggle("mpl-trigger-off", !!_off);
+                tagBtn.classList.toggle("mpl-trigger-partial", _partial);
+                let _hint = _en ? (_off ? "Click to restore triggers" : "Click to mute triggers") :
+                    (_off ? "单击恢复触发词" : "单击屏蔽本行触发词");
+                if (_trigWords.length) _hint += _en ? " · Right-click to edit groups" : " · 右键分组管理";
+                else _hint = mplT("暂无触发词（爬取信息后自动同步）\n右键切换开/关");
+                tagBtn.title = _hint + (_active.length ? "\n" + _active.length + "/" + _trigWords.length + " · " +
+                    _active.slice(0,3).join(", ").slice(0,90) + (_active.length > 3 ? " …" : "") : "");
+                tagBtn.setAttribute("aria-label", tagBtn.title);
+                tagBtn.setAttribute("aria-pressed", String(!_off));
+                tagBtn.onclick = (e) => {
+                    e.preventDefault(); e.stopPropagation();
+                    mplTriggerToggleAll(lora, _trigWords);
+                    this.renderEmbeddedList(); this.updateWidget();
                 };
-                tagBtn.addEventListener("pointerdown", (e)=>e.stopPropagation());
+                tagBtn.oncontextmenu = (e) => {
+                    e.preventDefault(); e.stopPropagation();
+                    if (_trigWords.length) this.showTriggerWordMenu(lora, e.clientX, e.clientY);
+                    else tagBtn.onclick(e);
+                };
+                tagBtn.addEventListener("pointerdown", e => e.stopPropagation());
 
                 // 编辑按钮（蓝色背景，铅笔图标）
                 const editBtn = document.createElement("button");
@@ -19565,86 +19677,137 @@ app.registerExtension({
             };
 
             nodeType.prototype.showTriggerWordMenu = function(lora, x, y) {
-                const old = document.querySelector('.mpl-ctx-menu');
-                if (old) old.remove();
-                const words = mplSplitTriggerWords(lora?.tags || lora?.triggerWords);
+                document.querySelector(".mpl-ctx-menu")?.remove();
+                const raw = String(lora?.tags || lora?.triggerWords || "").trim();
+                const words = mplSplitTriggerWords(raw);
                 if (!words.length) return;
-                const menu = document.createElement("div");
-                menu.className = "mpl-ctx-menu";
-                menu.style.cssText = "position:fixed;z-index:10030;background:#1e1f26;border:1px solid #3b3c46;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,0.55);padding:6px;min-width:210px;max-width:300px;font-size:12.5px;color:#e8e8ee;";
-                menu.style.left = x + "px";
-                menu.style.top = y + "px";
-
-                const head = document.createElement("div");
-                head.textContent = mplTF`触发词（${words.length} 个）`;
-                head.style.cssText = "padding:5px 10px 7px;color:#9aa3b2;border-bottom:1px solid #33353f;margin-bottom:4px;";
-                menu.appendChild(head);
-
-                const mkAction = (label, danger, fn) => {
-                    const it = document.createElement("div");
-                    it.textContent = label;
-                    it.style.cssText = "padding:7px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;color:" + (danger ? "#ef6b7d" : "#d6d8e0") + ";";
-                    it.onmouseenter = () => it.style.background = danger ? "rgba(239,107,125,0.14)" : "rgba(108,140,255,0.16)";
-                    it.onmouseleave = () => it.style.background = "transparent";
-                    it.onclick = (ev) => {
-                        ev.stopPropagation();
-                        menu.remove();
-                        fn();
-                        this.renderEmbeddedList();
-                        this.updateWidget();
-                    };
-                    menu.appendChild(it);
+                const groups = mplTriggerGroups(words, raw);
+                const en = mplGetCurrentLanguage() === "en";
+                const tr = (cn, english) => en ? english : cn;
+                const el = (tag, cls, text) => {
+                    const item = document.createElement(tag);
+                    item.className = cls;
+                    if (text != null) item.textContent = text;
+                    return item;
                 };
-                mkAction(mplT("全部启用"), false, () => {
-                    lora.triggerEnabled = true;
-                    lora.triggerDisabled = [];
-                });
-                mkAction(mplT("全部屏蔽"), true, () => {
-                    lora.triggerEnabled = false;
-                });
-
-                const sep = document.createElement("div");
-                sep.style.cssText = "height:1px;background:#33353f;margin:5px 4px;";
-                menu.appendChild(sep);
-
-                words.forEach(word => {
-                    const row = document.createElement("label");
-                    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:7px;cursor:pointer;color:#d6d8e0;";
-                    row.onmouseenter = () => row.style.background = "rgba(108,140,255,0.12)";
-                    row.onmouseleave = () => row.style.background = "transparent";
-                    const cb = document.createElement("input");
-                    cb.type = "checkbox";
-                    cb.checked = !mplTriggerEffectivelyDisabled(lora, word);
-                    cb.addEventListener("pointerdown", e => e.stopPropagation());
-                    cb.onchange = () => {
-                        mplSetTriggerWordEnabled(lora, word, cb.checked);
-                        this.renderEmbeddedList();
-                        this.updateWidget();
-                    };
-                    const txt = document.createElement("span");
-                    txt.className = "mpl-trigger-word-label notranslate";
-                    txt.dataset.label = word;
-                    txt.setAttribute("translate", "no");
-                    txt.setAttribute("aria-label", word);
-                    txt.title = word;
-                    txt.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
-                    row.append(cb, txt);
-                    menu.appendChild(row);
-                });
-
+                const menu = el("div","mpl-ctx-menu mpl-triggers");
+                menu.setAttribute("role","dialog");
+                menu.setAttribute("aria-label",tr("触发词分组","Trigger groups"));
+                const css = el("style","");
+                css.textContent = ".mpl-triggers{display:flex;flex-direction:column;width:452px;position:fixed;z-index:10030;font:13px/1.38 \"Segoe UI\",\"Microsoft YaHei\",sans-serif;background:#1c2029;border:1px solid #40485c;color:#e8ecf5;box-shadow:0 14px 42px #0008;border-radius:12px;color-scheme:dark}\n.mpl-triggers [hidden]{display:none!important}\n.mpl-triggers .mt-head{background:#242a36;flex:none;padding:10px 13px 12px;border-bottom:1px solid #3b4252}\n.mpl-triggers .mt-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px}\n.mpl-triggers .mt-name{font-size:15px}\n.mpl-triggers .mt-num{color:#b5bfd3;font-size:12px;font-variant-numeric:tabular-nums}\n.mpl-triggers button{background:#30394b;color:#dae4fa;border:1px solid #46546d;min-width:0;min-height:26px;max-width:100%;border-radius:6px;cursor:pointer;font:inherit;line-height:1.35;padding:4px 8px;letter-spacing:normal;white-space:normal;overflow-wrap:anywhere;text-transform:none}\n.mpl-triggers button:disabled{cursor:default;opacity:.45}\n.mpl-triggers button.mt-close{margin-left:auto;color:#c2cbdb;background:transparent;font-size:20px;line-height:22px;padding:0 6px;border-color:transparent}\n.mpl-triggers button.mt-danger{color:#ffb4ae}\n.mpl-triggers .mt-head .mt-line+.mt-line{margin-top:8px}\n.mpl-triggers input.mt-search{width:130px;flex:1 1 110px;min-width:50px;font:inherit;padding:6px 9px;background:#161a22;border:1px solid #424e63;color:#e3ebfc;box-sizing:border-box;border-radius:6px}\n.mpl-triggers .mt-list{padding:0 13px;overflow:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#56627a transparent}\n.mpl-triggers .mt-group{padding:11px 0 13px;margin:0;border-bottom:1px solid #333b4b}\n.mpl-triggers .mt-title{font-size:13px;min-width:0;overflow-wrap:anywhere}\n.mpl-triggers .mt-sub{margin-bottom:8px}\n.mpl-triggers .mt-sub .mt-num{margin-right:auto}\n.mpl-triggers .mt-action{font-size:12px}\n.mpl-triggers .mt-only{color:#a5e8d8;background:#223e3c;border-color:#36615b}\n.mpl-triggers .mt-wrap{display:flex;flex-wrap:wrap;gap:5px}\n.mpl-triggers .mt-word{font-size:13px;color:#dce8ff;background:#263956;border-color:#385684;text-align:left}\n.mpl-triggers .mt-word[aria-pressed=false]{text-decoration:line-through;color:#a0a9b9;background:#202530;border-color:#383f4e}\n.mpl-triggers .mt-empty{text-align:center;padding:20px 10px;color:#c2cbdb}\n.mpl-triggers button:enabled:hover,.mpl-triggers button:focus-visible{color:white;border-color:#8bb6ff;background:#384f71}\n.mpl-triggers :focus-visible{outline:2px solid #95bbff;outline-offset:1px}\n@media (max-height:110px){.mpl-triggers .mt-group{padding-bottom:1px}.mpl-triggers button.mt-word{min-height:21px;padding-block:1px}}";
+                menu.appendChild(css);
+                const btn = (cls, label, action) => {
+                    const b = el("button",cls,label);
+                    b.type = "button";
+                    b.onclick = e => { e.stopPropagation(); action(); };
+                    return b;
+                };
+                const head = el("div","mt-head"), bar = el("div","mt-line");
+                const count = el("span","mt-num");
+                count.setAttribute("aria-live","polite");
+                const closeBtn = btn("mt-close","×",() => menu.remove());
+                closeBtn.setAttribute("aria-label",tr("关闭","Close"));
+                bar.append(el("b","mt-name",tr("触发词","Triggers")), count, closeBtn);
+                const find = el("input","mt-search");
+                find.type = "search";
+                find.autocomplete = "off";
+                find.placeholder = tr("搜索词或组名","Find a word or group");
+                find.setAttribute("aria-label",find.placeholder);
+                const controls = el("div","mt-line");
+                const list = el("div","mt-list");
+                let mask = mplTriggerMask(lora,words);
+                const blocks = [], chips = [];
+                function change(fn) {
+                    if (String(lora.tags || lora.triggerWords || "").trim() !== raw) { menu.remove(); return; }
+                    fn();
+                    mplStoreTriggerMask(lora, words, mask);
+                    refresh();
+                    thisNode.renderEmbeddedList();
+                    thisNode.updateWidget();
+                }
+                const thisNode = this;
+                const all = btn("mt-action",tr("全部启用","Enable all"),() => change(() => mask.fill(true)));
+                const none = btn("mt-action mt-danger",tr("全部屏蔽","Mute all"),() => change(() => mask.fill(false)));
+                controls.append(find,all,none);
+                head.append(bar,controls);
+                menu.append(head,list);
+                const variants = groups.filter(g => g.variant);
+                for (const [k,g] of groups.entries()) {
+                    const part = el("section","mt-group");
+                    const title = el("div","mt-line mt-sub");
+                    const name = g.common ? tr("通用 · ","Base · ") + g.title :
+                        groups.length === 1 ? tr("全部触发词","All triggers") : g.title;
+                    const label = el("b","mt-title",name);
+                    label.title = name;
+                    const num = el("span","mt-num");
+                    title.append(label, num);
+                    if (g.variant && variants.length > 1) {
+                        const only = btn("mt-action mt-only",tr("只用这套","Solo"),() => change(() => {
+                            const off = !mask.some(Boolean);
+                            for (const v of variants) for (const i of v.indices) mask[i] = v === g;
+                            if (off) for (const v of groups) if (v.common) for (const i of v.indices) mask[i] = true;
+                        }));
+                        only.title = tr("只启用这一套，保留通用词的选择","Keep base words and use this variant");
+                        title.append(only);
+                    }
+                    const toggle = btn("mt-action mt-toggle","",() => change(() => {
+                        const enable = !g.indices.some(i => mask[i]);
+                        for (const i of g.indices) mask[i] = enable;
+                    }));
+                    title.append(toggle);
+                    const wrap = el("div","mt-wrap");
+                    for (const i of g.indices) {
+                        const b = btn("mt-word notranslate",words[i],() => change(() => { mask[i] = !mask[i]; }));
+                        b.dataset.index = String(i);
+                        b.setAttribute("translate","no");
+                        wrap.append(b);
+                        chips[i] = b;
+                    }
+                    part.append(title,wrap);
+                    list.append(part);
+                    blocks.push({g, part, num, toggle, key:name.toLowerCase()});
+                }
+                const empty = el("div","mt-empty",tr("没有匹配的触发词","No matching triggers"));
+                empty.hidden = true;
+                list.append(empty);
+                function refresh() {
+                    const n = mask.filter(Boolean).length;
+                    count.textContent = n + " / " + words.length + tr(" 已启用"," enabled");
+                    all.disabled = n === words.length;
+                    none.disabled = n === 0;
+                    chips.forEach((b,i) => {
+                        b.setAttribute("aria-pressed", String(mask[i]));
+                        b.title = mask[i] ? tr("单击屏蔽","Click to mute") : tr("单击恢复","Click to restore");
+                    });
+                    for (const {g,num,toggle} of blocks) {
+                        const on = g.indices.filter(i => mask[i]).length;
+                        num.textContent = on + "/" + g.indices.length;
+                        toggle.textContent = on ? tr("屏蔽本组","Mute group") : tr("启用本组","Enable group");
+                        toggle.title = tr("作用于整组，包括未显示的词","Applies to this entire group, including filtered words");
+                    }
+                }
+                refresh();
                 mplBodyAppend(menu);
-                const r = menu.getBoundingClientRect();
-                if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
-                if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
-                ["pointerdown", "mousedown", "wheel"].forEach(ev =>
-                    menu.addEventListener(ev, e => e.stopPropagation(), { passive: ev === "wheel" }));
-
-                const close = (ev) => {
-                    if (menu.contains(ev.target)) return;
-                    menu.remove();
-                    document.removeEventListener("pointerdown", close, true);
+                const {signal, place} = mplFitContextMenu(menu,x,y,true);
+                find.oninput = () => {
+                    const q = find.value.trim().toLowerCase();
+                    for (const {part,g,key} of blocks) {
+                        for (const i of g.indices) chips[i].hidden = !key.includes(q) && !words[i].toLowerCase().includes(q);
+                        part.hidden = !g.indices.some(i => !chips[i].hidden);
+                    }
+                    empty.hidden = blocks.some(b => !b.part.hidden);
+                    list.scrollTop = 0;
+                    place();
                 };
-                setTimeout(() => document.addEventListener("pointerdown", close, true), 0);
+                for (const ev of ["pointerdown","mousedown","click","dblclick","keydown","keyup","contextmenu"]) {
+                    menu.addEventListener(ev,e => e.stopPropagation());
+                }
+                document.addEventListener("pointerdown",e => { if (!menu.contains(e.target)) menu.remove(); },{capture:true,signal});
+                document.addEventListener("keydown",e => {
+                    if (e.key === "Escape" && menu.isConnected) {
+                        e.preventDefault();e.stopPropagation();menu.remove();
+                    }
+                },{capture:true,signal});
             };
 
             nodeType.prototype.showLoraRowContextMenu = function(lora, type, fIdx, lIdx, x, y) {
@@ -19717,9 +19880,7 @@ app.registerExtension({
 
                 mplBodyAppend(menu);
                 // 边界修正
-                const r = menu.getBoundingClientRect();
-                if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
-                if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
+                mplFitContextMenu(menu,x,y);
 
                 const closeHandler = (ev) => {
                     if (menu.contains(ev.target)) return;
@@ -19836,9 +19997,7 @@ app.registerExtension({
                 }, false, 'edit');
 
                 mplBodyAppend(menu);
-                const r = menu.getBoundingClientRect();
-                if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
-                if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
+                mplFitContextMenu(menu,x,y);
 
                 const closeHandler = (ev) => {
                     if (menu.contains(ev.target)) return;
@@ -19979,9 +20138,7 @@ app.registerExtension({
                 }, true, 'trash');
 
                 mplBodyAppend(menu);
-                const r = menu.getBoundingClientRect();
-                if (r.right > window.innerWidth) menu.style.left = (window.innerWidth - r.width - 6) + "px";
-                if (r.bottom > window.innerHeight) menu.style.top = (window.innerHeight - r.height - 6) + "px";
+                mplFitContextMenu(menu,x,y);
 
                 const closeHandler = (ev) => {
                     if (menu.contains(ev.target)) return;
@@ -23141,13 +23298,301 @@ html.mpl-zoom-hidden .mpl-embedded-container { display: none !important; }
 }
 
 // 节点标题栏右上角 GitHub 图标：点击打开插件仓库地址
+// MA Super Gallery shortcut. Only the current graph, never sibling tabs or other galleries.
+const mplSuperPending = new WeakSet();
+function mplSuperLabel(zh, en) { return mplGetCurrentLanguage() === "en" ? en : zh; }
+function mplSuperTitle() {
+    return mplSuperLabel("定位到 lyw-Gallery Super 画廊", "Focus lyw-Gallery Super") +
+        " · Danbooru / Gelbooru / Civitai / Pixiv";
+}
+function mplSuperRoom(source, entry, nodes) {
+    const [x, y] = source.pos, [w, h] = source.size;
+    const [gw, gh] = entry.size;
+    // Include the title bar and leave enough space for resizing.
+    const boxes = nodes.filter(n => n.pos && n.size).map(n =>
+        [n.pos[0], n.pos[1], n.pos[0] + n.size[0], n.pos[1] + n.size[1]]);
+    for (const pos of [[x+w+72,y],[x-gw-72,y],[x,y+h+72],[x,y-gh-72]]) {
+        const [px,py] = pos;
+        if (boxes.every(([a,b,c,d]) => px+gw+40 < a || py+gh+54 < b || px > c+40 || py > d+54))
+            return pos;
+    }
+    return [boxes.reduce((m,b) => Math.max(m,b[2]),x+w)+72,y];
+}
+function mplSuperGallerySource(node, tr = mplSuperLabel) {
+    try {
+        const st = node?.properties?.sg_ui_state || {};
+        const site = String(st.source_site || node?.properties?.source_site || "").trim().toLowerCase();
+        if (site === "danbooru") return "Danbooru";
+        if (site === "gelbooru") return "Gelbooru";
+        if (site === "civitai") return "Civitai";
+        if (site === "pixiv") return tr("P站", "Pixiv");
+        return tr("站源未记录", "Source unknown");
+    } catch (e) { return tr("站源未记录", "Source unknown"); }
+}
+function mplPickCanvasNode(title, hintText, list, tr, badgeOf) {
+    return new Promise((resolve) => {
+        document.querySelectorAll(".mpl-dialog-overlay").forEach(el => el.remove());
+        const abort = new AbortController();
+        const { signal } = abort;
+        const overlay = document.createElement("div");
+        overlay.className = "mpl-dialog-overlay";
+        overlay.style.cssText = "position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;";
+        const box = document.createElement("div");
+        box.className = "mpl-dialog";
+        box.style.cssText = "box-sizing:border-box;width:min(520px,92vw);max-height:min(72vh,620px);display:flex;flex-direction:column;background:#1e1f26;border:1px solid #3b3d49;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.72);color:#e8e8ee;font:13px/1.55 sans-serif;padding:16px 18px 14px;";
+        const finish = (value) => {
+            abort.abort();
+            overlay.remove();
+            resolve(value || null);
+        };
+        const head = document.createElement("div");
+        head.textContent = title;
+        head.style.cssText = "font-size:14px;font-weight:700;color:#f2f3f7;margin-bottom:6px;";
+        const hint = document.createElement("div");
+        hint.textContent = hintText;
+        hint.style.cssText = "font-size:12.5px;color:#a9b0c0;margin-bottom:10px;";
+        const listEl = document.createElement("div");
+        listEl.style.cssText = "display:flex;flex-direction:column;gap:6px;overflow-y:auto;min-height:0;padding-right:2px;";
+        let first = null;
+        for (const node of list) {
+            const id = "#" + node.id;
+            const site = badgeOf(node);
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "mpl-super-gallery-choice";
+            row.style.cssText = "display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #3b3d49;border-radius:8px;background:#26272d;color:#e8e8ee;cursor:pointer;text-align:left;font:inherit;";
+            const idEl = document.createElement("span");
+            idEl.textContent = id;
+            idEl.style.cssText = "flex:none;width:52px;color:#9aa3b8;font-variant-numeric:tabular-nums;";
+            const siteEl = document.createElement("span");
+            siteEl.textContent = site;
+            siteEl.style.cssText = "flex:none;min-width:96px;padding:2px 8px;border-radius:999px;background:#2d3a5c;color:#bcd0ff;font-size:12px;text-align:center;white-space:nowrap;";
+            const nameEl = document.createElement("span");
+            nameEl.textContent = String(node.title || "SuperGalleryNode").replace(/[\r\n]+/g, " ");
+            nameEl.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d8dae4;";
+            row.append(idEl, siteEl, nameEl);
+            row.addEventListener("mouseenter", () => { row.style.background = "#303447"; row.style.borderColor = "#6c8cff"; });
+            row.addEventListener("mouseleave", () => { row.style.background = "#26272d"; row.style.borderColor = "#3b3d49"; });
+            row.addEventListener("click", (e) => { e.stopPropagation(); finish(node); });
+            listEl.appendChild(row);
+            if (!first) first = row;
+        }
+        box.append(head, hint, listEl);
+        const footer = document.createElement("div");
+        footer.style.cssText = "display:flex;justify-content:flex-end;margin-top:12px;flex:none;";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = tr("取消", "Cancel");
+        cancel.style.cssText = "padding:6px 14px;border-radius:8px;font-size:12.5px;cursor:pointer;border:1px solid #3b3d49;background:#26272d;color:#c8cad6;";
+        cancel.addEventListener("click", (e) => { e.stopPropagation(); finish(null); });
+        footer.appendChild(cancel);
+        box.appendChild(footer);
+        ["pointerdown", "mousedown", "click", "dblclick", "wheel"].forEach(ev =>
+            overlay.addEventListener(ev, (e) => e.stopPropagation(), { passive: ev === "wheel" }));
+        overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) finish(null); });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(null); }
+        }, { capture: true, signal });
+        overlay.appendChild(box);
+        mplBodyAppend(overlay);
+        setTimeout(() => { try { first?.focus(); } catch (e) {} }, 30);
+    });
+}
+function mplPickSuperGallery(title, list, tr) {
+    return mplPickCanvasNode(title,
+        tr("当前画布有多个 Super 画廊，点击一项直接定位：", "Multiple Super Galleries on this canvas. Click one to focus it:"),
+        list, tr, n => mplSuperGallerySource(n, tr));
+}
+async function mplOpenSuperGallery(source, canvas = app.canvas) {
+    const graph = source.graph;
+    const active = () => graph && canvas && app.canvas === canvas &&
+        (canvas.graph || app.graph) === graph && source.graph === graph;
+    if (!active() || mplSuperPending.has(graph)) return;
+    const type = "SuperGalleryNode";
+    const nodes = () => Array.from(graph._nodes || graph.nodes || []);
+    const galleries = () => nodes().filter(n => (n.type || n.comfyClass) === type);
+    const tr = mplSuperLabel;
+    const notReady = () => mplAlert(tr("找不到 MA 内置的 Super 画廊。请检查插件是否已加载。",
+        "MA Super Gallery is unavailable. Please check whether the plugin is loaded."));
+    mplSuperPending.add(graph);
+    try {
+        if (typeof canvas.centerOnNode !== "function") return await notReady();
+        const list = galleries();
+        let target = list[0];
+        const title = mplSuperTitle();
+        if (list.length > 1) {
+            target = await mplPickSuperGallery(title, list, tr);
+            if (!target || !active()) return;
+        } else if (target) {
+            if (!await mplConfirm(tr("定位到当前画布已有的 Super 画廊 #", "Focus existing Super Gallery #") +
+                target.id + tr(" 吗？","?"), { title, okText: tr("定位","Focus") })) return;
+        } else {
+            if (canvas.read_only || graph.read_only) return await mplAlert(tr(
+                "当前画布只读，不能添加画廊。","Cannot add a gallery to a read-only canvas."));
+            const lg = typeof LiteGraph !== "undefined" ? LiteGraph : window.LiteGraph;
+            if (!lg?.createNode || (lg.registered_node_types && !lg.registered_node_types[type])) return await notReady();
+            if (!await mplConfirm(tr(
+                "当前画布没有 Super 画廊。要新建一个并定位吗？只添加独立节点，不连线、不运行。",
+                "No Super Gallery on this canvas. Add and focus one unconnected node without running the workflow?"),
+                { title, okText: tr("新建并定位","Create and focus") })) return;
+            if (!active() || !nodes().includes(source) || canvas.read_only || graph.read_only) return;
+            if (galleries().length) return await mplAlert(tr(
+                "已有画廊加入当前画布，请再次点击入口选择。","A gallery was added. Click the shortcut again to choose."));
+            target = lg.createNode(type);
+            if (!target || (target.type || target.comfyClass) !== type) return await notReady();
+            target.pos = mplSuperRoom(source,target,nodes());
+            graph.beforeChange?.();
+            try { graph.add(target); } finally { graph.afterChange?.(); }
+        }
+        if (!active() || !nodes().includes(source) || !galleries().includes(target)) return;
+        canvas.centerOnNode(target);
+        if (typeof canvas.selectNode === "function") canvas.selectNode(target, false);
+        else canvas.selectNodes?.([target]);
+        canvas.setDirty?.(true,true);
+    } catch (err) {
+        console.warn("[MA] Super Gallery shortcut", err);
+        await mplAlert(tr("未能定位 Super 画廊，请检查当前画布。","Could not focus Super Gallery. Check the current canvas."));
+    } finally {
+        mplSuperPending.delete(graph);
+    }
+}
+// Gallery title-bar shortcut: focus an existing MA Loader on the current graph.
+const mplLoaderPending = new WeakSet();
+async function mplFocusLoader(source, canvas = app.canvas) {
+    const graph = source.graph;
+    const active = () => graph && canvas && app.canvas === canvas &&
+        (canvas.graph || app.graph) === graph && source.graph === graph;
+    if (!active() || mplLoaderPending.has(graph)) return;
+    const nodes = () => Array.from(graph._nodes || graph.nodes || []);
+    const loaders = () => nodes().filter(n => (n.type || n.comfyClass) === NODE_NAME);
+    const tr = mplSuperLabel;
+    mplLoaderPending.add(graph);
+    try {
+        if (typeof canvas.centerOnNode !== "function") {
+            return await mplAlert(tr("当前画布不支持定位节点。", "This canvas does not support focusing nodes."));
+        }
+        const list = loaders();
+        if (!list.length) return await mplAlert(tr("当前画布没有 MA 加载器。", "No MA Loader on this canvas."));
+        let target = list[0];
+        if (list.length > 1) {
+            target = await mplPickCanvasNode(tr("定位 MA 加载器", "Focus MA Loader"),
+                tr("当前画布有多个 MA 加载器，点击一项直接定位：", "Multiple MA Loaders on this canvas. Click one to focus it:"),
+                list, tr, () => "MA-Loader");
+            if (!target || !active()) return;
+        }
+        if (!active() || !nodes().includes(source) || !loaders().includes(target)) return;
+        canvas.centerOnNode(target);
+        if (typeof canvas.selectNode === "function") canvas.selectNode(target, false);
+        else canvas.selectNodes?.([target]);
+        canvas.setDirty?.(true, true);
+    } catch (err) {
+        console.warn("[MA] Loader shortcut", err);
+        await mplAlert(tr("未能定位 MA 加载器，请检查当前画布。", "Could not focus the MA Loader. Check the current canvas."));
+    } finally {
+        mplLoaderPending.delete(graph);
+    }
+}
+function mplAddSuperGalleryButton(node) {
+    if ((node.type || node.comfyClass) !== NODE_NAME ||
+        node.title_buttons?.some(b => b?.name === "mpl_super_gallery")) return;
+    const btn = node.addTitleButton({name:"mpl_super_gallery", text:"Locate", height:18, fontSize:12, xOffset:-12});
+    if (!btn) return;
+    // LiteGraph uses PrimeIcons for all title buttons. Draw a system-font label
+    // while keeping its original rectangular hit target.
+    if (btn._last_area) {
+        btn.getWidth = () => mplSuperLabel(90, 96);
+        btn.draw = function(ctx, x, y) {
+            if (!this.visible) return;
+            const width = this.getWidth(ctx);
+            x += this.xOffset || 0;
+            y += this.yOffset || 0;
+            this._last_area[0] = x; this._last_area[1] = y;
+            this._last_area[2] = width; this._last_area[3] = this.height;
+            ctx.save();
+            try {
+                ctx.fillStyle="#ffffff";
+                ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="600 12px system-ui, sans-serif";
+                ctx.fillText(mplSuperLabel("定位到画廊","Focus Gallery"),x+2,y+this.height/2,width-4);
+            } finally { ctx.restore(); }
+        };
+    } else btn.text=mplSuperLabel("定位到画廊","Focus Gallery");
+    // This version of LGraphButton has no DOM tooltip. Preserve the canvas title.
+    let hover;
+    const clear = () => {
+        if (hover && hover.el.title === hover.tip) hover.el.title = hover.old;
+        hover = null;
+    };
+    const move = node.onMouseMove, leave = node.onMouseLeave, click = node.onTitleButtonClick;
+    node.onMouseMove = function(e, pos, canvas) {
+        const r = move?.apply(this,arguments), el=canvas?.canvas;
+        if (el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1])) {
+            if (!hover) hover = {el,old:el.title,tip:mplSuperTitle()};
+            el.title = hover.tip;
+        } else clear();
+        return r;
+    };
+    node.onMouseLeave = function() { clear(); return leave?.apply(this,arguments); };
+    node.onTitleButtonClick = function(button, canvas) {
+        if (button?.name !== "mpl_super_gallery") return click?.apply(this,arguments);
+        clear();
+        return mplOpenSuperGallery(this, canvas);
+    };
+}
+
+function mplLocateLoaderTitle() {
+    return mplSuperLabel("定位到当前画布的 MA 加载器", "Focus the MA Loader on this canvas");
+}
+function mplAddLocateLoaderButton(node) {
+    if ((node.type || node.comfyClass) !== "SuperGalleryNode" ||
+        node.title_buttons?.some(b => b?.name === "mpl_locate_loader")) return;
+    const btn = node.addTitleButton({name:"mpl_locate_loader", text:"Locate", height:18, fontSize:12, xOffset:-12});
+    if (!btn) return;
+    if (btn._last_area) {
+        btn.getWidth = () => mplSuperLabel(96, 96);
+        btn.draw = function(ctx, x, y) {
+            if (!this.visible) return;
+            const width = this.getWidth(ctx);
+            x += this.xOffset || 0;
+            y += this.yOffset || 0;
+            this._last_area[0] = x; this._last_area[1] = y;
+            this._last_area[2] = width; this._last_area[3] = this.height;
+            ctx.save();
+            try {
+                ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="600 12px system-ui, sans-serif";
+                ctx.fillStyle="#ffffff";
+                ctx.fillText(mplSuperLabel("定位到加载器","Focus Loader"),x+2,y+this.height/2,width-4);
+            } finally { ctx.restore(); }
+        };
+    } else btn.text=mplSuperLabel("定位到加载器","Focus Loader");
+    let hover;
+    const clear = () => {
+        if (hover && hover.el.title === hover.tip) hover.el.title = hover.old;
+        hover = null;
+    };
+    const move = node.onMouseMove, leave = node.onMouseLeave, click = node.onTitleButtonClick;
+    node.onMouseMove = function(e, pos, canvas) {
+        const r = move?.apply(this,arguments), el=canvas?.canvas;
+        if (el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1])) {
+            if (!hover) hover = {el,old:el.title,tip:mplLocateLoaderTitle()};
+            el.title = hover.tip;
+        } else clear();
+        return r;
+    };
+    node.onMouseLeave = function() { clear(); return leave?.apply(this,arguments); };
+    node.onTitleButtonClick = function(button, canvas) {
+        if (button?.name !== "mpl_locate_loader") return click?.apply(this,arguments);
+        clear();
+        return mplFocusLoader(this, canvas);
+    };
+}
+
 const MPL_REPO_URL = "https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader";
 function mplAddRepoTitleButton(node) {
     if (!node || typeof node.addTitleButton !== "function") return;
     try {
         const buttons = Array.isArray(node.title_buttons) ? node.title_buttons : [];
         // SuperGallery 皮肤也会给画廊节点加 GitHub 按钮，任一已存在就不重复添加
-        if (buttons.some((b) => b && (b.name === "mpl_github" || b.name === "sg_github"))) return;
+        if (buttons.some((b) => b && (b.name === "mpl_github" || b.name === "sg_github"))) { mplAddSuperGalleryButton(node); mplAddLocateLoaderButton(node); return; }
         const btn = node.addTitleButton({
             name: "mpl_github",
             text: String.fromCodePoint(0xe9b5), // PrimeIcons pi-github
@@ -23175,6 +23620,8 @@ function mplAddRepoTitleButton(node) {
             }
             return origTitleButtonClick ? origTitleButtonClick.apply(this, arguments) : undefined;
         };
+        mplAddSuperGalleryButton(node);
+        mplAddLocateLoaderButton(node);
     } catch (e) { /* 标题栏接口不可用时忽略 */ }
 }
 

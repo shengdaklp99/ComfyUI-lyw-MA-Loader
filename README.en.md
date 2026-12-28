@@ -10,6 +10,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.36
+
+- **Trigger management upgrades**: the trigger right-click panel now supports search, per-word enable/mute, whole-group toggles and **Solo**, and opens for single triggers too; left-click quickly mutes or restores the whole row; triggers group by double separators, blank lines or matching outfit markers, and duplicate words can be toggled independently by position and saved with the workflow
+- **Loader ↔ gallery shortcuts**: the MA Loader title bar adds **Go to Gallery**, and the gallery node title bar adds **Go to Loader**; with multiple nodes a clickable list opens, and the gallery list shows each node's source site; when no gallery exists you can confirm to create and focus one
+- **Viewport-aware context menus**: base model, preset, LoRA row, add-card and folder menus stay inside the visible viewport and scroll when long, so top or bottom options are no longer unreachable
+
 ### 1.0.35
 
 - **Multi-site gallery node**: built-in `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)` with search, sorting, time range, rating and workflow filters, favorites, history and pagination across Danbooru, Gelbooru, Civitai and Pixiv; the Civitai API key is shared with the MA loader
@@ -24,12 +30,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - Added a GitHub icon to the top-right of the node title bar that opens the plugin repository
 - Filled in English translations for dynamic backend error and status messages, so English mode no longer shows Chinese notices
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.33)</summary>
+
 ### 1.0.33
 
 - Fixed base-model detection from image generation metadata (A1111 / Civitai text) missing the inline `Steps: … Model: xxx` form: it now correctly extracts the model name from comma-separated `Model / Checkpoint / Base Model` fields without pulling in the following `Seed` or other fields
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.32)</summary>
 
 ### 1.0.32
 
