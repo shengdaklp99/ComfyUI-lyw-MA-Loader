@@ -161,7 +161,8 @@ const MPL_I18N_EN = {
     "折叠面板（只留图标）": "Collapse panel (icons only)",
     "MA 工具": "MA Tools",
     "修改后需要重启 ComfyUI 才会生效。": "Takes effect after restarting ComfyUI.",
-    "启用画廊": "Enable gallery",
+    "启用高级下拉菜单": "Enable advanced dropdown",
+    "ComfyUI 原生弹窗": "ComfyUI native picker",
     "开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。": "When enabled, model selection uses the plugin's image gallery; when disabled it falls back to ComfyUI's native LoRA picker, suited to users who prefer the native dialog.",
     "已保存。重启 ComfyUI 后生效。": "Saved. Takes effect after restarting ComfyUI.",
     "显示悬浮面板": "Show floating panel",
@@ -4685,7 +4686,7 @@ function mplShowManagerSettings() {
     const left = document.createElement("div");
     left.style.cssText = "flex:1;min-width:0;";
     const rowTitle = document.createElement("div");
-    rowTitle.textContent = mplT("启用画廊");
+    rowTitle.textContent = mplT("启用高级下拉菜单");
     rowTitle.style.cssText = "font-size:13px;font-weight:600;margin-bottom:4px;";
     const rowDesc = document.createElement("div");
     rowDesc.textContent = mplT("开启后，模型选择使用插件自带的图片画廊界面；关闭则回落到 ComfyUI 原生 LoRA 选择弹窗，适合不习惯画廊的人。");
@@ -4694,26 +4695,28 @@ function mplShowManagerSettings() {
     left.appendChild(rowDesc);
 
     let enabled = mplGalleryEnabled();
-    const switchBtn = document.createElement("button");
-    switchBtn.type = "button";
-    switchBtn.style.cssText = "flex:0 0 auto;width:46px;height:24px;border-radius:12px;border:none;cursor:pointer;position:relative;transition:background .15s;margin-top:2px;";
-    const knob = document.createElement("span");
-    knob.style.cssText = "position:absolute;top:2px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s;";
-    switchBtn.appendChild(knob);
-    const paintSwitch = () => {
-        switchBtn.style.background = enabled ? "#6c8cff" : "#454856";
-        knob.style.left = enabled ? "24px" : "2px";
-    };
-    paintSwitch();
-    switchBtn.onclick = () => {
-        enabled = !enabled;
+    const gallerySelect = document.createElement("select");
+    gallerySelect.style.cssText = "flex:0 0 auto;min-width:150px;padding:6px 8px;background:#15161c;border:1px solid #3b3c46;border-radius:7px;color:#e8e8ee;font-size:12.5px;outline:none;cursor:pointer;margin-top:2px;";
+    [
+        ["1", mplT("启用高级下拉菜单")],
+        ["0", mplT("ComfyUI 原生弹窗")],
+    ].forEach(([value, label]) => {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        opt.style.background = "#1e1f26";
+        opt.style.color = "#e8e8ee";
+        gallerySelect.appendChild(opt);
+    });
+    gallerySelect.value = enabled ? "1" : "0";
+    gallerySelect.onchange = () => {
+        enabled = gallerySelect.value === "1";
         mplSetGalleryEnabled(enabled);
-        paintSwitch();
         note.textContent = mplT("已保存。重启 ComfyUI 后生效。");
         note.style.color = "#ffd166";
     };
     row.appendChild(left);
-    row.appendChild(switchBtn);
+    row.appendChild(gallerySelect);
     body.appendChild(row);
     body.appendChild(note);
 

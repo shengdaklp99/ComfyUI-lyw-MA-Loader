@@ -10,6 +10,10 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.37
+
+- **Advanced dropdown setting**: the gallery switch under Other settings is now a dropdown with **Enable advanced dropdown / ComfyUI native picker**; the choice is saved and takes effect after restarting ComfyUI
+
 ### 1.0.36
 
 - **Trigger management upgrades**: the trigger right-click panel now supports search, per-word enable/mute, whole-group toggles and **Solo**, and opens for single triggers too; left-click quickly mutes or restores the whole row; triggers group by double separators, blank lines or matching outfit markers, and duplicate words can be toggled independently by position and saved with the workflow
@@ -24,14 +28,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - **Unified language setting**: the gallery, MA loader and Style Filter follow ComfyUI's interface language, and can also be switched between Chinese / English under Other settings → Interface language
 - MA-Loader prompt parsing now filters LLM instruction text and supports Switch / PreviewAny / StringConcatenate branches; collaborator patches merged (slot preservation, family matching, duplicate prompts, etc.)
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.34)</summary>
+
 ### 1.0.34
 
 - Added a unified **Civitai API Key** setting under both Other settings and the MA node's Settings dialog: the key saved here is used first, and when unset or cleared the loader automatically falls back to the key in Lora Manager
 - Added a GitHub icon to the top-right of the node title bar that opens the plugin repository
 - Filled in English translations for dynamic backend error and status messages, so English mode no longer shows Chinese notices
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.33)</summary>
 
 ### 1.0.33
 
