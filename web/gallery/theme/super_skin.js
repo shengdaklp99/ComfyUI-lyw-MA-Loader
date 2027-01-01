@@ -109,20 +109,38 @@ function sgAddRepoTitleButton(node) {
     const btn = node.addTitleButton({
       name: "sg_github",
       text: String.fromCodePoint(0xe9b5), // PrimeIcons pi-github
-      fontSize: 18,
-      height: 18,
-      fgColor: "#000000",
+      fontSize: 17,
+      height: 20,
+      fgColor: "#dbe7f0",
       xOffset: -10, // 往左移一点，避免贴着节点右上圆角
     });
+    let githubHover = false;
     if (btn && typeof btn.draw === "function") {
-      // 当前前端 LGraphButton 会沿用画布当前的标题文字颜色（白色），这里固定画成黑色。
+      // 与其他标题栏图标统一：默认冷白灰，悬停纯白。
       const origDraw = btn.draw.bind(btn);
       btn.draw = function (ctx, x, y) {
         if (!this.visible) return;
         const prevFill = ctx.fillStyle;
-        ctx.fillStyle = "#000000";
+        ctx.fillStyle = githubHover ? "#ffffff" : "#dbe7f0";
         origDraw(ctx, x, y);
         ctx.fillStyle = prevFill;
+      };
+      const prevMove = node.onMouseMove, prevLeave = node.onMouseLeave;
+      node.onMouseMove = function (e, pos, canvas) {
+        const r = prevMove?.apply(this, arguments), el = canvas?.canvas;
+        const inside = !!(el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0], pos[1]));
+        if (inside !== githubHover) {
+          githubHover = inside;
+          node.setDirtyCanvas?.(true, true);
+        }
+        return r;
+      };
+      node.onMouseLeave = function () {
+        if (githubHover) {
+          githubHover = false;
+          node.setDirtyCanvas?.(true, true);
+        }
+        return prevLeave?.apply(this, arguments);
       };
     }
     const origTitleButtonClick = node.onTitleButtonClick;

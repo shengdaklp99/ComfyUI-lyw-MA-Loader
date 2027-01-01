@@ -144,7 +144,7 @@ const EXTRA_CSS = `
   width:22px; height:22px; flex:0 0 22px;
   display:inline-flex !important; align-items:center; justify-content:center; padding:0;
   border:0; border-radius:50%; cursor:pointer;
-  background:rgba(0,0,0,0.5); color:#fff; backdrop-filter:blur(4px);
+  background:rgba(0,0,0,0.62); color:#fff;
 }
 .sg-scope .sg-card-author svg{ width:14px; height:14px; }
 .sg-scope .sg-card-author:hover{ background:#2e6fe6; transform:scale(1.1); }

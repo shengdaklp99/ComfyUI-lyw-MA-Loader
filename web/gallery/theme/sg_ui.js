@@ -152,6 +152,22 @@ const CSS = `
 .sg-select:hover{ background-color:var(--sg-ctl-hover) !important; }
 .sg-select:disabled{ opacity:.42 !important; cursor:not-allowed !important; }
 .sg-select option{ background:#3a3a3b; color:#fff; }
+/* 自绘下拉菜单：文字左内边距与按钮完全相同，避免系统原生弹层在不同文字长度下对齐不一致 */
+.sg-custom-select-menu{
+  position:fixed; box-sizing:border-box; padding:0; margin:0;
+  background:#3a3a3b; border:1px solid #77777a; border-radius:0;
+  box-shadow:0 8px 22px rgba(0,0,0,.5);
+  overflow-y:auto; overflow-x:hidden; z-index:1000000;
+  font-family:"SF Pro Text","Segoe UI Variable Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  user-select:none;
+}
+.sg-custom-select-option{
+  height:24px; line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  cursor:pointer; color:#fff; background:transparent; box-sizing:border-box;
+}
+.sg-custom-select-option:hover, .sg-custom-select-option.is-active{ background:#4c4c4c; }
+.sg-custom-select-option.is-selected{ background:#6ba8e8; color:#111; }
+.sg-custom-select-option.is-disabled{ opacity:.45; cursor:not-allowed; }
 
 /* 文本输入：深一档的凹槽 */
 .sg-input{
@@ -225,8 +241,8 @@ const CSS = `
 /* 底部状态条 */
 .sg-status{
   display:flex; align-items:center; gap:4px; padding:3px 4px;
-  border-radius:12px; background:rgba(18,18,18,.72);
-  backdrop-filter:blur(6px); box-shadow:0 4px 14px rgba(0,0,0,.35);
+  border-radius:12px; background:rgba(18,18,18,.84);
+  box-shadow:0 4px 14px rgba(0,0,0,.35);
   color:#fff;
 }
 .sg-status .sg-btn{ background:transparent !important; }
@@ -248,10 +264,150 @@ const CSS = `
 }
 `;
 
+/* ===== 统一自绘 select 下拉（原生弹层无法稳定控制左内边距） ===== */
+let sgSelectMenuState = null;
+
+function closeSgSelectMenu() {
+  const st = sgSelectMenuState;
+  if (!st) return;
+  sgSelectMenuState = null;
+  try { st.menu.remove(); } catch (e) { /* 忽略 */ }
+  try { st.select.classList.remove('sg-select-open'); } catch (e) { /* 忽略 */ }
+  document.removeEventListener('pointerdown', st.onDocDown, true);
+  document.removeEventListener('keydown', st.onKey, true);
+  window.removeEventListener('resize', st.onClose, true);
+  window.removeEventListener('scroll', st.onScroll, true);
+}
+
+function openSgSelectMenu(select) {
+  if (!select || select.disabled) return;
+  if (sgSelectMenuState && sgSelectMenuState.select === select) {
+    closeSgSelectMenu();
+    return;
+  }
+  closeSgSelectMenu();
+  const rect = select.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const cs = getComputedStyle(select);
+  const scale = select.offsetHeight > 0 ? rect.height / select.offsetHeight : 1;
+  const safeScale = scale > 0.1 ? scale : 1;
+  const menu = document.createElement('div');
+  menu.className = 'sg-custom-select-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.style.left = `${rect.left}px`;
+  menu.style.top = `${rect.bottom + 2}px`;
+  menu.style.minWidth = `${rect.width / safeScale}px`;
+  menu.style.maxWidth = `${Math.max(120, ((window.innerWidth || 1280) - rect.left - 8) / safeScale)}px`;
+  menu.style.maxHeight = `${Math.max(80, ((window.innerHeight || 900) - rect.bottom - 12) / safeScale)}px`;
+  menu.style.transformOrigin = 'top left';
+  if (Math.abs(safeScale - 1) > 0.001) menu.style.transform = `scale(${safeScale})`;
+  menu.style.fontSize = cs.fontSize || '11.5px';
+  menu.style.fontFamily = cs.fontFamily || '';
+  menu.style.fontWeight = cs.fontWeight || '500';
+  const padLeft = parseFloat(cs.paddingLeft) || 12;
+  const padRight = parseFloat(cs.paddingRight) || 12;
+
+  const items = [];
+  Array.from(select.options || []).forEach((opt) => {
+    const item = document.createElement('div');
+    item.className = 'sg-custom-select-option';
+    item.setAttribute('role', 'option');
+    item.textContent = opt.textContent;
+    item.style.padding = `0 ${padRight}px 0 ${padLeft}px`;
+    if (opt.value === select.value) {
+      item.classList.add('is-selected');
+      item.setAttribute('aria-selected', 'true');
+    }
+    if (opt.disabled) item.classList.add('is-disabled');
+    item.addEventListener('pointerdown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    item.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (opt.disabled) return;
+      const changed = select.value !== opt.value;
+      select.value = opt.value;
+      closeSgSelectMenu();
+      try { select.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+      if (changed) {
+        try { select.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) { /* 忽略 */ }
+      }
+    });
+    items.push(item);
+    menu.appendChild(item);
+  });
+
+  (document.body || document.documentElement).appendChild(menu);
+  select.classList.add('sg-select-open');
+  const st = {
+    select, menu, items,
+    onClose: () => closeSgSelectMenu(),
+    onScroll: (ev) => { if (!menu.contains(ev.target)) closeSgSelectMenu(); },
+    onDocDown: (ev) => {
+      if (menu.contains(ev.target) || ev.target === select) return;
+      closeSgSelectMenu();
+    },
+    onKey: (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault(); ev.stopPropagation(); closeSgSelectMenu();
+        try { select.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(ev.key)) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (st.activeIndex < 0) st.activeIndex = items.findIndex((it) => it.classList.contains('is-selected'));
+      if (ev.key === 'ArrowDown') st.activeIndex = Math.min(items.length - 1, st.activeIndex < 0 ? 0 : st.activeIndex + 1);
+      else if (ev.key === 'ArrowUp') st.activeIndex = Math.max(0, st.activeIndex < 0 ? 0 : st.activeIndex - 1);
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        if (st.activeIndex >= 0 && items[st.activeIndex]) items[st.activeIndex].click();
+        else closeSgSelectMenu();
+        return;
+      }
+      items.forEach((it, i) => it.classList.toggle('is-active', i === st.activeIndex));
+      if (items[st.activeIndex]) {
+        try { items[st.activeIndex].scrollIntoView({ block: 'nearest' }); } catch (e) { /* 忽略 */ }
+      }
+    },
+  };
+  st.activeIndex = items.findIndex((it) => it.classList.contains('is-selected'));
+  sgSelectMenuState = st;
+  document.addEventListener('pointerdown', st.onDocDown, true);
+  document.addEventListener('keydown', st.onKey, true);
+  window.addEventListener('resize', st.onClose, true);
+  window.addEventListener('scroll', st.onScroll, true);
+}
+
+function installSgCustomSelect() {
+  if (window.__sgCustomSelectInstalled) return;
+  window.__sgCustomSelectInstalled = true;
+  document.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0) return;
+    const target = ev.target;
+    const select = target && target.closest ? target.closest('select.sg-select') : null;
+    if (!select || select.disabled) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    try { select.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+    openSgSelectMenu(select);
+  }, true);
+  document.addEventListener('keydown', (ev) => {
+    if (sgSelectMenuState) return;
+    const target = ev.target;
+    const select = target && target.closest ? target.closest('select.sg-select') : null;
+    if (!select || select.disabled) return;
+    if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(ev.key)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openSgSelectMenu(select);
+    }
+  }, true);
+}
+
 export function ensureStyles() {
-  if (document.getElementById('sg-ui-style')) return;
-  const style = el('style', { id: 'sg-ui-style', textContent: CSS });
-  (document.head || document.body).appendChild(style);
+  if (!document.getElementById('sg-ui-style')) {
+    const style = el('style', { id: 'sg-ui-style', textContent: CSS });
+    (document.head || document.body).appendChild(style);
+  }
+  installSgCustomSelect();
 }
 
 /* ===== builder ===== */
@@ -376,5 +532,7 @@ export const SG_UI = {
   ensureStyles, panel, row, field, spacer, input, select, btn, iconBtn,
   check, dropdown, menu, menuItem, adopt, notice, restyleNotice, el, ICONS, tokens: SG.tokens,
 };
+
+try { installSgCustomSelect(); } catch (e) { /* 忽略 */ }
 
 export default SG_UI;

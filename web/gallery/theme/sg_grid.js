@@ -270,9 +270,59 @@ function getVirtualCardKids(el) {
   return Array.from(el.children).filter((k) => k.nodeType === 1 && !k.classList.contains("sg-virtual-spacer"));
 }
 
+const virtualGrids = new Set();
+
+/* 画布平移/缩放后，节点在屏幕上的位置变了，但内部滚动条没动：
+   需要主动重算一次屏幕可见区。这里按 80ms 合并，避免拖动画布时每帧读布局。 */
+let canvasCullTimer = 0;
+function scheduleCanvasViewportCull() {
+  if (canvasCullTimer) return;
+  canvasCullTimer = setTimeout(() => {
+    canvasCullTimer = 0;
+    for (const el of virtualGrids) {
+      if (!el.isConnected) { virtualGrids.delete(el); continue; }
+      try { sgApplyVirtualCulling(el, el.__sgVirtualScroller || false); } catch (e) { /* 忽略 */ }
+    }
+  }, 80);
+}
+(function installCanvasViewportCull() {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (window.__sgCanvasViewportCullInstalled) return;
+  window.__sgCanvasViewportCullInstalled = 1;
+  if (window.__LYW_SG_CANVAS_VIEWPORT_CULL === false) return;
+  const INTERACTIVE_SEL = "input,textarea,select,button,[contenteditable='true'],.dom-widget,.litecontextmenu,.comfy-modal,.p-dialog,.sg-panel,.sg-toast,.litegraph.litecontextmenu";
+  const isCanvasBackground = (target) => target instanceof Element && !target.closest(INTERACTIVE_SEL);
+  let down = null;
+  window.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    if (!isCanvasBackground(e.target)) { down = null; return; }
+    down = { id: e.pointerId, x: e.clientX, y: e.clientY, btn: e.button };
+  }, { capture: true, passive: true });
+  window.addEventListener("pointermove", (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    if (!(e.buttons & (1 << down.btn))) { down = null; return; }
+    if (Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 3) {
+      if (virtualGrids.size) scheduleCanvasViewportCull();
+    }
+  }, { capture: true, passive: true });
+  const release = () => {
+    if (!down) return;
+    down = null;
+    if (virtualGrids.size) setTimeout(scheduleCanvasViewportCull, 90);
+  };
+  window.addEventListener("pointerup", release, { capture: true, passive: true });
+  window.addEventListener("pointercancel", release, { capture: true, passive: true });
+  window.addEventListener("wheel", (e) => {
+    if (!isCanvasBackground(e.target)) return;
+    if (virtualGrids.size) scheduleCanvasViewportCull();
+  }, { capture: true, passive: true });
+})();
+
 /* 只让当前滚动视口附近（上下各 600px 余量）的卡片留在渲染树里。
    一个节点通常几十上百张卡片，但用户一眼只看得到 10~20 张；
-   把远处卡片 display:none 后，拖动画布时浏览器不再为它们做布局/合成。 */
+   把远处卡片 display:none 后，拖动画布时浏览器不再为它们做布局/合成。
+   画布缩放/拖动后，还会把范围收窄到「画布屏幕可见区 ∩ 滚动视口」，
+   节点被放大到超出屏幕或只露出一部分时，屏幕外的卡片也不参与绘制。 */
 function sgApplyVirtualCulling(el, scroller) {
   if (!el || !el.isConnected) return;
   const kids = getVirtualCardKids(el);
@@ -288,8 +338,25 @@ function sgApplyVirtualCulling(el, scroller) {
      只有滚动发生在父级 .sg-abs-host 上时，才换算 el 在父级滚动内容里的起点。 */
   const elTopInSc = (sc === el) ? 0 : ((er.top - sr.top) + sc.scrollTop);
   const overscan = 600;
-  const minY = sc.scrollTop - elTopInSc - overscan;
-  const maxY = sc.scrollTop - elTopInSc + sc.clientHeight + overscan;
+  let viewTop = 0;
+  let viewBottom = sc.clientHeight;
+  /* 屏幕可见区换算成滚动容器内部坐标（画布缩放后 sr.height != clientHeight）。 */
+  try {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (vw > 0 && vh > 0 && sr.height > 0 && sc.clientHeight > 0) {
+      const margin = 160;
+      const interTop = Math.max(sr.top, -margin);
+      const interBottom = Math.min(sr.bottom, vh + margin);
+      const k = sc.clientHeight / sr.height;
+      const bTop = sc.clientTop || 0;
+      viewTop = Math.max(0, (interTop - sr.top - bTop) * k);
+      viewBottom = Math.min(sc.clientHeight, (interBottom - sr.top - bTop) * k);
+      if (viewBottom < viewTop) { viewTop = 0; viewBottom = 0; }
+    }
+  } catch (e) { /* 回退到完整滚动视口 */ }
+  const minY = sc.scrollTop - elTopInSc + viewTop - overscan;
+  const maxY = sc.scrollTop - elTopInSc + viewBottom + overscan;
   for (const card of kids) {
     const y = card.__sgY;
     let visible;
@@ -305,6 +372,8 @@ function sgApplyVirtualCulling(el, scroller) {
 }
 
 function bindVirtualScroll(el, scroller) {
+  el.__sgVirtualScroller = scroller;
+  virtualGrids.add(el);
   if (el.__sgVirtualBound) return;
   el.__sgVirtualBound = true;
   const onScroll = () => {
@@ -571,6 +640,7 @@ export function bindGrid(el, extraClass = "", opts = {}) {
 
 export function unbindGrid(el) {
   if (!el) return;
+  virtualGrids.delete(el);
   el.__sgGridRO?.disconnect();
   el.__sgGridRO = null;
 }

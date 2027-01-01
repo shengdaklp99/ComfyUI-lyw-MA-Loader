@@ -219,7 +219,7 @@ const MPL_I18N_EN = {
     "保存预设失败: ": "Failed to save preset: ",
     "LORA 串导入（模型权重 / CLIP 权重）": "LoRA String Import (model weight / CLIP weight)",
     "整段粘贴 <lora:名称:模型权重:CLIP权重> 即可；名称会按本机 LoRA 文件自动补全路径。单击 M / C 可改权重。": "Paste a full <lora:name:model_weight:clip_weight> string; names are resolved against local LoRA files automatically. Click M / C to edit weights.",
-    "拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件": "Drop an image with LoRA info (PNG / WebP / JPG) or a workflow .json here, or click to choose a file",
+    "拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件（直接拖到画布上的 MA 加载器节点同样可以解析）": "Drop an image with LoRA info (PNG / WebP / JPG) or a workflow .json here, or click to choose a file (dropping directly onto the MA Loader node on the canvas also parses it)",
     "预设名称": "Preset name",
     "添加到": "Add to",
     "MA 加载器 #": "MA Loader #",
@@ -239,7 +239,7 @@ const MPL_I18N_EN = {
     "候选已按 LoRA / 底模分组准备好，点击打开查看": "Candidates are grouped by LoRA / base model and ready; click to open",
     "缺失模型下载入口（本机未定位 ": "Missing model download links (not found locally: ",
     " 个：LoRA / 底模）": " items: LoRA / base models)",
-    "底模（仅解析展示，不加入节点）：": "Base model (display only, not added to node):",
+    "底模（仅解析展示，不加入节点）": "Base model (display only, not added to node)",
     "（含底模缺失 ": " (incl. missing base models: ",
     "本机已有": "Local",
     "缺失": "Missing",
@@ -1198,16 +1198,30 @@ function mplBaseModelsFromJsonText(text) {
     let data = null;
     try { data = (typeof text === "string") ? mplParseLoose(text) : text; } catch (e) { data = null; }
     if (data && typeof data === "object") {
-        // Civitai 的 meta.comfy 可能是 { prompt, workflow } 外壳（workflow 常为 null）：先拆出真正的 API prompt / UI workflow
+        // Civitai 的 meta.comfy 可能是 { prompt, workflow } 外壳（workflow 常为 null，字段也可能是 JSON 字符串）：先拆出真正的 API prompt / UI workflow
         if (!Array.isArray(data.nodes)) {
-            if (data.prompt && typeof data.prompt === "object" && Object.keys(data.prompt).length) data = data.prompt;
-            else if (data.workflow && typeof data.workflow === "object" && !Array.isArray(data.workflow)) data = data.workflow;
+            const pm = (v) => {
+                if (v && typeof v === "object") return v;
+                if (typeof v === "string" && /^\s*[\[{]/.test(v)) { try { return mplParseLoose(v); } catch (e) { return null; } }
+                return null;
+            };
+            const pObj = pm(data.prompt);
+            const wObj = pm(data.workflow);
+            if (pObj && typeof pObj === "object" && Object.keys(pObj).length) data = pObj;
+            else if (wObj && typeof wObj === "object" && !Array.isArray(wObj)) data = wObj;
         }
-        const nodes = Array.isArray(data.nodes) ? data.nodes : Object.values(data);
-        (nodes || []).forEach((n) => {
-            walkNode(n);
-            if (n && Array.isArray(n.nodes)) n.nodes.forEach(walkNode);   // 子图
-        });
+        const visit = (src, depth) => {
+            if (!src || typeof src !== "object" || depth > 4) return;
+            const nodes = Array.isArray(src.nodes) ? src.nodes : Object.values(src);
+            (nodes || []).forEach((n) => {
+                if (!n || typeof n !== "object") return;
+                walkNode(n);
+                if (Array.isArray(n.nodes)) visit({ nodes: n.nodes }, depth + 1);   // 旧式子图
+            });
+            const subs = (src.definitions && src.definitions.subgraphs) || src.subgraphs;
+            if (Array.isArray(subs)) subs.forEach((s) => visit(s, depth + 1));   // 新式 definitions.subgraphs
+        };
+        visit(data, 0);
     }
     return out;
 }
@@ -2154,7 +2168,7 @@ const MPL_ICONS = {
     save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
     close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-    edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/>',
+    edit: '<path d="M11 4H5.5A2.5 2.5 0 0 0 3 6.5v12A2.5 2.5 0 0 0 5.5 21h12a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="M17.6 3.2a2.4 2.4 0 0 1 3.4 3.4L11.8 15.8 7.6 17l1.2-4.2z"/>',
     refresh: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
     target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
@@ -2510,6 +2524,8 @@ function mplOpenTopbarLoraString(openOpts) {
     if (typeof pre0.text === "string" && pre0.text.trim()) modalOpts.text = pre0.text;
     if (Array.isArray(pre0.files) && pre0.files.length) modalOpts.files = pre0.files;
     if (pre0.preloadKey) modalOpts.preloadKey = String(pre0.preloadKey);
+    if (typeof pre0.fallbackText === "string" && pre0.fallbackText.trim()) modalOpts.fallbackText = pre0.fallbackText;
+    if (Array.isArray(pre0.fallbackBaseModels) && pre0.fallbackBaseModels.length) modalOpts.fallbackBaseModels = pre0.fallbackBaseModels;
     if (pre0.preload) modalOpts.preload = true;
     node.showLoraStringModal(modalOpts);
 }
@@ -6910,7 +6926,7 @@ function mplBranchRawLoras(prompt) {
         if (isLoraNode && apiReachable && !apiReachable.has(String(nodeId))
             && !/weilin/i.test(ct)) continue;
         if (isLoraNode) {
-            ["loras", "lora_stack", "lora_list", "lora串", "lora_data"].forEach((key) => {
+            ["loras", "lora_stack", "lora_list", "lora串", "lora_data", "lora_data_state"].forEach((key) => {
                 if (key in inputs) mplLoraStackEntries(inputs[key], (e) => out.push(e));
             });
             // WeiLinPromptUI 的 Lora 堆：lora_str 是真正生效的清单（hidden=true 表示没启用的），
@@ -7022,6 +7038,17 @@ function mplLorasFromWorkflow(wf) {
     if (!wf || typeof wf !== "object" || !Array.isArray(wf.nodes)) return out;
     const reachable = mplWorkflowReachable(wf);
     const looksLikeFile = (s) => MPL_LORA_FILE_RE.test(String(s).trim());
+    const scanLoraStateField = (v) => {
+        if (v == null) return;
+        if (typeof v === "string") {
+            const s = v.trim();
+            if (!s || (s[0] !== "{" && s[0] !== "[")) return;
+            const parsed = mplParseLoose(s);
+            if (parsed) walk(parsed);
+        } else if (typeof v === "object") {
+            walk(v);
+        }
+    };
     const walk = (val) => {
         if (typeof val === "string") {
             const s = val.trim();
@@ -7057,7 +7084,17 @@ function mplLorasFromWorkflow(wf) {
         }
         if (val && typeof val === "object") Object.values(val).forEach(walk);
     };
-    wf.nodes.forEach((node) => {
+    const allNodes = [];
+    wf.nodes.forEach((n) => allNodes.push({ node: n, isRoot: true }));
+    const visitSubgraphs = (src, depth) => {
+        if (!src || typeof src !== "object" || depth > 4) return;
+        if (Array.isArray(src.nodes)) src.nodes.forEach((n) => allNodes.push({ node: n, isRoot: false }));
+        const subs = (src.definitions && src.definitions.subgraphs) || src.subgraphs;
+        if (Array.isArray(subs)) subs.forEach((s) => visitSubgraphs(s, depth + 1));
+        if (Array.isArray(src.nodes)) src.nodes.forEach((n) => { if (n && Array.isArray(n.nodes)) visitSubgraphs(n, depth + 1); });
+    };
+    visitSubgraphs(wf, 0);
+    allNodes.forEach(({ node, isRoot }) => {
         if (!node || typeof node !== "object") return;
         // 静音 / 忽略（旁路）的节点不生效，别导入它的 LoRA
         if (node.mode === 2 || node.mode === 4) return;
@@ -7072,7 +7109,15 @@ function mplLorasFromWorkflow(wf) {
         }
         // 没接进采样链的 LoRA 节点不导入（含 Lora Loader (LoraManager) 这种：
         // 图里常留着没接线的备用堆，mode 是 0 但输出根本没进采样器，不是实际加载的）。
-        if (reachable && node.id != null && !reachable.has(String(node.id))) return;
+        if (isRoot && reachable && node.id != null && !reachable.has(String(node.id))) return;
+        // MA 加载器自己保存的工作流把 LoRA 清单放在 properties.lora_data_state（widgets_values 里只有 "[]"），
+        // 只扫 widgets_values 会把这种工作流误判成「没有 LoRA」。
+        const props = node.properties && typeof node.properties === "object" ? node.properties : null;
+        if (props) {
+            ["lora_data_state", "lora_stack", "lora_data", "lora_list"].forEach((key) => {
+                scanLoraStateField(props[key]);
+            });
+        }
         walk(node.widgets_values);
     });
     return out;
@@ -7092,7 +7137,13 @@ function mplLorasFromJsonText(text) {
     // 但两边取并集：WeiLin 堆是 UI-only 节点，API 可达性里本来就不出现，按「只保留 API 出现过的名字」
     // 会把 WeiLin 堆独有的 LoRA（如 Krea2专用/krea2_houtei99_sytle_c1-st3000）整条丢掉。
     // 草稿节点由 mplLorasFromWorkflow 自己的 mode / 连通性过滤处理，这里不再交集。
-    return mplMergeLoraEntries([].concat(fromApi, fromWf));
+    return mplMergeLoraEntries([].concat(fromApi, fromWf, mplLoraTagsInText(String(text || ""))));
+}
+
+// LoRA 同一个文件的路径/前后缀写法可能不同（krea2/foo.safetensors vs foo.safetensors）：按文件名归一后用于去重合并
+function mplLoraBaseKey(name) {
+    return String(name || "").replace(/\\/g, "/").split("/").pop()
+        .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "").trim().toLowerCase();
 }
 
 function mplMergeLoraEntries(list) {
@@ -8417,9 +8468,7 @@ function mplPromptsFromWorkflowGraph(wf) {
     if (!pos.length && !neg.length && !negZero) return null;
     return { positive: pos.join("\n\n"), negative: neg.join("\n\n"), negZero: negZero && !neg.length };
 }
-function mplMetaFromWorkflow(wfText) {
-    const wf = mplMetaParseJson(wfText);
-    if (!wf || !Array.isArray(wf.nodes)) return null;
+function mplMetaFromWorkflowGraph(wf) {
     const byId = {};
     wf.nodes.forEach(n => { byId[String(n.id)] = n; });
     const linkById = {};
@@ -8469,6 +8518,33 @@ function mplMetaFromWorkflow(wfText) {
         }
     }
     return { params: params, prompts: prompts, negZero: wfNegZero };
+}
+// 工作流可能把采样节点/提示词节点包在子图（definitions.subgraphs / 旧式 node.nodes）里：逐张图各自解析后合并结果
+function mplMetaFromWorkflow(wfText) {
+    const wf = mplMetaParseJson(wfText);
+    if (!wf || !Array.isArray(wf.nodes)) return null;
+    const graphs = [];
+    const seen = new Set();
+    const collect = (src, depth) => {
+        if (!src || typeof src !== "object" || depth > 4 || seen.has(src)) return;
+        seen.add(src);
+        if (Array.isArray(src.nodes) && src.nodes.length) graphs.push(src);
+        const subs = (src.definitions && src.definitions.subgraphs) || src.subgraphs;
+        if (Array.isArray(subs)) subs.forEach((s) => collect(s, depth + 1));
+        if (Array.isArray(src.nodes)) src.nodes.forEach((n) => { if (n && Array.isArray(n.nodes)) collect(n, depth + 1); });
+    };
+    collect(wf, 0);
+    let params = null, prompts = null, negZero = false;
+    graphs.forEach((g) => {
+        let r = null;
+        try { r = mplMetaFromWorkflowGraph(g); } catch (e) { r = null; }
+        if (!r) return;
+        if (!params && r.params && r.params.length) params = r.params;
+        if (!prompts && r.prompts && ((r.prompts.positive && r.prompts.positive.trim()) || (r.prompts.negative && r.prompts.negative.trim()))) prompts = r.prompts;
+        if (r.negZero) negZero = true;
+    });
+    if (!params && !prompts && !negZero) return null;
+    return { params: params, prompts: prompts, negZero: negZero };
 }
 // 统一入口：prompt 优先，workflow 兜底，A1111 parameters 补提示词
 function mplExtractMetaInfo(promptText, workflowText, parametersText) {
@@ -11050,6 +11126,7 @@ app.registerExtension({
                     serialize: false,
                     hideOnZoom: false,
                 });
+                try { mplInitEmbeddedFloat(this, this.embeddedDiv, this._mplDomWidget); } catch (e) {}
 
                 this.injectStyles();
                 this.renderEmbeddedList();
@@ -11058,7 +11135,7 @@ app.registerExtension({
             };
 
             nodeType.prototype._mplSyncDOMLayout = function() {
-                if (!this.embeddedDiv) return;
+                if (!this.embeddedDiv || this.__mplFloatActive) return;
                 this.embeddedDiv.style.width = "100%";
                 this.embeddedDiv.style.maxWidth = "none";
                 this.embeddedDiv.style.boxSizing = "border-box";
@@ -11081,7 +11158,7 @@ app.registerExtension({
             nodeType.prototype._mplGuardLayout = function() {
                 // 折叠状态下不参与布局纠正：折叠的节点既不显示也无需铺开，
                 // 这里继续跑只会白白触发 setSize/setDirtyCanvas
-                if (!this.embeddedDiv || this._mplGuardBusy || this.flags?.collapsed) return;
+                if (!this.embeddedDiv || this._mplGuardBusy || this.flags?.collapsed || this.__mplFloatActive) return;
                 this._mplGuardBusy = true;
                 try {
                     const minW = this.minWidth || (MPL_MIN_W + 20);
@@ -11152,6 +11229,10 @@ app.registerExtension({
                 if (!this._mplResizeObserver && typeof ResizeObserver !== "undefined" && this.embeddedDiv) {
                     try {
                         this._mplResizeObserver = new ResizeObserver((entries) => {
+                            if (this.__mplFloatActive) {
+                                try { this._mplApplyNarrowMode(); } catch (e) {}
+                                return;
+                            }
                             if (!this.size?.[0]) return;
                             if (this.flags?.collapsed) return;
                             // 读 contentRect 取整，并且宽度没实际变化（≤1px）就直接返回：
@@ -11848,7 +11929,7 @@ app.registerExtension({
                 dropIcon.textContent = "⇪";
                 dropIcon.style.cssText = "font-size:28px;color:#8b9bff;line-height:1;";
                 const dropText = document.createElement("span");
-                dropText.textContent = mplT("拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件");
+                dropText.textContent = mplT("拖入带 LoRA 信息的图片（PNG / WebP / JPG）或工作流 .json，点这里也能选文件（直接拖到画布上的 MA 加载器节点同样可以解析）");
                 dropText.style.cssText = "flex:1;min-width:0;font-size:14px;font-weight:700;color:#e7ebfa;line-height:1.6;letter-spacing:.2px;";
                 const dropStatus = document.createElement("span");
                 dropStatus.style.cssText = "color:#9aa3b2;font-size:12px;font-weight:600;white-space:nowrap;";
@@ -12825,9 +12906,8 @@ app.registerExtension({
                     if (!baseModels.length) { baseBar.style.display = "none"; return; }
                     baseBar.style.display = "flex";
                     const lab = document.createElement("span");
-                    lab.textContent = mplT("底模（仅解析展示，不加入节点）：");
+                    lab.textContent = mplT("底模（仅解析展示，不加入节点）");
                     lab.style.cssText = "color:#8b93a3;font-size:11px;flex:0 0 auto;";
-                    baseBar.appendChild(lab);
                     baseModels.forEach((it) => {
                         const chip = document.createElement("span");
                         const short = it.name.split(/[/\\]/).pop();
@@ -12840,6 +12920,7 @@ app.registerExtension({
                             + (it.localKnown ? (it.found ? "#8fe3b2" : "#ef8a98") : "#9aa3b2") + ";";
                         baseBar.appendChild(chip);
                     });
+                    baseBar.appendChild(lab);
                 }
                 async function refreshBaseModels(meta) {
                     if (!meta) {
@@ -12869,6 +12950,46 @@ app.registerExtension({
                         try { updateFindLinksBtn(); } catch (e) {}
                         try { schedulePrefetch(); } catch (e) {}
                     } catch (e) { /* ignore */ }
+                }
+                // 外部调用方（如 Super Gallery 模型资源弹窗）传来的底模清单：仅展示，和从工作流解析出来的共用同一套本机匹配/缺失展示
+                async function refreshFallbackBaseModels(list) {
+                    const found = [];
+                    const seen = new Set();
+                    (Array.isArray(list) ? list : []).forEach((x) => {
+                        const name = String((x && x.name) || x || "").trim();
+                        if (!name) return;
+                        const keyName = name.replace(/\\/g, "/").toLowerCase();
+                        if (seen.has(keyName)) return;
+                        seen.add(keyName);
+                        found.push({ name, kind: (x && x.kind) || "Checkpoint" });
+                    });
+                    if (!found.length) return;
+                    const key = "fb\u0003" + found.map(x => x.name + "|" + x.kind).join("\u0001");
+                    baseModelsKey = key;
+                    baseModels = found.map(x => ({ name: x.name, kind: x.kind, found: false, localName: "", localKnown: false }));
+                    renderBaseBar();
+                    try { updateFindLinksBtn(); } catch (e) {}
+                    try {
+                        await mplLoadBaseList(false);
+                        if (baseModelsKey !== key) return;
+                        const names = baseLocalNames();
+                        baseModels.forEach((it) => {
+                            let r = null;
+                            try { r = mplResolveLoraFileName(it.name, names); } catch (e) { r = null; }
+                            it.localKnown = true;
+                            it.found = !!(r && r.found);
+                            it.localName = r && r.found ? r.name : "";
+                        });
+                        renderBaseBar();
+                        try { updateFindLinksBtn(); } catch (e) {}
+                        try { schedulePrefetch(); } catch (e) {}
+                    } catch (e) { /* ignore */ }
+                }
+                async function refreshBaseModelsUnified(meta) {
+                    await refreshBaseModels(meta);
+                    if (!baseModels.length && Array.isArray(opts.fallbackBaseModels) && opts.fallbackBaseModels.length) {
+                        await refreshFallbackBaseModels(opts.fallbackBaseModels);
+                    }
                 }
 
                 // —— 拖入/选择文件 → 解析出 LoRA 串 ——
@@ -12940,9 +13061,31 @@ app.registerExtension({
                     const plan=mplBranchPlan(lastMediaMeta.prompt||lastMediaMeta.workflow);
                     if(plan)groups=mplBranchGroups(plan);
                 }
-                const merged = mplMergeLoraEntries(collected);
+                let merged = mplMergeLoraEntries(collected);
+                    /* 外部调用方传来的资源清单 LoRA 与工作流解析结果取并集（按文件名去重，工作流里的路径/权重优先），
+                       避免工作流只写了部分 LoRA 时漏掉资源清单里的条目 */
+                    {
+                        const fbText0 = String(opts.fallbackText || "").trim();
+                        if (fbText0) {
+                            const have = new Set(merged.map(e => mplLoraBaseKey(e.name)));
+                            const extra = mplLoraTagsInText(fbText0).filter(e => !have.has(mplLoraBaseKey(e.name)));
+                            if (extra.length) merged = mplMergeLoraEntries(merged.concat(extra));
+                        }
+                    }
                     const baseOnly = !merged.length && !groups.length && !errors.length && !!lastMediaMeta
                         && mplBaseModelsFromMedia(lastMediaMeta.prompt || "", lastMediaMeta.workflow || "", lastMediaMeta.parameters || "").length > 0;
+                    /* 工作流里读不出 LoRA（或只读出底模）时，退回调用方提供的资源清单文本（如 C站模型资源列表） */
+                    if (!merged.length && !groups.length) {
+                        const fbText = String(opts.fallbackText || "").trim();
+                        if (fbText) {
+                            ta.value = fbText;
+                            parseAndRender();
+                            dropStatus.textContent = "";
+                            void refreshBaseModelsUnified(lastMediaMeta);
+                            refreshMetaBtns();
+                            return;
+                        }
+                    }
                     if (!merged.length&&!groups.length&&!baseOnly) {
                         dropStatus.textContent = "";
                         void mplAlert(errors.length ? errors.join("\n") : mplT("没找到 LoRA 信息"));
@@ -12985,7 +13128,7 @@ app.registerExtension({
                     }
                     if(!groups.length){parseAndRender();dropStatus.textContent=baseOnly?mplT("已解析底模（无 LoRA）"):mplTF`已解析 ${resolved.length} 个`;}
                     refreshMetaBtns();  // 本机补丁（12/05）：拖入成功后亮出「抓取提示词 / 抓取采样参数」
-                    void refreshBaseModels(lastMediaMeta);   // 底模解析（只展示，不加入节点）
+                    void refreshBaseModelsUnified(lastMediaMeta);   // 底模解析（只展示，不加入节点）
                     if (errors.length) void mplAlert(errors.join("\n"));
                 };
                 const setDropActive = (on) => {
@@ -13156,7 +13299,12 @@ app.registerExtension({
                 // 外部联动（如 Super Gallery 的「MA加载器」按钮）：直接带一段 <lora:...> 文本打开，打开即自动解析
                 if (typeof opts.text === "string" && opts.text.trim()) {
                     const preText = opts.text;
-                    setTimeout(() => { ta.value = preText; parseAndRender(); }, 0);
+                    setTimeout(() => {
+                        ta.value = preText; parseAndRender();
+                        if (Array.isArray(opts.fallbackBaseModels) && opts.fallbackBaseModels.length) {
+                            void refreshFallbackBaseModels(opts.fallbackBaseModels);
+                        }
+                    }, 0);
                 }
                 // 预加载模式（供其他插件调用）：弹窗照常建好、跑完解析/本机匹配/缺失预搜，但先隐藏，
                 // 等真正要打开时（mplOpenTopbarLoraString 收到同文本请求）直接显示，不再重建
@@ -13926,54 +14074,105 @@ app.registerExtension({
                     }
                     .mpl-mini-btn.tag.active { color: var(--ma-success) !important; }
                     .mpl-mini-btn.tag:hover { color: var(--ma-success) !important; }
-                    /* ===== 左侧栏（预设分类 / 收藏夹） ===== */
+                    /* ===== 左侧栏（预设分类 / 收藏夹）— 保留蓝/金分区色，优化层级与排版 ===== */
                     .mpl-sidebar {
-                        flex: 0 0 164px !important; width: 164px !important;
-                        background: var(--ma-panel-bg) !important;
-                        border-right: 1px solid var(--ma-border) !important;
-                        padding: 2px 0 !important;
+                        flex: 0 0 172px !important; width: 172px !important;
+                        background: linear-gradient(180deg, #1a1c22 0%, #16181d 100%) !important;
+                        border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+                        padding: 6px 0 4px !important;
+                        box-sizing: border-box !important;
+                        font-variant-numeric: tabular-nums !important;
                     }
                     .mpl-sidebar.mpl-sidebar-collapsed { display: none !important; }
-                    .mpl-side-section + .mpl-side-section { border-top: 1px solid var(--ma-border) !important; }
+                    .mpl-side-section + .mpl-side-section {
+                        border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
+                        margin-top: 4px !important;
+                        padding-top: 2px !important;
+                    }
                     .mpl-side-head {
                         background: transparent !important;
                         color: var(--ma-muted) !important;
-                        padding: 7px 9px 5px !important;
+                        padding: 8px 10px 5px !important;
                         font-size: 11px !important;
-                        font-weight: 700 !important;
-                        letter-spacing: .04em !important;
-                        border-bottom: 1px solid rgba(255,255,255,0.04);
+                        font-weight: 600 !important;
+                        letter-spacing: .03em !important;
+                        border-bottom: none !important;
+                        gap: 6px !important;
+                    }
+                    .mpl-side-head > span {
+                        min-width: 0 !important;
+                        overflow: hidden !important;
+                        text-overflow: ellipsis !important;
+                        white-space: nowrap !important;
                     }
                     .mpl-side-add {
-                        width: 20px !important; height: 20px !important; line-height: 18px !important;
-                        background: var(--ma-surface) !important;
-                        border: 1px solid var(--ma-border) !important;
+                        width: 20px !important; height: 20px !important; line-height: 1 !important;
+                        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+                        background: rgba(255, 255, 255, 0.055) !important;
+                        border: 1px solid rgba(255, 255, 255, 0.07) !important;
                         color: var(--ma-muted) !important;
                         border-radius: 6px !important;
                         font-size: 14px !important;
-                        transition: background-color .13s ease, border-color .13s ease, color .13s ease !important;
+                        font-weight: 400 !important;
+                        transition: background-color .14s ease, border-color .14s ease, color .14s ease !important;
                     }
-                    .mpl-side-add:hover {
-                        background: var(--ma-surface-raised) !important;
-                        border-color: rgba(108,140,255,0.55) !important;
+                    .mpl-side-section-presets .mpl-side-add:hover {
+                        background: rgba(108, 140, 255, 0.2) !important;
+                        border-color: rgba(108, 140, 255, 0.5) !important;
                         color: #cfd8ff !important;
                     }
-                    .mpl-side-list { padding: 4px 5px !important; }
+                    .mpl-side-section-favors .mpl-side-add:hover {
+                        background: rgba(242, 185, 94, 0.16) !important;
+                        border-color: rgba(242, 185, 94, 0.48) !important;
+                        color: #ffe0a8 !important;
+                    }
+                    .mpl-side-list {
+                        padding: 2px 6px 8px !important;
+                        scrollbar-width: thin !important;
+                        scrollbar-color: rgba(255, 255, 255, 0.16) transparent !important;
+                    }
+                    .mpl-side-list::-webkit-scrollbar { width: 5px !important; }
+                    .mpl-side-list::-webkit-scrollbar-thumb {
+                        background: rgba(255, 255, 255, 0.14) !important;
+                        border-radius: 999px !important;
+                    }
+                    .mpl-side-list::-webkit-scrollbar-track { background: transparent !important; }
                     .mpl-side-group {
-                        padding: 3px 6px !important;
-                        border-radius: 6px !important;
-                        color: #c9ccd8 !important;
-                        font-size: 11.5px !important;
-                        gap: 4px !important;
+                        min-height: 26px !important;
+                        padding: 5px 8px !important;
+                        border-radius: 7px !important;
+                        font-size: 12px !important;
+                        font-weight: 500 !important;
+                        gap: 5px !important;
+                        box-sizing: border-box !important;
+                        transition: background-color .12s ease, color .12s ease !important;
                     }
                     .mpl-side-group:hover { background: var(--ma-accent-soft) !important; }
-                    .mpl-side-caret { color: var(--ma-muted) !important; }
-                    .mpl-side-count {
-                        background: rgba(108,140,255,0.16) !important;
-                        color: #b9c2e8 !important;
-                        border-radius: 8px !important;
-                        line-height: 14px !important;
+                    .mpl-side-section-favors .mpl-side-group:hover {
+                        background: rgba(242, 185, 94, 0.1) !important;
                     }
+                    .mpl-side-group:active { background: rgba(255, 255, 255, 0.1) !important; }
+                    .mpl-side-group.mpl-side-drop {
+                        outline: 1px dashed rgba(108, 140, 255, 0.7) !important;
+                        outline-offset: -1px !important;
+                        background: rgba(108, 140, 255, 0.16) !important;
+                    }
+                    .mpl-side-caret {
+                        width: 11px !important; flex: 0 0 11px !important;
+                        font-size: 9px !important;
+                        opacity: 0.78 !important;
+                        text-align: center !important;
+                    }
+                    .mpl-side-count {
+                        border-radius: 999px !important;
+                        min-width: 18px !important;
+                        line-height: 16px !important;
+                        padding: 0 5px !important;
+                        font-size: 10px !important;
+                        font-weight: 500 !important;
+                        box-sizing: border-box !important;
+                    }
+                    /* 蓝 / 金主色保持不变，只调整明暗与容器质感 */
                     .mpl-side-section-presets .mpl-side-head { color: #8ab4ff !important; }
                     .mpl-side-section-favors .mpl-side-head { color: #f5b95f !important; }
                     .mpl-side-section-presets .mpl-side-group { color: #a9c7ff !important; }
@@ -13983,20 +14182,29 @@ app.registerExtension({
                     .mpl-side-section-presets .mpl-side-count { color: #c3d5ff !important; }
                     .mpl-side-section-favors .mpl-side-count { color: #ffe0a8 !important; background: rgba(242,185,94,0.16) !important; }
                     .mpl-side-items {
-                        margin: 1px 0 3px 12px !important;
-                        border-left: 1px solid var(--ma-border) !important;
-                        padding-left: 5px !important;
+                        margin: -1px 0 4px 14px !important;
+                        border-left: 1px solid rgba(255, 255, 255, 0.075) !important;
+                        padding-left: 7px !important;
                     }
                     .mpl-side-item {
-                        padding: 3px 6px !important;
-                        border-radius: 5px !important;
-                        color: #b9bdc9 !important;
-                        font-size: 11px !important;
+                        min-height: 23px !important;
+                        padding: 4px 7px !important;
+                        border-radius: 6px !important;
+                        color: #b3b8c5 !important;
+                        font-size: 11.5px !important;
+                        line-height: 1.35 !important;
+                        box-sizing: border-box !important;
+                        transition: background-color .12s ease, color .12s ease !important;
                     }
                     .mpl-side-item:hover {
                         background: var(--ma-accent-soft) !important;
                         color: var(--ma-text) !important;
                     }
+                    .mpl-side-section-favors .mpl-side-item:hover {
+                        background: rgba(242, 185, 94, 0.1) !important;
+                        color: var(--ma-text) !important;
+                    }
+                    .mpl-side-item:active { background: rgba(255, 255, 255, 0.11) !important; }
                     /* ===== 行内控件（权重 / 触发词 / 备注 / 小按钮） ===== */
                     .mpl-weight-container {
                         background: var(--ma-surface) !important;
@@ -14109,33 +14317,75 @@ app.registerExtension({
                         border-color: rgba(108,140,255,0.4) !important;
                         color: var(--ma-text) !important;
                     }
-                    /* 行内操作按钮（触发词 / 编辑 / 删除） */
-                    .mpl-lora-actions { gap: 5px !important; }
-                    .mpl-lora-actions .mpl-mini-btn {
-                        width: 24px !important; height: 24px !important;
+                    /* 操作按钮（编辑 / 删除 / 文件夹删除 / 磁铁）— Apple HIG：圆形点击区、加粗圆头图标、柔和填充态 */
+                    .mpl-lora-actions, .mpl-folder-controls { gap: 3px !important; }
+                    .mpl-lora-actions .mpl-mini-btn,
+                    .mpl-folder-controls .mpl-mini-btn {
+                        width: 28px !important; height: 28px !important;
                         padding: 0 !important;
-                        background: transparent !important;
-                        border: 1px solid transparent !important;
-                        border-radius: 7px !important;
-                        color: var(--ma-muted) !important;
+                        display: inline-flex !important;
+                        align-items: center !important;
+                        justify-content: center !important;
+                        background: rgba(255, 255, 255, 0.035) !important;
+                        border: 1px solid rgba(255, 255, 255, 0.07) !important;
+                        border-radius: 9px !important;
+                        color: #b0b0b5 !important;
+                        line-height: 1 !important;
+                        transition: background-color .14s ease, border-color .14s ease, color .14s ease, transform .1s ease !important;
                     }
-                    .mpl-lora-actions .mpl-mini-btn:hover {
-                        background: var(--ma-surface-raised) !important;
-                        border-color: var(--ma-border) !important;
-                        color: var(--ma-text) !important;
+                    .mpl-folder-controls .mpl-mini-btn {
+                        width: 26px !important; height: 26px !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn svg,
+                    .mpl-folder-controls .mpl-mini-btn svg {
+                        display: block !important;
+                        stroke-width: 2.1 !important;
+                        vertical-align: 0 !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn.del svg,
+                    .mpl-folder-controls .mpl-mini-btn.del svg {
+                        stroke-width: 2.75 !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn:hover,
+                    .mpl-folder-controls .mpl-mini-btn:hover {
+                        background: rgba(255, 255, 255, 0.09) !important;
+                        border-color: rgba(255, 255, 255, 0.12) !important;
+                        color: #f5f5f7 !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn:active,
+                    .mpl-folder-controls .mpl-mini-btn:active {
+                        background: rgba(255, 255, 255, 0.15) !important;
+                        border-color: rgba(255, 255, 255, 0.16) !important;
+                        transform: scale(0.94) !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn:focus-visible,
+                    .mpl-folder-controls .mpl-mini-btn:focus-visible {
+                        outline: 2px solid #0a84ff !important;
+                        outline-offset: 1px !important;
                     }
                     .mpl-lora-actions .mpl-mini-btn.edit {
-                        background: transparent !important;
-                        color: var(--ma-muted) !important;
+                        background: rgba(255, 255, 255, 0.035) !important;
+                        color: #b0b0b5 !important;
                     }
                     .mpl-lora-actions .mpl-mini-btn.edit:hover {
-                        color: var(--ma-accent) !important;
-                        border-color: rgba(108,140,255,0.45) !important;
+                        background: rgba(255, 255, 255, 0.09) !important;
+                        color: #f5f5f7 !important;
                     }
-                    .mpl-lora-actions .mpl-mini-btn.del:hover {
-                        background: rgba(239,107,125,0.14) !important;
-                        border-color: rgba(239,107,125,0.45) !important;
-                        color: var(--ma-danger) !important;
+                    .mpl-lora-actions .mpl-mini-btn.edit:active {
+                        background: rgba(10, 132, 255, 0.20) !important;
+                        color: #dbe7f0 !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn.del:hover,
+                    .mpl-folder-controls .mpl-mini-btn.del:hover {
+                        background: rgba(255, 69, 58, 0.16) !important;
+                        border-color: rgba(255, 69, 58, 0.30) !important;
+                        color: #ff453a !important;
+                    }
+                    .mpl-lora-actions .mpl-mini-btn.del:active,
+                    .mpl-folder-controls .mpl-mini-btn.del:active {
+                        background: rgba(255, 69, 58, 0.24) !important;
+                        border-color: rgba(255, 69, 58, 0.36) !important;
+                        color: #ff6961 !important;
                     }
                     /* 底部按钮：添加/预设/下载 更宽，颜色/设置 平分剩余 */
                     .mpl-footer .mpl-btn-add,
@@ -14940,8 +15190,10 @@ app.registerExtension({
                 // 图标用 SVG 双箭头（纯色随 currentColor），不用 « » 字符——
                 // Windows 下这些字符常被渲染成彩色 emoji，和深色 UI 打架
                 sideToggle.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">'
+                    + '<g transform="translate(-1 0)">'
                     + '<path d="M5.3 2.4 L2.9 6 L5.3 9.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
                     + '<path d="M9.1 2.4 L6.7 6 L9.1 9.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+                    + '</g>'
                     + '</svg>';
                 const sideCollapsed = mplSidebarCollapsed();
                 sideToggle.title = mplT(sideCollapsed ? mplT("展开侧边栏") : mplT("收起侧边栏"));
@@ -15538,7 +15790,7 @@ app.registerExtension({
                         controls.className = "mpl-folder-controls";
                         const delBtn = document.createElement("button");
                         delBtn.className = "mpl-mini-btn del";
-                        delBtn.innerHTML = mplIcon("close", 13);
+                        delBtn.innerHTML = mplIcon("close", 15);
                         delBtn.title = mplT("删除文件夹");
                         delBtn.onclick = async (e) => {
                             e.stopPropagation();
@@ -18861,7 +19113,7 @@ app.registerExtension({
                 // 编辑按钮（蓝色背景，铅笔图标）
                 const editBtn = document.createElement("button");
                 editBtn.className = "mpl-mini-btn edit";
-                editBtn.innerHTML = mplIcon("edit", 13);
+                editBtn.innerHTML = mplIcon("edit", 15);
                 editBtn.onclick = (e) => {
                     e.stopPropagation();
                     this.showLoraEditModal(lora, type, fIdx, lIdx);
@@ -18870,7 +19122,7 @@ app.registerExtension({
 
                 const del = document.createElement("button");
                 del.className = "mpl-mini-btn del";
-                del.innerHTML = mplIcon("close", 13);
+                del.innerHTML = mplIcon("close", 15);
                 del.addEventListener("pointerdown", (e)=>e.stopPropagation());
                 
                 // 阻止在交互元素上拖拽
@@ -23495,15 +23747,57 @@ async function mplFocusLoader(source, canvas = app.canvas) {
         mplLoaderPending.delete(graph);
     }
 }
+function mplDrawFocusIcon(ctx, x, y, hovered) {
+    /* 定位图标（Apple SF Symbols 风格取景框）：统一线宽、圆角端点、单色 */
+    const ix = x + 3.25, iy = y + 2.5, s = 15;
+    const col = hovered ? "#ffffff" : "#dbe7f0";
+    ctx.save();
+    try {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        const arm = 4.2, r = 2.2, x2 = ix + s, y2 = iy + s;
+        ctx.beginPath();
+        // 左上
+        ctx.moveTo(ix, iy + arm);
+        ctx.lineTo(ix, iy + r);
+        ctx.arcTo(ix, iy, ix + r, iy, r);
+        ctx.lineTo(ix + arm, iy);
+        // 右上
+        ctx.moveTo(x2 - arm, iy);
+        ctx.lineTo(x2 - r, iy);
+        ctx.arcTo(x2, iy, x2, iy + r, r);
+        ctx.lineTo(x2, iy + arm);
+        // 右下
+        ctx.moveTo(x2, y2 - arm);
+        ctx.lineTo(x2, y2 - r);
+        ctx.arcTo(x2, y2, x2 - r, y2, r);
+        ctx.lineTo(x2 - arm, y2);
+        // 左下
+        ctx.moveTo(ix + arm, y2);
+        ctx.lineTo(ix + r, y2);
+        ctx.arcTo(ix, y2, ix, y2 - r, r);
+        ctx.lineTo(ix, y2 - arm);
+        ctx.stroke();
+        // 中心聚焦圆点：实心点代表层级最高
+        ctx.beginPath();
+        ctx.arc(ix + s / 2, iy + s / 2, 2.6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(ix + s / 2, iy + s / 2, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+    } finally { ctx.restore(); }
+}
 function mplAddSuperGalleryButton(node) {
     if ((node.type || node.comfyClass) !== NODE_NAME ||
         node.title_buttons?.some(b => b?.name === "mpl_super_gallery")) return;
-    const btn = node.addTitleButton({name:"mpl_super_gallery", text:"Locate", height:18, fontSize:12, xOffset:-12});
+    const btn = node.addTitleButton({name:"mpl_super_gallery", text:"Locate", height:20, fontSize:12, xOffset:-15});
     if (!btn) return;
-    // LiteGraph uses PrimeIcons for all title buttons. Draw a system-font label
-    // while keeping its original rectangular hit target.
+    let iconHover = false;
     if (btn._last_area) {
-        btn.getWidth = () => mplSuperLabel(90, 96);
+        btn.getWidth = () => 22;
         btn.draw = function(ctx, x, y) {
             if (!this.visible) return;
             const width = this.getWidth(ctx);
@@ -23511,26 +23805,30 @@ function mplAddSuperGalleryButton(node) {
             y += this.yOffset || 0;
             this._last_area[0] = x; this._last_area[1] = y;
             this._last_area[2] = width; this._last_area[3] = this.height;
-            ctx.save();
-            try {
-                ctx.fillStyle="#ffffff";
-                ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="600 12px system-ui, sans-serif";
-                ctx.fillText(mplSuperLabel("定位到画廊","Focus Gallery"),x+2,y+this.height/2,width-4);
-            } finally { ctx.restore(); }
+            mplDrawFocusIcon(ctx, x, y, iconHover);
         };
-    } else btn.text=mplSuperLabel("定位到画廊","Focus Gallery");
+    } else btn.text=mplSuperLabel("画廊","Gallery");
     // This version of LGraphButton has no DOM tooltip. Preserve the canvas title.
     let hover;
     const clear = () => {
         if (hover && hover.el.title === hover.tip) hover.el.title = hover.old;
         hover = null;
+        if (iconHover) {
+            iconHover = false;
+            node.setDirtyCanvas?.(true, true);
+        }
     };
     const move = node.onMouseMove, leave = node.onMouseLeave, click = node.onTitleButtonClick;
     node.onMouseMove = function(e, pos, canvas) {
         const r = move?.apply(this,arguments), el=canvas?.canvas;
-        if (el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1])) {
+        const inside = !!(el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1]));
+        if (inside) {
             if (!hover) hover = {el,old:el.title,tip:mplSuperTitle()};
             el.title = hover.tip;
+            if (!iconHover) {
+                iconHover = true;
+                node.setDirtyCanvas?.(true, true);
+            }
         } else clear();
         return r;
     };
@@ -23548,10 +23846,11 @@ function mplLocateLoaderTitle() {
 function mplAddLocateLoaderButton(node) {
     if ((node.type || node.comfyClass) !== "SuperGalleryNode" ||
         node.title_buttons?.some(b => b?.name === "mpl_locate_loader")) return;
-    const btn = node.addTitleButton({name:"mpl_locate_loader", text:"Locate", height:18, fontSize:12, xOffset:-12});
+    const btn = node.addTitleButton({name:"mpl_locate_loader", text:"Locate", height:20, fontSize:12, xOffset:-15});
     if (!btn) return;
+    let iconHover = false;
     if (btn._last_area) {
-        btn.getWidth = () => mplSuperLabel(96, 96);
+        btn.getWidth = () => 22;
         btn.draw = function(ctx, x, y) {
             if (!this.visible) return;
             const width = this.getWidth(ctx);
@@ -23559,25 +23858,29 @@ function mplAddLocateLoaderButton(node) {
             y += this.yOffset || 0;
             this._last_area[0] = x; this._last_area[1] = y;
             this._last_area[2] = width; this._last_area[3] = this.height;
-            ctx.save();
-            try {
-                ctx.textAlign="left"; ctx.textBaseline="middle"; ctx.font="600 12px system-ui, sans-serif";
-                ctx.fillStyle="#ffffff";
-                ctx.fillText(mplSuperLabel("定位到加载器","Focus Loader"),x+2,y+this.height/2,width-4);
-            } finally { ctx.restore(); }
+            mplDrawFocusIcon(ctx, x, y, iconHover);
         };
-    } else btn.text=mplSuperLabel("定位到加载器","Focus Loader");
+    } else btn.text=mplSuperLabel("定位","Focus");
     let hover;
     const clear = () => {
         if (hover && hover.el.title === hover.tip) hover.el.title = hover.old;
         hover = null;
+        if (iconHover) {
+            iconHover = false;
+            node.setDirtyCanvas?.(true, true);
+        }
     };
     const move = node.onMouseMove, leave = node.onMouseLeave, click = node.onTitleButtonClick;
     node.onMouseMove = function(e, pos, canvas) {
         const r = move?.apply(this,arguments), el=canvas?.canvas;
-        if (el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1])) {
+        const inside = !!(el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0],pos[1]));
+        if (inside) {
             if (!hover) hover = {el,old:el.title,tip:mplLocateLoaderTitle()};
             el.title = hover.tip;
+            if (!iconHover) {
+                iconHover = true;
+                node.setDirtyCanvas?.(true, true);
+            }
         } else clear();
         return r;
     };
@@ -23589,30 +23892,498 @@ function mplAddLocateLoaderButton(node) {
     };
 }
 
+/* ===== MA 加载器可选画布外浮窗（与画廊浮窗同一套机制） ===== */
+function mplInitEmbeddedFloat(nodeInstance, container, domWidget) {
+    if (!nodeInstance || !container || domWidget == null || nodeInstance.__mplFloatInstalled) return;
+    nodeInstance.__mplFloatInstalled = true;
+    let floatEnabled = false;
+    let floatHost = null;
+    let floatBody = null;
+    let floatZoomLabel = null;
+    let floatScale = 1;
+    let loadedFloatLayout = null;
+    let floatGeometryReady = false;
+    let saveFloatTimer = null;
+    let initialContainerParent = container.parentElement || null;
+    let savedFloatParent = initialContainerParent;
+    let savedFloatNext = null;
+    let savedFloatNodeSize = null;
+    let savedDomComputeSize = null;
+    let savedDomType = null;
+    const clampFloatScale = (v) => Math.min(2, Math.max(0.5, Math.round((Number(v) || 1) * 20) / 20));
+    const floatStorageKey = () => "mplLoaderFloatLayout.v1." + String(nodeInstance.id ?? "default");
+    const readFloatLayout = () => {
+        try {
+            const raw = localStorage.getItem(floatStorageKey());
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === "object") return parsed;
+            }
+        } catch (e) { /* 忽略 */ }
+        return {};
+    };
+    const writeFloatLayout = () => {
+        if (!floatHost || !floatEnabled || !floatGeometryReady) return;
+        try {
+            const rect = floatHost.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const data = {
+                left: Math.round(rect.left),
+                top: Math.round(rect.top),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+                scale: clampFloatScale(floatScale),
+                nodeWidth: Math.round(savedFloatNodeSize?.[0] || 780),
+                nodeHeight: Math.round(savedFloatNodeSize?.[1] || 860)
+            };
+            loadedFloatLayout = data;
+            localStorage.setItem(floatStorageKey(), JSON.stringify(data));
+        } catch (e) { /* 忽略 */ }
+    };
+    const scheduleSaveFloatLayout = () => {
+        if (!floatGeometryReady) return;
+        clearTimeout(saveFloatTimer);
+        saveFloatTimer = setTimeout(writeFloatLayout, 120);
+    };
+    const applyFloatGeometry = (defaultW, defaultH) => {
+        if (!floatHost) return;
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 900;
+        loadedFloatLayout = readFloatLayout();
+        const saved = loadedFloatLayout || {};
+        const savedScale = Number(saved.scale);
+        if (Number.isFinite(savedScale)) floatScale = clampFloatScale(savedScale);
+        const rawW = Number(saved.width);
+        const rawH = Number(saved.height);
+        const w = Math.max(420, Math.min(Math.max(420, vw - 20), Math.round(Number.isFinite(rawW) && rawW > 0 ? rawW : defaultW)));
+        const h = Math.max(360, Math.min(Math.max(360, vh - 40), Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : defaultH)));
+        floatHost.style.width = `${w}px`;
+        floatHost.style.height = `${h}px`;
+        const rawLeft = Number(saved.left);
+        const rawTop = Number(saved.top);
+        if (Number.isFinite(rawLeft) && Number.isFinite(rawTop)) {
+            const left = Math.min(Math.max(0, Math.round(rawLeft)), Math.max(0, vw - Math.min(w, vw)));
+            const top = Math.min(Math.max(0, Math.round(rawTop)), Math.max(0, vh - 34));
+            floatHost.style.left = `${left}px`;
+            floatHost.style.top = `${top}px`;
+            floatHost.style.right = "auto";
+        } else {
+            floatHost.style.left = "";
+            floatHost.style.top = "";
+            floatHost.style.right = "";
+        }
+    };
+    const syncFloatLayout = () => {
+        if (!floatEnabled || !floatBody) return;
+        const bw = floatBody.clientWidth || 0;
+        const bh = floatBody.clientHeight || 0;
+        if (bw <= 0 || bh <= 0) return;
+        const s = clampFloatScale(floatScale);
+        container.style.position = "absolute";
+        container.style.left = "0px";
+        container.style.top = "0px";
+        container.style.transformOrigin = "0 0";
+        container.style.transform = s === 1 ? "" : `scale(${s})`;
+        container.style.width = `${bw / s}px`;
+        container.style.height = `${bh / s}px`;
+    };
+    const refreshFloatZoomLabel = () => {
+        if (floatZoomLabel) floatZoomLabel.textContent = `${Math.round(floatScale * 100)}%`;
+    };
+    const setFloatScale = (next, persist = true) => {
+        floatScale = clampFloatScale(next);
+        refreshFloatZoomLabel();
+        if (persist) scheduleSaveFloatLayout();
+        if (!floatEnabled || !floatHost || floatHost.style.display === "none") return;
+        syncFloatLayout();
+        requestAnimationFrame(() => {
+            syncFloatLayout();
+            try { nodeInstance._mplApplyNarrowMode?.(); } catch (e) { /* 忽略 */ }
+        });
+    };
+    const ensureFloatHost = () => {
+        if (floatHost) return;
+        loadedFloatLayout = readFloatLayout();
+        if (loadedFloatLayout && loadedFloatLayout.scale != null) {
+            const savedScale = Number(loadedFloatLayout.scale);
+            if (Number.isFinite(savedScale)) floatScale = clampFloatScale(savedScale);
+        }
+        if (!document.getElementById("mpl-loader-float-style")) {
+            const styleEl = document.createElement("style");
+            styleEl.id = "mpl-loader-float-style";
+            styleEl.textContent = `
+                .mpl-float-host{position:fixed;right:20px;top:64px;width:min(760px,calc(100vw - 40px));height:min(860px,calc(100vh - 90px));min-width:420px;min-height:360px;z-index:9000;display:none;flex-direction:column;background:#1e1f26;border:1px solid #3f3f46;border-radius:10px;box-shadow:0 16px 50px rgba(0,0,0,.55);resize:both;overflow:hidden;color:#eee;}
+                .mpl-float-head{height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 0 12px;background:#27272a;border-bottom:1px solid #3f3f46;font:600 13px system-ui,sans-serif;cursor:move;user-select:none;}
+                .mpl-float-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+                .mpl-float-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;cursor:default;}
+                .mpl-float-btn{width:24px;height:22px;border:1px solid #52525b;border-radius:4px;background:#18181b;color:#e4e4e7;cursor:pointer;line-height:1;font-size:14px;padding:0;font-family:system-ui,sans-serif;}
+                .mpl-float-btn:hover{background:#3f3f46;}
+                .mpl-float-zoom-label{width:auto;min-width:48px;font-size:12px;padding:0 4px;}
+                .mpl-float-close{width:26px;height:24px;border:0;border-radius:5px;background:transparent;color:#ddd;font-size:18px;line-height:20px;cursor:pointer;}
+                .mpl-float-close:hover{background:#ef4444;color:#fff;}
+                .mpl-float-body{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;display:flex;}
+                .mpl-float-body>.mpl-embedded-container{min-width:0!important;min-height:0!important;max-width:none!important;box-sizing:border-box;border-radius:0!important;border:0!important;}
+            `;
+            (document.head || document.documentElement).appendChild(styleEl);
+        }
+        floatHost = document.createElement("div");
+        floatHost.className = "mpl-float-host";
+        const head = document.createElement("div");
+        head.className = "mpl-float-head";
+        const title = document.createElement("div");
+        title.className = "mpl-float-title";
+        title.textContent = mplT("MA 加载器浮窗（画布外）");
+        const tools = document.createElement("div");
+        tools.className = "mpl-float-tools";
+        const zoomOut = document.createElement("button");
+        zoomOut.className = "mpl-float-btn";
+        zoomOut.type = "button";
+        zoomOut.title = "缩小视图（也可在内容区按 Ctrl + 滚轮向下）";
+        zoomOut.textContent = "−";
+        floatZoomLabel = document.createElement("button");
+        floatZoomLabel.className = "mpl-float-btn mpl-float-zoom-label";
+        floatZoomLabel.type = "button";
+        floatZoomLabel.title = "当前视图倍率，点击恢复 100%；内容区按 Ctrl + 滚轮也可调整倍率";
+        refreshFloatZoomLabel();
+        const zoomIn = document.createElement("button");
+        zoomIn.className = "mpl-float-btn";
+        zoomIn.type = "button";
+        zoomIn.title = "放大视图（也可在内容区按 Ctrl + 滚轮向上）";
+        zoomIn.textContent = "+";
+        const close = document.createElement("button");
+        close.className = "mpl-float-close";
+        close.type = "button";
+        close.title = "关闭浮窗并回到画布内";
+        close.textContent = "×";
+        zoomOut.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(floatScale - 0.1); });
+        zoomIn.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(floatScale + 0.1); });
+        floatZoomLabel.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(1); });
+        tools.appendChild(zoomOut);
+        tools.appendChild(floatZoomLabel);
+        tools.appendChild(zoomIn);
+        tools.appendChild(close);
+        head.appendChild(title);
+        head.appendChild(tools);
+        floatBody = document.createElement("div");
+        floatBody.className = "mpl-float-body";
+        floatHost.appendChild(head);
+        floatHost.appendChild(floatBody);
+        (document.body || document.documentElement).appendChild(floatHost);
+        close.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            applyFloatMode(false);
+            try { nodeInstance.setDirtyCanvas?.(true, true); } catch (e) { /* 忽略 */ }
+        });
+        floatHost.addEventListener("wheel", (ev) => {
+            if (!ev.ctrlKey) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            setFloatScale(floatScale + (ev.deltaY < 0 ? 0.1 : -0.1));
+        }, { passive: false });
+        head.addEventListener("pointerdown", (e) => {
+            if (e.target === close || (e.target.closest && e.target.closest(".mpl-float-tools"))) return;
+            const rect = floatHost.getBoundingClientRect();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const onMove = (mv) => {
+                const nx = Math.min(Math.max(0, rect.left + (mv.clientX - startX)), Math.max(0, window.innerWidth - 120));
+                const ny = Math.min(Math.max(0, rect.top + (mv.clientY - startY)), Math.max(0, window.innerHeight - 40));
+                floatHost.style.left = `${nx}px`;
+                floatHost.style.top = `${ny}px`;
+                floatHost.style.right = "auto";
+                scheduleSaveFloatLayout();
+            };
+            const onUp = () => {
+                window.removeEventListener("pointermove", onMove, true);
+                window.removeEventListener("pointerup", onUp, true);
+                writeFloatLayout();
+            };
+            window.addEventListener("pointermove", onMove, true);
+            window.addEventListener("pointerup", onUp, true);
+            e.preventDefault();
+        });
+        try {
+            const ro = new ResizeObserver(() => {
+                if (!floatHost || floatHost.style.display === "none") return;
+                syncFloatLayout();
+                try { nodeInstance._mplApplyNarrowMode?.(); } catch (e) { /* 忽略 */ }
+                scheduleSaveFloatLayout();
+            });
+            ro.observe(floatBody);
+            nodeInstance.__mplFloatRO = ro;
+        } catch (e) { /* 忽略 */ }
+        nodeInstance.__mplFloatHost = floatHost;
+    };
+    const applyFloatMode = (on) => {
+        const want = !!on;
+        if (want) {
+            if (floatEnabled) return;
+            ensureFloatHost();
+            floatEnabled = true;
+            nodeInstance.__mplFloatActive = true;
+            savedFloatParent = container.parentElement || initialContainerParent || savedFloatParent;
+            if (!savedFloatParent || !savedFloatParent.isConnected) savedFloatParent = initialContainerParent;
+            if (!initialContainerParent && savedFloatParent) initialContainerParent = savedFloatParent;
+            savedFloatNext = (savedFloatParent && container.parentElement === savedFloatParent) ? container.nextSibling : null;
+            {
+                const curSize = nodeInstance.size;
+                const storedForNode = readFloatLayout();
+                const storedW = Number(storedForNode.nodeWidth);
+                const storedH = Number(storedForNode.nodeHeight);
+                if (curSize && curSize[0] >= 120 && curSize[1] >= 80 && !(Math.abs(curSize[0] - 360) <= 5 && Math.abs(curSize[1] - 200) <= 5)) {
+                    savedFloatNodeSize = [Math.round(curSize[0]), Math.round(curSize[1])];
+                } else if (Number.isFinite(storedW) && Number.isFinite(storedH) && storedW >= 120 && storedH >= 80) {
+                    savedFloatNodeSize = [Math.round(storedW), Math.round(storedH)];
+                } else {
+                    savedFloatNodeSize = [780, 860];
+                }
+                loadedFloatLayout = Object.assign({}, storedForNode, {
+                    nodeWidth: savedFloatNodeSize[0],
+                    nodeHeight: savedFloatNodeSize[1]
+                });
+                try { localStorage.setItem(floatStorageKey(), JSON.stringify(loadedFloatLayout)); } catch (e) { /* 忽略 */ }
+            }
+            savedDomComputeSize = domWidget ? domWidget.computeSize : null;
+            savedDomType = domWidget ? domWidget.type : null;
+            try {
+                if (domWidget) {
+                    domWidget.type = "hidden";
+                    domWidget.computeSize = () => [0, -4];
+                }
+            } catch (e) { /* 忽略 */ }
+            try {
+                const defW = Math.max(420, Math.min((window.innerWidth || 1280) - 40, Math.round(savedFloatNodeSize[0] * 0.78)));
+                const defH = Math.max(360, Math.min((window.innerHeight || 900) - 80, Math.round(savedFloatNodeSize[1] * 0.78)));
+                applyFloatGeometry(defW, defH);
+            } catch (e) { /* 忽略 */ }
+            floatBody.appendChild(container);
+            container.style.width = "100%";
+            container.style.height = "100%";
+            container.style.minHeight = "0";
+            try { nodeInstance.setSize([Math.max(360, nodeInstance.minWidth || 360), 200]); } catch (e) { /* 忽略 */ }
+            floatHost.style.display = "flex";
+            try { floatHost.style.zIndex = "9000"; } catch (e) { /* 忽略 */ }
+            syncFloatLayout();
+            refreshFloatZoomLabel();
+            floatGeometryReady = true;
+            requestAnimationFrame(() => {
+                syncFloatLayout();
+                try { nodeInstance._mplApplyNarrowMode?.(); } catch (e) { /* 忽略 */ }
+            });
+        } else {
+            if (!floatEnabled && (!floatHost || floatHost.style.display === "none")) return;
+            if (floatEnabled && floatGeometryReady) {
+                clearTimeout(saveFloatTimer);
+                writeFloatLayout();
+            }
+            floatGeometryReady = false;
+            floatEnabled = false;
+            if (floatHost) floatHost.style.display = "none";
+            container.style.position = "";
+            container.style.left = "";
+            container.style.top = "";
+            container.style.transform = "";
+            container.style.transformOrigin = "";
+            container.style.minHeight = "";
+            if (savedFloatParent && savedFloatParent.isConnected) {
+                try {
+                    if (savedFloatNext && savedFloatNext.parentNode === savedFloatParent) {
+                        savedFloatParent.insertBefore(container, savedFloatNext);
+                    } else {
+                        savedFloatParent.appendChild(container);
+                    }
+                } catch (e) { /* 忽略 */ }
+            } else if (initialContainerParent && initialContainerParent.isConnected) {
+                try { initialContainerParent.appendChild(container); } catch (e) { /* 忽略 */ }
+            }
+            container.style.width = "";
+            container.style.height = "";
+            try {
+                if (domWidget) {
+                    domWidget.type = savedDomType || "div";
+                    if (savedDomComputeSize) domWidget.computeSize = savedDomComputeSize;
+                    else {
+                        try { delete domWidget.computeSize; } catch (e) { domWidget.computeSize = undefined; }
+                    }
+                    domWidget.computedHeight = undefined;
+                }
+            } catch (e) { /* 忽略 */ }
+            nodeInstance.__mplFloatActive = false;
+            try {
+                if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                nodeInstance.computeSize?.();
+                if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+            } catch (e) { /* 忽略 */ }
+            requestAnimationFrame(() => {
+                try {
+                    if (domWidget) domWidget.computedHeight = undefined;
+                    nodeInstance._mplSyncDOMLayout?.();
+                    nodeInstance.setDirtyCanvas?.(true, true);
+                } catch (e) { /* 忽略 */ }
+            });
+            setTimeout(() => {
+                try {
+                    if (domWidget) domWidget.computedHeight = undefined;
+                    if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                    nodeInstance.onResize?.(nodeInstance.size || savedFloatNodeSize || [780, 860]);
+                    nodeInstance._mplApplyNarrowMode?.();
+                    nodeInstance.setDirtyCanvas?.(true, true);
+                    app.graph?.change?.();
+                } catch (e) { /* 忽略 */ }
+            }, 80);
+        }
+    };
+    nodeInstance.__mplApplyFloatMode = applyFloatMode;
+    nodeInstance.__sgIsFloatEnabled = () => floatEnabled;
+    nodeInstance.__sgToggleFloat = () => {
+        const next = !floatEnabled;
+        applyFloatMode(next);
+        try { nodeInstance.setDirtyCanvas?.(true, true); } catch (e) { /* 忽略 */ }
+    };
+    try {
+        const prevRemoved = nodeInstance.onRemoved;
+        nodeInstance.onRemoved = function() {
+            try { if (floatEnabled) applyFloatMode(false); } catch (e) { /* 忽略 */ }
+            try { floatHost?.remove(); nodeInstance.__mplFloatHost = null; } catch (e) { /* 忽略 */ }
+            return prevRemoved ? prevRemoved.apply(this, arguments) : undefined;
+        };
+    } catch (e) { /* 忽略 */ }
+}
+
+function mplFloatTitle() {
+    return mplSuperLabel("画廊：画布内显示 / 画布外浮窗", "Gallery: inline on canvas / floating panel");
+}
+function mplAddFloatPanelButton(node) {
+    const t = (node.type || node.comfyClass);
+    if ((t !== "SuperGalleryNode" && t !== NODE_NAME) ||
+        node.title_buttons?.some(b => b?.name === "sg_float_panel")) return;
+    const btn = node.addTitleButton({ name: "sg_float_panel", text: "Float", height: 20, fontSize: 12, xOffset: -17 });
+    if (!btn) return;
+    const btnWidth = 22;
+    if (btn._last_area) {
+        btn.getWidth = () => btnWidth;
+        btn.draw = function(ctx, x, y) {
+            if (!this.visible) return;
+            const width = this.getWidth(ctx);
+            x += this.xOffset || 0;
+            y += this.yOffset || 0;
+            this._last_area[0] = x; this._last_area[1] = y;
+            this._last_area[2] = width; this._last_area[3] = this.height;
+            const on = !!(node.__sgIsFloatEnabled && node.__sgIsFloatEnabled());
+            ctx.save();
+            try {
+                const ix = x + 2.5, iy = y + 1.6;
+                // Apple HIG 风格：单色、统一线宽、层次靠透明度，不靠多色或密集细节。
+                const col = on ? "#30d158" : (iconHover ? "#ffffff" : "#dbe7f0");
+                const backAlpha = iconHover ? 0.82 : (on ? 0.5 : 0.6);
+                const rr = (px, py, pw, ph, r) => {
+                    ctx.beginPath();
+                    if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, r);
+                    else ctx.rect(px, py, pw, ph);
+                };
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+                // 前景悬浮小窗
+                const px = ix + 8, py = iy + 0.2, pw = 8.5, ph = 8.5;
+                // 后景主窗口：在小窗周围留出等宽缺口，避免描边相交
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(ix - 4, iy - 4, 28, 26);
+                if (ctx.roundRect) ctx.roundRect(px - 1.25, py - 1.25, pw + 2.5, ph + 2.5, 3.2);
+                else ctx.rect(px - 1.25, py - 1.25, pw + 2.5, ph + 2.5);
+                ctx.clip("evenodd");
+                ctx.globalAlpha = backAlpha;
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.5;
+                rr(ix, iy + 5, 12, 10, 2.5);
+                ctx.stroke();
+                ctx.restore();
+                // 前景小窗：实心圆角矩形，层次高于后景
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = col;
+                rr(px, py, pw, ph, 2.2);
+                ctx.fill();
+            } finally { ctx.restore(); }
+        };
+    } else btn.text = mplSuperLabel("浮窗", "Float");
+    let hover;
+    let iconHover = false;
+    const clear = () => {
+        if (hover && hover.el.title === hover.tip) hover.el.title = hover.old;
+        hover = null;
+        if (iconHover) {
+            iconHover = false;
+            node.setDirtyCanvas?.(true, true);
+        }
+    };
+    const move = node.onMouseMove, leave = node.onMouseLeave, click = node.onTitleButtonClick;
+    node.onMouseMove = function(e, pos, canvas) {
+        const r = move?.apply(this, arguments), el = canvas?.canvas;
+        const inside = !!(el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0], pos[1]));
+        if (inside) {
+            if (!hover) hover = { el, old: el.title, tip: mplFloatTitle() };
+            el.title = hover.tip;
+            if (!iconHover) {
+                iconHover = true;
+                node.setDirtyCanvas?.(true, true);
+            }
+        } else clear();
+        return r;
+    };
+    node.onMouseLeave = function() { clear(); return leave?.apply(this, arguments); };
+    node.onTitleButtonClick = function(button, canvas) {
+        if (button?.name !== "sg_float_panel") return click?.apply(this, arguments);
+        clear();
+        try {
+            if (typeof this.__sgToggleFloat === "function") this.__sgToggleFloat();
+        } catch (e) { /* 忽略 */ }
+        this.setDirtyCanvas?.(true, true);
+        return true;
+    };
+}
+
 const MPL_REPO_URL = "https://github.com/shengdaklp99/ComfyUI-lyw-MA-Loader";
 function mplAddRepoTitleButton(node) {
     if (!node || typeof node.addTitleButton !== "function") return;
     try {
         const buttons = Array.isArray(node.title_buttons) ? node.title_buttons : [];
         // SuperGallery 皮肤也会给画廊节点加 GitHub 按钮，任一已存在就不重复添加
-        if (buttons.some((b) => b && (b.name === "mpl_github" || b.name === "sg_github"))) { mplAddSuperGalleryButton(node); mplAddLocateLoaderButton(node); return; }
+        if (buttons.some((b) => b && (b.name === "mpl_github" || b.name === "sg_github"))) { mplAddSuperGalleryButton(node); mplAddLocateLoaderButton(node); mplAddFloatPanelButton(node); return; }
         const btn = node.addTitleButton({
             name: "mpl_github",
             text: String.fromCodePoint(0xe9b5), // PrimeIcons pi-github
-            fontSize: 18,
-            height: 18,
-            fgColor: "#000000",
+            fontSize: 17,
+            height: 20,
+            fgColor: "#dbe7f0",
             xOffset: -10, // 往左移一点，避免贴着节点右上圆角
         });
+        let githubHover = false;
         if (btn && typeof btn.draw === "function") {
-            // 当前前端 LGraphButton 会沿用画布当前的标题文字颜色（白色），这里固定画成黑色。
+            // 与其他标题栏图标统一：默认冷白灰，悬停纯白。
             const origDraw = btn.draw.bind(btn);
             btn.draw = function (ctx, x, y) {
                 if (!this.visible) return;
                 const prevFill = ctx.fillStyle;
-                ctx.fillStyle = "#000000";
+                ctx.fillStyle = githubHover ? "#ffffff" : "#dbe7f0";
                 origDraw(ctx, x, y);
                 ctx.fillStyle = prevFill;
+            };
+            const prevMove = node.onMouseMove, prevLeave = node.onMouseLeave;
+            node.onMouseMove = function (e, pos, canvas) {
+                const r = prevMove?.apply(this, arguments), el = canvas?.canvas;
+                const inside = !!(el && !this.flags?.collapsed && pos && btn.isPointInside?.(pos[0], pos[1]));
+                if (inside !== githubHover) {
+                    githubHover = inside;
+                    node.setDirtyCanvas?.(true, true);
+                }
+                return r;
+            };
+            node.onMouseLeave = function () {
+                if (githubHover) {
+                    githubHover = false;
+                    node.setDirtyCanvas?.(true, true);
+                }
+                return prevLeave?.apply(this, arguments);
             };
         }
         const origTitleButtonClick = node.onTitleButtonClick;
@@ -23625,6 +24396,7 @@ function mplAddRepoTitleButton(node) {
         };
         mplAddSuperGalleryButton(node);
         mplAddLocateLoaderButton(node);
+        mplAddFloatPanelButton(node);
     } catch (e) { /* 标题栏接口不可用时忽略 */ }
 }
 

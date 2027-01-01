@@ -34,9 +34,10 @@ let galleryQueueChain = Promise.resolve();
    - no_artist：去掉画师标签，其余标签统一标准化输出
    统一处理 NAI `0.8::tag::`、ComfyUI/Anima `(tag:0.8)`、`artist:name`、`@name`、
    下划线转空格（保留 score_*）、括号转义、一个权重块内逗号分隔的多个标签。 */
-const sgPixivConvertPrompt = (raw, mode = "anima") => {
+const sgPixivConvertPrompt = (raw, mode = "none") => {
     const src = String(raw == null ? "" : raw).trim();
     if (!src) return "";
+    if (mode === "none") return src;
     const target = (mode === "illustrious" || mode === "no_artist") ? mode : "anima";
 
     const splitTopCommas = (text) => {
@@ -220,22 +221,29 @@ const sgPixivConvertPrompt = (raw, mode = "anima") => {
 
 /* 面板「格式」下拉公共选项（P站 / D站 / G站共用） */
 const sgPromptFormatOptions = [
+    ["none", "无转换"],
     ["anima", "转为 Anima 格式"],
     ["illustrious", "转为光辉格式"],
     ["no_artist", "无画师"],
 ];
-const sgPromptFormatTitle = "格式：转为 Anima 格式（NAI/光辉/小马 → Anima）；转为光辉格式（NAI/Anima/小马 → 光辉）；无画师（去除提示词里的画师）";
+const sgPromptFormatTitle = "格式：无转换（保留原始提示词）；转为 Anima 格式（NAI/光辉/小马 → Anima）；转为光辉格式（NAI/Anima/小马 → 光辉）；无画师（去除提示词里的画师）";
+/* 旧版默认是 anima，升级后旧节点/旧本地记忆里没带版本号的 anima 视为旧默认，迁到 none */
+const SG_PROMPT_FORMAT_REV = 2;
 
 /* D站 / G站提示词格式转换：D/G 的提示词来自 Danbooru/Gelbooru 标签串（下划线分词、画师在 artist 分类里），
    没有 NAI 权重块，也没有 Anima 图片；这里把画师分类标签按目标格式标记并统一转成模型可读的标签串：
+   - none：原样保留标签串，不做格式转换
    - anima：画师 → `@name`，其余标签下划线转空格、括号转义
    - illustrious：画师 → `artist:name`，其余同上
    - no_artist：去掉画师标签，其余同上 */
-const sgDgConvertPrompt = (entries, mode = "anima") => {
-    const target = (mode === "illustrious" || mode === "no_artist") ? mode : "anima";
+const sgDgConvertPrompt = (entries, mode = "none") => {
     const list = Array.isArray(entries)
         ? entries
         : String(entries == null ? "" : entries).split(",").map(token => ({ token }));
+    if (mode === "none") {
+        return list.map(ent => String((ent && (ent.token ?? ent.text)) || "").trim()).filter(Boolean).join(", ");
+    }
+    const target = (mode === "illustrious" || mode === "no_artist") ? mode : "anima";
     const out = [];
     for (const ent of list) {
         let token = String((ent && (ent.token ?? ent.text)) || "").trim();
@@ -380,15 +388,20 @@ const mergeCivResources = (civMeta, civItem) => {
 
 /* 把 C站卡片的 civMeta.comfy 工作流转成 .json File（交给 MA-Loader「LORA 串导入」解析用）；没有/解析失败返回 null */
 const civWorkflowFile = (workflowRaw, imageId) => {
-    let raw = workflowRaw;
-    if (!raw) return null;
+    const parseMaybe = (v) => {
+        if (v && typeof v === "object") return v;
+        if (typeof v !== "string") return null;
+        const s = v.trim();
+        if (!s || (s[0] !== "{" && s[0] !== "[")) return null;
+        try { return JSON.parse(s.replace(/:\s*(undefined|NaN)/g, ": null")); } catch (e) { return null; }
+    };
     try {
-        if (typeof raw === "string") raw = JSON.parse(raw.replace(/:\s*(undefined|NaN)/g, ": null"));
+        const raw = parseMaybe(workflowRaw);
         if (!raw || typeof raw !== "object") return null;
-        // Civitai 的 meta.comfy 是 { prompt, workflow } 外壳，workflow 经常是 null：
-        // 有 UI workflow 用 workflow，否则退回 API prompt（两者 MA-Loader 都能解析）
-        let wf = (raw.workflow && typeof raw.workflow === "object") ? raw.workflow : null;
-        if (!wf && raw.prompt && typeof raw.prompt === "object" && Object.keys(raw.prompt).length) wf = raw.prompt;
+        // Civitai 的 meta.comfy 是 { prompt, workflow } 外壳（字段有时是 JSON 字符串），
+        // workflow 经常是 null：有 UI workflow 用 workflow，否则退回 API prompt（两者 MA-Loader 都能解析）
+        let wf = parseMaybe(raw.workflow);
+        if (!wf) wf = parseMaybe(raw.prompt);
         if (!wf) wf = raw;
         if (!wf || typeof wf !== "object") return null;
         return new File([JSON.stringify(wf)], `civitai_${imageId || "workflow"}.json`, { type: "application/json" });
@@ -537,6 +550,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
     const stemOf = (s) => String(s || "").replace(/\\/g, "/").split("/").pop()
         .replace(/\.(safetensors|ckpt|pt|pth|bin|gguf|onnx)$/i, "");
     const loraEntries = [];   // 给「MA加载器」按钮拼 <lora:...> 串：{ name, weight }
+    const baseModelEntries = [];   // 同一次解析的底模清单（仅展示）：{ name, kind }
     let maRefreshed = false;
     const ensureMaLorasFresh = async () => {
         if (!ma || maRefreshed || typeof ma.refreshLocalLoras !== "function") return;
@@ -721,6 +735,9 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                 const wNum = parseFloat(r.weight);
                 const w = Number.isFinite(wNum) ? Math.max(-10, Math.min(10, Math.round(wNum * 100) / 100)) : 1;
                 if (loraName) loraEntries.push({ name: loraName, weight: w });
+            } else if (isCkptType(rType) || /unet|diffusion/i.test(rType)) {
+                const baseName = r.fileName || r.name || r.modelName || "";
+                if (baseName) baseModelEntries.push({ name: baseName, kind: /unet|diffusion/i.test(rType) ? "UNet" : "Checkpoint" });
             }
 
             /* 右侧：[操作位: 下载圆钮/已安装/进度] [类型标签] [权重框(仅LoRA)] —— 参考 C站 资源清单样式
@@ -776,6 +793,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
            有工作流 → 优先传工作流文件；没有 → 带 <lora:...> 串。
            打开后这个弹窗要关掉（我们的 z-index 比 MA 弹窗高，不关会盖住它） */
         const buildLoraString = () => loraEntries.map(e => `<lora:${e.name}:${e.weight.toFixed(2)}:${e.weight.toFixed(2)}>`).join(" ");
+        const fallbackLoraText = buildLoraString();
         const maHasContent = () => !!(wfFile || loraEntries.length);
         /* 弹窗一打开就在后台预加载 MA-Loader 的「LORA 串导入」弹窗（隐藏着先把解析/本机匹配/缺失预搜跑完），
            等用户真想点「MA加载器」时直接显示出来，不再等构建和匹配 */
@@ -791,8 +809,8 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                     oldMa.remove();   // 上一张卡片的旧预加载，换成本卡片的
                 }
                 try {
-                    if (wfFile) maOpenImport({ files: [wfFile], preload: true, preloadKey: wfFileKey });
-                    else maOpenImport({ text: preloadText, preload: true });
+                    if (wfFile) maOpenImport({ files: [wfFile], preload: true, preloadKey: wfFileKey, fallbackText: fallbackLoraText, fallbackBaseModels: baseModelEntries });
+                    else maOpenImport({ text: preloadText, preload: true, fallbackBaseModels: baseModelEntries });
                 } catch (e) { /* ignore */ }
             };
             if (typeof requestIdleCallback === "function") requestIdleCallback(kickPreload, { timeout: 800 });
@@ -806,8 +824,8 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                 return;
             }
             try {
-                if (wfFile) maOpenImport({ files: [wfFile], preloadKey: wfFileKey });
-                else maOpenImport({ text: buildLoraString() });
+                if (wfFile) maOpenImport({ files: [wfFile], preloadKey: wfFileKey, fallbackText: fallbackLoraText, fallbackBaseModels: baseModelEntries });
+                else maOpenImport({ text: buildLoraString(), fallbackBaseModels: baseModelEntries });
             } finally { close(); }
         });
         /* 渲染完成后内容变高，把弹窗重新夹回视口内（避免记忆的位置把弹窗顶出屏幕） */
@@ -914,10 +932,10 @@ app.registerExtension({
 
                 /* 收藏夹模式下「排序 / 时间 / 分级」是否被锁掉（提前声明，fetch 层要读它） */
                 let favoritesLocked = null;
-                /* P站提示词格式（anima / illustrious / no_artist；每个节点独立，控件初始化/节点状态恢复时同步） */
-                let pixivPromptFormat = "anima";
-                /* D/G 站提示词格式（同一套三选项，但转换走 Danbooru/Gelbooru 标签串适配） */
-                let dgPromptFormat = "anima";
+                /* P站提示词格式（none / anima / illustrious / no_artist；每个节点独立，控件初始化/节点状态恢复时同步） */
+                let pixivPromptFormat = "none";
+                /* D/G 站提示词格式（同一套选项，但转换走 Danbooru/Gelbooru 标签串适配） */
+                let dgPromptFormat = "none";
 
                 // 确保widget不可见
                 if (filterWidget) {
@@ -1176,10 +1194,532 @@ app.registerExtension({
                     }
                 };
 
-                this.addDOMWidget("danbooru_gallery_widget", "div", container, {
+                const domWidget = this.addDOMWidget("danbooru_gallery_widget", "div", container, {
                     hideOnZoom: false,
                     onDraw: () => { }
                 });
+
+                /* ===== 可选：画布外浮窗（默认关闭，原画布内显示完全不变）=====
+                   打开节点上的「画布外浮窗」开关后，才把画廊 container 临时搬到固定浮窗；
+                   关闭开关会原样搬回节点 DOM widget，节点大小也恢复。
+                   浮窗期间节点仍在工作流里，输出口/提示词输出/选中状态都共用同一份节点数据。
+                   完整回滚：恢复 danbooru_gallery.js.bak_float 即可。 */
+                let floatEnabled = false;
+                let floatHost = null;
+                let floatBody = null;
+                let floatToggleWidget = null;
+                let floatZoomLabel = null;
+                let floatScale = 1;
+                let loadedFloatLayout = null;
+                let floatGeometryReady = false;
+                let saveFloatTimer = null;
+                let initialContainerParent = container.parentElement || null;
+                let savedFloatParent = initialContainerParent;
+                let savedFloatNext = null;
+                let savedFloatNodeSize = null;
+                let savedDomComputeSize = null;
+                let savedDomType = null;
+                const clampFloatScale = (v) => Math.min(2, Math.max(0.5, Math.round((Number(v) || 1) * 20) / 20));
+                const floatStorageKey = () => "sgGalleryFloatLayout.v2." + String(nodeInstance.id ?? "default");
+                const readFloatLayout = () => {
+                    try {
+                        const raw = localStorage.getItem(floatStorageKey());
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            if (parsed && typeof parsed === "object") return parsed;
+                        }
+                    } catch (e) { /* 忽略 */ }
+                    try {
+                        const legacyScale = parseFloat(localStorage.getItem("sgGalleryFloatZoom.v1"));
+                        if (Number.isFinite(legacyScale)) return { scale: legacyScale };
+                    } catch (e) { /* 忽略 */ }
+                    return {};
+                };
+                const writeFloatLayout = () => {
+                    if (!floatHost || !floatEnabled || !floatGeometryReady) return;
+                    try {
+                        const rect = floatHost.getBoundingClientRect();
+                        if (rect.width <= 0 || rect.height <= 0) return;
+                        const data = {
+                            left: Math.round(rect.left),
+                            top: Math.round(rect.top),
+                            width: Math.round(rect.width),
+                            height: Math.round(rect.height),
+                            scale: clampFloatScale(floatScale),
+                            nodeWidth: Math.round(savedFloatNodeSize?.[0] || 780),
+                            nodeHeight: Math.round(savedFloatNodeSize?.[1] || 938)
+                        };
+                        loadedFloatLayout = data;
+                        localStorage.setItem(floatStorageKey(), JSON.stringify(data));
+                    } catch (e) { /* 忽略 */ }
+                };
+                const scheduleSaveFloatLayout = () => {
+                    if (!floatGeometryReady) return;
+                    clearTimeout(saveFloatTimer);
+                    saveFloatTimer = setTimeout(writeFloatLayout, 120);
+                };
+                /* ===== 浏览位置记忆 =====
+                   浮窗与节点内是同一份 DOM，但宽度/列数不同，容器搬家还会把滚动容器重置到顶部。
+                   切换时先记下视口顶部的那张卡片，布局重排后再滚回它原来的位置。 */
+                const getBrowseGrid = () => {
+                    try { return container.querySelector(".danbooru-image-grid"); } catch (e) { return null; }
+                };
+                const captureBrowsePosition = () => {
+                    try {
+                        const grid = getBrowseGrid();
+                        if (!grid || !grid.isConnected || grid.clientHeight <= 0 || grid.clientWidth <= 0) return null;
+                        /* 全部用滚动容器自己的布局坐标（style.top / scrollTop）来算：
+                           画布缩放或浮窗 transform 缩放会改变 getBoundingClientRect，
+                           但不影响这里的相对位置，切换前后都能对上。 */
+                        const scrollTop = grid.scrollTop;
+                        const clientH = grid.clientHeight;
+                        let best = null;
+                        let bestOffset = 0;
+                        for (const card of grid.children) {
+                            if (!card || !card.dataset || !card.dataset.postId) continue;
+                            const cssTop = parseFloat(card.style.getPropertyValue("top"));
+                            const y = Number.isFinite(cssTop) ? cssTop
+                                : (Number.isFinite(card.__sgY) ? card.__sgY : NaN);
+                            if (!Number.isFinite(y)) continue;
+                            const h = card.__sgH || card.offsetHeight || 0;
+                            if (y + h <= scrollTop + 1 || y >= scrollTop + clientH - 1) continue;
+                            const off = y - scrollTop;
+                            if (!best || Math.abs(off) < Math.abs(bestOffset)) {
+                                best = card;
+                                bestOffset = off;
+                            }
+                        }
+                        const maxScroll = Math.max(0, grid.scrollHeight - grid.clientHeight);
+                        if (!best && scrollTop <= 0) return null;
+                        return {
+                            postId: best ? (best.dataset.postId || "") : "",
+                            index: best ? Array.prototype.indexOf.call(grid.children, best) : -1,
+                            offsetY: best ? bestOffset : 0,
+                            scrollTop,
+                            ratio: maxScroll > 0 ? scrollTop / maxScroll : 0,
+                        };
+                    } catch (e) { return null; }
+                };
+                let browseRestoreToken = 0;
+                let browseRestoreCleanup = null;
+                const restoreBrowsePosition = (snap) => {
+                    if (!snap) return;
+                    const token = ++browseRestoreToken;
+                    try { browseRestoreCleanup?.(); } catch (e) { /* 忽略 */ }
+                    let stopped = false;
+                    const cancel = () => { stopped = true; };
+                    /* 用户自己滚动/操作时立刻让位，别和用户抢滚动条 */
+                    window.addEventListener("wheel", cancel, { capture: true, passive: true });
+                    window.addEventListener("pointerdown", cancel, { capture: true, passive: true });
+                    window.addEventListener("touchstart", cancel, { capture: true, passive: true });
+                    window.addEventListener("keydown", cancel, { capture: true });
+                    const cleanup = () => {
+                        window.removeEventListener("wheel", cancel, { capture: true });
+                        window.removeEventListener("pointerdown", cancel, { capture: true });
+                        window.removeEventListener("touchstart", cancel, { capture: true });
+                        window.removeEventListener("keydown", cancel, { capture: true });
+                        if (token === browseRestoreToken && browseRestoreCleanup === cleanup) browseRestoreCleanup = null;
+                    };
+                    browseRestoreCleanup = cleanup;
+                    let lastGridW = -1;
+                    let lastGridH = -1;
+                    const apply = () => {
+                        if (stopped || token !== browseRestoreToken) return;
+                        const grid = getBrowseGrid();
+                        if (!grid || !grid.isConnected || grid.clientWidth <= 0) return;
+                        /* 宽度变了列数和卡片位置都要先重算，算完再对滚动位置 */
+                        if (grid.clientWidth !== lastGridW || grid.clientHeight !== lastGridH) {
+                            lastGridW = grid.clientWidth;
+                            lastGridH = grid.clientHeight;
+                            try { grid.__sgRelayout?.(); } catch (e) { /* 忽略 */ }
+                        }
+                        let target = null;
+                        if (snap.postId) {
+                            try {
+                                const escaped = (window.CSS && CSS.escape) ? CSS.escape(String(snap.postId)) : String(snap.postId).replace(/"/g, '\\"');
+                                target = grid.querySelector(`.danbooru-image-wrapper[data-post-id="${escaped}"]`);
+                            } catch (e) { target = null; }
+                        }
+                        if (!target && snap.index >= 0) target = grid.children[snap.index] || null;
+                        const maxScroll = Math.max(0, grid.scrollHeight - grid.clientHeight);
+                        let desired;
+                        if (target) {
+                            /* 隐藏卡片 offsetTop 为 0，优先读 sg_grid 写进 style 的 top */
+                            const cssTop = parseFloat(target.style.getPropertyValue("top"));
+                            const top = Number.isFinite(cssTop) ? cssTop : target.offsetTop;
+                            desired = top - (Number(snap.offsetY) || 0);
+                        } else {
+                            desired = (Number(snap.ratio) || 0) * maxScroll;
+                        }
+                        desired = Math.max(0, Math.min(desired, maxScroll));
+                        if (Math.abs(grid.scrollTop - desired) > 1) {
+                            try { grid.scrollTop = desired; } catch (e) { /* 忽略 */ }
+                        }
+                        try { if (typeof updateCurrentPageIndicator === "function") updateCurrentPageIndicator(); } catch (e) { /* 忽略 */ }
+                    };
+                    apply();
+                    requestAnimationFrame(() => { if (!stopped && token === browseRestoreToken) apply(); });
+                    /* 图片加载/观察器重排可能在后面几百毫秒里再来几轮，跟到稳定为止 */
+                    for (const delay of [80, 220, 480, 900, 1500]) {
+                        setTimeout(() => {
+                            if (stopped || token !== browseRestoreToken) return;
+                            apply();
+                            if (delay === 1500) cleanup();
+                        }, delay);
+                    }
+                };
+                const applyFloatGeometry = (defaultW, defaultH) => {
+                    if (!floatHost) return;
+                    const vw = window.innerWidth || 1280;
+                    const vh = window.innerHeight || 900;
+                    /* 每次打开都重新读一次，避免同一会话里移动过浮窗后重开仍用旧的缓存位置 */
+                    loadedFloatLayout = readFloatLayout();
+                    const saved = loadedFloatLayout || {};
+                    const savedScale = Number(saved.scale);
+                    if (Number.isFinite(savedScale)) floatScale = clampFloatScale(savedScale);
+                    const rawW = Number(saved.width);
+                    const rawH = Number(saved.height);
+                    const w = Math.max(420, Math.min(Math.max(420, vw - 20), Math.round(Number.isFinite(rawW) && rawW > 0 ? rawW : defaultW)));
+                    const h = Math.max(360, Math.min(Math.max(360, vh - 40), Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : defaultH)));
+                    floatHost.style.width = `${w}px`;
+                    floatHost.style.height = `${h}px`;
+                    const rawLeft = Number(saved.left);
+                    const rawTop = Number(saved.top);
+                    if (Number.isFinite(rawLeft) && Number.isFinite(rawTop)) {
+                        const left = Math.min(Math.max(0, Math.round(rawLeft)), Math.max(0, vw - Math.min(w, vw)));
+                        const top = Math.min(Math.max(0, Math.round(rawTop)), Math.max(0, vh - 34));
+                        floatHost.style.left = `${left}px`;
+                        floatHost.style.top = `${top}px`;
+                        floatHost.style.right = "auto";
+                    } else {
+                        floatHost.style.left = "";
+                        floatHost.style.top = "";
+                        floatHost.style.right = "";
+                    }
+                };
+                const syncFloatLayout = () => {
+                    if (!floatEnabled || !floatBody) return;
+                    const bw = floatBody.clientWidth || 0;
+                    const bh = floatBody.clientHeight || 0;
+                    if (bw <= 0 || bh <= 0) return;
+                    const s = clampFloatScale(floatScale);
+                    /* transform 缩放不改变内部布局坐标：容器按 1/s 尺寸排版后再整体放大，
+                       这样文字、按钮、卡片等全部 UI 一起等比缩放且不溢出浮窗。 */
+                    container.style.position = "absolute";
+                    container.style.left = "0px";
+                    container.style.top = "0px";
+                    container.style.transformOrigin = "0 0";
+                    container.style.transform = s === 1 ? "" : `scale(${s})`;
+                    container.style.width = `${bw / s}px`;
+                    container.style.height = `${bh / s}px`;
+                };
+                const refreshFloatZoomLabel = () => {
+                    if (floatZoomLabel) floatZoomLabel.textContent = `${Math.round(floatScale * 100)}%`;
+                };
+                const setFloatScale = (next, persist = true) => {
+                    const browseSnap = (floatEnabled && floatHost && floatHost.style.display !== "none")
+                        ? captureBrowsePosition() : null;
+                    floatScale = clampFloatScale(next);
+                    refreshFloatZoomLabel();
+                    if (persist) scheduleSaveFloatLayout();
+                    if (!floatEnabled || !floatHost || floatHost.style.display === "none") return;
+                    syncFloatLayout();
+                    try { nodeInstance.onResize?.(nodeInstance.size || [780, 938]); } catch (e) { /* 忽略 */ }
+                    restoreBrowsePosition(browseSnap);
+                    requestAnimationFrame(() => {
+                        syncFloatLayout();
+                        try { nodeInstance.onResize?.(nodeInstance.size || [780, 938]); } catch (e) { /* 忽略 */ }
+                        try { scheduleResizeGrid?.(); } catch (e) { /* 忽略 */ }
+                    });
+                };
+                const ensureFloatHost = () => {
+                    if (floatHost) return;
+                    loadedFloatLayout = readFloatLayout();
+                    if (loadedFloatLayout && loadedFloatLayout.scale != null) {
+                        const savedScale = Number(loadedFloatLayout.scale);
+                        if (Number.isFinite(savedScale)) floatScale = clampFloatScale(savedScale);
+                    }
+                    if (!document.getElementById("sg-float-panel-style")) {
+                        const styleEl = document.createElement("style");
+                        styleEl.id = "sg-float-panel-style";
+                        styleEl.textContent = `
+                            .sg-float-host{position:fixed;right:20px;top:64px;width:min(820px,calc(100vw - 40px));height:min(900px,calc(100vh - 90px));min-width:420px;min-height:360px;z-index:9000;display:none;flex-direction:column;background:#171717;border:1px solid #3f3f46;border-radius:10px;box-shadow:0 16px 50px rgba(0,0,0,.55);resize:both;overflow:hidden;color:#eee;}
+                            .sg-float-head{height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 0 12px;background:#27272a;border-bottom:1px solid #3f3f46;font:600 13px system-ui,sans-serif;cursor:move;user-select:none;}
+                            .sg-float-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+                            .sg-float-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;cursor:default;}
+                            .sg-float-btn{width:24px;height:22px;border:1px solid #52525b;border-radius:4px;background:#18181b;color:#e4e4e7;cursor:pointer;line-height:1;font-size:14px;padding:0;font-family:system-ui,sans-serif;}
+                            .sg-float-btn:hover{background:#3f3f46;}
+                            .sg-float-zoom-label{width:auto;min-width:48px;font-size:12px;padding:0 4px;}
+                            .sg-float-close{width:26px;height:24px;border:0;border-radius:5px;background:transparent;color:#ddd;font-size:18px;line-height:20px;cursor:pointer;}
+                            .sg-float-close:hover{background:#ef4444;color:#fff;}
+                            .sg-float-body{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;display:flex;}
+                            .sg-float-body>.danbooru-gallery{min-width:0!important;min-height:0!important;box-sizing:border-box;}
+                        `;
+                        (document.head || document.documentElement).appendChild(styleEl);
+                    }
+                    floatHost = document.createElement("div");
+                    floatHost.className = "sg-float-host";
+                    const head = document.createElement("div");
+                    head.className = "sg-float-head";
+                    const title = document.createElement("div");
+                    title.className = "sg-float-title";
+                    title.textContent = "画廊浮窗（画布外）";
+                    const tools = document.createElement("div");
+                    tools.className = "sg-float-tools";
+                    const zoomOut = document.createElement("button");
+                    zoomOut.className = "sg-float-btn";
+                    zoomOut.type = "button";
+                    zoomOut.title = "缩小视图（也可在内容区按 Ctrl + 滚轮向下）";
+                    zoomOut.textContent = "−";
+                    floatZoomLabel = document.createElement("button");
+                    floatZoomLabel.className = "sg-float-btn sg-float-zoom-label";
+                    floatZoomLabel.type = "button";
+                    floatZoomLabel.title = "当前视图倍率，点击恢复 100%；内容区按 Ctrl + 滚轮也可调整倍率";
+                    refreshFloatZoomLabel();
+                    const zoomIn = document.createElement("button");
+                    zoomIn.className = "sg-float-btn";
+                    zoomIn.type = "button";
+                    zoomIn.title = "放大视图（也可在内容区按 Ctrl + 滚轮向上）";
+                    zoomIn.textContent = "+";
+                    const close = document.createElement("button");
+                    close.className = "sg-float-close";
+                    close.type = "button";
+                    close.title = "关闭浮窗并回到画布内";
+                    close.textContent = "×";
+                    zoomOut.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(floatScale - 0.1); });
+                    zoomIn.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(floatScale + 0.1); });
+                    floatZoomLabel.addEventListener("click", (ev) => { ev.stopPropagation(); setFloatScale(1); });
+                    tools.appendChild(zoomOut);
+                    tools.appendChild(floatZoomLabel);
+                    tools.appendChild(zoomIn);
+                    tools.appendChild(close);
+                    head.appendChild(title);
+                    head.appendChild(tools);
+                    floatBody = document.createElement("div");
+                    floatBody.className = "sg-float-body";
+                    floatHost.appendChild(head);
+                    floatHost.appendChild(floatBody);
+                    (document.body || document.documentElement).appendChild(floatHost);
+                    close.addEventListener("click", (ev) => {
+                        ev.stopPropagation();
+                        if (floatToggleWidget) {
+                            try { floatToggleWidget.value = false; } catch (e) { /* 忽略 */ }
+                        }
+                        applyFloatMode(false);
+                        try { nodeInstance.setDirtyCanvas?.(true, true); } catch (e) { /* 忽略 */ }
+                    });
+                    /* Ctrl + 滚轮在浮窗内直接缩放整个画廊界面 */
+                    floatHost.addEventListener("wheel", (ev) => {
+                        if (!ev.ctrlKey) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        setFloatScale(floatScale + (ev.deltaY < 0 ? 0.1 : -0.1));
+                    }, { passive: false });
+                    head.addEventListener("pointerdown", (e) => {
+                        if (e.target === close || (e.target.closest && e.target.closest(".sg-float-tools"))) return;
+                        const rect = floatHost.getBoundingClientRect();
+                        const startX = e.clientX;
+                        const startY = e.clientY;
+                        const onMove = (mv) => {
+                            const nx = Math.min(Math.max(0, rect.left + (mv.clientX - startX)), Math.max(0, window.innerWidth - 120));
+                            const ny = Math.min(Math.max(0, rect.top + (mv.clientY - startY)), Math.max(0, window.innerHeight - 40));
+                            floatHost.style.left = `${nx}px`;
+                            floatHost.style.top = `${ny}px`;
+                            floatHost.style.right = "auto";
+                            scheduleSaveFloatLayout();
+                        };
+                        const onUp = () => {
+                            window.removeEventListener("pointermove", onMove, true);
+                            window.removeEventListener("pointerup", onUp, true);
+                            writeFloatLayout();
+                        };
+                        window.addEventListener("pointermove", onMove, true);
+                        window.addEventListener("pointerup", onUp, true);
+                        e.preventDefault();
+                    });
+                    try {
+                        const ro = new ResizeObserver(() => {
+                            if (!floatHost || floatHost.style.display === "none") return;
+                            try { nodeInstance.onResize?.(nodeInstance.size || [780, 938]); } catch (e) { /* 忽略 */ }
+                            try { scheduleResizeGrid?.(); } catch (e) { /* 忽略 */ }
+                            scheduleSaveFloatLayout();
+                        });
+                        ro.observe(floatBody);
+                        nodeInstance.__sgFloatRO = ro;
+                    } catch (e) { /* 忽略 */ }
+                    nodeInstance.__sgFloatHost = floatHost;
+                };
+                const applyFloatMode = (on) => {
+                    let want = !!on;
+                    /* 切换前先记下当前浏览位置：容器搬家 / 列数变化后按它滚回去 */
+                    const browseSnap = (want !== floatEnabled) ? captureBrowsePosition() : null;
+                    if (want) {
+                        if (floatEnabled) return;
+                        ensureFloatHost();
+                        floatEnabled = true;
+                        /* 容器当前父节点优先；DOM widget 重新挂载过时退回创建时记录的父节点 */
+                        savedFloatParent = container.parentElement || initialContainerParent || savedFloatParent;
+                        if (!savedFloatParent || !savedFloatParent.isConnected) savedFloatParent = initialContainerParent;
+                        savedFloatNext = (savedFloatParent && container.parentElement === savedFloatParent) ? container.nextSibling : null;
+                        {
+                            const curSize = nodeInstance.size;
+                            const curIsCollapsedFloat = !!(curSize
+                                && Math.abs(curSize[0] - 360) <= 5
+                                && Math.abs(curSize[1] - 200) <= 5);
+                            const storedForNode = readFloatLayout();
+                            const storedW = Number(storedForNode.nodeWidth);
+                            const storedH = Number(storedForNode.nodeHeight);
+                            if (curSize && curSize[0] >= 120 && curSize[1] >= 80 && !curIsCollapsedFloat) {
+                                savedFloatNodeSize = [Math.round(curSize[0]), Math.round(curSize[1])];
+                            } else if (Number.isFinite(storedW) && Number.isFinite(storedH) && storedW >= 120 && storedH >= 80) {
+                                savedFloatNodeSize = [Math.round(storedW), Math.round(storedH)];
+                            } else {
+                                savedFloatNodeSize = [780, 938];
+                            }
+                            /* 浮窗期间节点本身被缩成小卡片，原节点尺寸必须单独持久化，
+                               否则浮窗开着时刷新/重启后再关闭只能回到兜底尺寸。 */
+                            loadedFloatLayout = Object.assign({}, storedForNode, {
+                                nodeWidth: savedFloatNodeSize[0],
+                                nodeHeight: savedFloatNodeSize[1]
+                            });
+                            try { localStorage.setItem(floatStorageKey(), JSON.stringify(loadedFloatLayout)); } catch (e) { /* 忽略 */ }
+                        }
+                        savedDomComputeSize = domWidget ? domWidget.computeSize : null;
+                        savedDomType = domWidget ? domWidget.type : null;
+                        /* 关键：浮窗期间把原 DOM widget 设为 hidden。
+                           ComfyUI 的 DomWidget.vue 在 widgetState.visible 变化时会执行
+                           widgetElement.appendChild(widget.element)，若不隐藏，画布重绘/
+                           节点进出视口时会把 container 从浮窗里抢回画布，表现为浮窗突然消失。 */
+                        try {
+                            if (domWidget) {
+                                domWidget.type = "hidden";
+                                domWidget.computeSize = () => [0, -4];
+                            }
+                        } catch (e) { /* 忽略 */ }
+                        /* 浮窗尺寸/位置优先恢复上次保存的值；没有记录时按节点 78% 大小并限制在窗口内 */
+                        try {
+                            const defW = Math.max(420, Math.min((window.innerWidth || 1280) - 40, Math.round(savedFloatNodeSize[0] * 0.78)));
+                            const defH = Math.max(360, Math.min((window.innerHeight || 900) - 80, Math.round(savedFloatNodeSize[1] * 0.78)));
+                            applyFloatGeometry(defW, defH);
+                        } catch (e) { /* 忽略 */ }
+                        floatBody.appendChild(container);
+                        /* 浮窗里的画廊不能被画布低缩放隐藏 */
+                        container.classList.remove("sg-dom-panel");
+                        container.style.width = "100%";
+                        container.style.height = "100%";
+                        try { nodeInstance.setSize([360, 200]); } catch (e) { /* 忽略 */ }
+                        floatHost.style.display = "flex";
+                        try { floatHost.style.zIndex = "9000"; } catch (e) { /* 忽略 */ }
+                        syncFloatLayout();
+                        refreshFloatZoomLabel();
+                        floatGeometryReady = true;
+                        /* 同一帧内按浮窗宽度重排并滚回切换前看到的卡片，避免闪回顶部 */
+                        try { nodeInstance.onResize?.(nodeInstance.size || [780, 938]); } catch (e) { /* 忽略 */ }
+                        restoreBrowsePosition(browseSnap);
+                        requestAnimationFrame(() => {
+                            syncFloatLayout();
+                            try { nodeInstance.onResize?.(nodeInstance.size || [780, 938]); } catch (e) { /* 忽略 */ }
+                            try { scheduleResizeGrid?.(); } catch (e) { /* 忽略 */ }
+                        });
+                    } else {
+                        if (!floatEnabled && (!floatHost || floatHost.style.display === "none")) return;
+                        if (floatEnabled && floatGeometryReady) {
+                            clearTimeout(saveFloatTimer);
+                            writeFloatLayout();
+                        }
+                        floatGeometryReady = false;
+                        floatEnabled = false;
+                        if (floatHost) floatHost.style.display = "none";
+                        container.style.position = "";
+                        container.style.left = "";
+                        container.style.top = "";
+                        container.style.transform = "";
+                        container.style.transformOrigin = "";
+                        if (savedFloatParent && savedFloatParent.isConnected) {
+                            try {
+                                if (savedFloatNext && savedFloatNext.parentNode === savedFloatParent) {
+                                    savedFloatParent.insertBefore(container, savedFloatNext);
+                                } else {
+                                    savedFloatParent.appendChild(container);
+                                }
+                            } catch (e) { /* 忽略 */ }
+                        } else if (initialContainerParent && initialContainerParent.isConnected) {
+                            try { initialContainerParent.appendChild(container); } catch (e) { /* 忽略 */ }
+                        }
+                        container.classList.add("sg-dom-panel");
+                        container.style.width = "";
+                        container.style.height = "";
+                        try {
+                            if (domWidget) {
+                                domWidget.type = savedDomType || "div";
+                                /* 关键：原 DOMWidget 默认没有 computeSize，用的是 computeLayoutSize（growable）。
+                                   浮窗期间临时挂上的 computeSize 如果恢复时没删掉，会被前端当成固定高度 0 的普通控件，
+                                   节点里就只剩顶部一条画廊、下面大片空白。 */
+                                if (savedDomComputeSize) domWidget.computeSize = savedDomComputeSize;
+                                else {
+                                    try { delete domWidget.computeSize; } catch (e) { domWidget.computeSize = undefined; }
+                                }
+                                /* type 从 hidden 切回后旧 computedHeight 还缓存着浮窗小节点的高度，
+                                   不清理的话 DOM widget 外壳只保持两百来像素，画廊下半截被裁掉 */
+                                domWidget.computedHeight = undefined;
+                            }
+                        } catch (e) { /* 忽略 */ }
+                        try {
+                            if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                            nodeInstance.computeSize?.();
+                            if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                        } catch (e) { /* 忽略 */ }
+                        /* 切回节点后按节点宽度重排，并把浏览位置对回切换前看到的卡片 */
+                        try {
+                            if (domWidget) domWidget.computedHeight = undefined;
+                            nodeInstance.computeSize?.();
+                            if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                            nodeInstance.onResize?.(nodeInstance.size || savedFloatNodeSize || [780, 938]);
+                        } catch (e) { /* 忽略 */ }
+                        restoreBrowsePosition(browseSnap);
+                        requestAnimationFrame(() => {
+                            try {
+                                if (domWidget) domWidget.computedHeight = undefined;
+                                nodeInstance.computeSize?.();
+                                if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                                nodeInstance.onResize?.(nodeInstance.size || savedFloatNodeSize || [780, 938]);
+                                scheduleResizeGrid?.();
+                                nodeInstance.setDirtyCanvas?.(true, true);
+                            } catch (e) { /* 忽略 */ }
+                        });
+                        setTimeout(() => {
+                            try {
+                                if (domWidget) domWidget.computedHeight = undefined;
+                                if (savedFloatNodeSize) nodeInstance.setSize(savedFloatNodeSize);
+                                nodeInstance.onResize?.(nodeInstance.size || savedFloatNodeSize || [780, 938]);
+                                scheduleResizeGrid?.();
+                                nodeInstance.setDirtyCanvas?.(true, true);
+                                app.graph?.change?.();
+                            } catch (e) { /* 忽略 */ }
+                        }, 80);
+                    }
+                };
+                floatToggleWidget = this.addWidget("toggle", t("canvasFloat"), false, (value) => {
+                    if (!!value !== floatEnabled) applyFloatMode(!!value);
+                }, { serialize: true });
+                /* 开关放在标题栏按钮上（ma_power_lora.js 的 sg_float_panel），节点里的 toggle 只负责序列化 */
+                try {
+                    floatToggleWidget.computeSize = () => [0, -4];
+                    floatToggleWidget.draw = () => { };
+                    floatToggleWidget.type = "hidden";
+                    Object.defineProperty(floatToggleWidget, "hidden", { value: true, writable: false });
+                } catch (e) { /* 忽略 */ }
+                nodeInstance.__sgApplyFloatMode = applyFloatMode;
+                nodeInstance.__sgFloatToggleWidget = floatToggleWidget;
+                nodeInstance.__sgIsFloatEnabled = () => floatEnabled;
+                nodeInstance.__sgToggleFloat = () => {
+                    const next = !floatEnabled;
+                    applyFloatMode(next);
+                    if (floatToggleWidget) {
+                        try { floatToggleWidget.value = next; } catch (e) { /* 忽略 */ }
+                    }
+                    try { nodeInstance.setDirtyCanvas?.(true, true); } catch (e) { /* 忽略 */ }
+                };
 
 
                 // 确保在 widget 渲染后调整大小
@@ -2149,24 +2689,26 @@ app.registerExtension({
                 ]);
                 formattingDropdown.style.display = "none"; // 旧「格式」勾选项不再展示，改由下方三选项下拉控制
 
-                /* D/G 站「格式」下拉：与 P站同款三选项，但转换逻辑走 sgDgConvertPrompt 适配 D/G 标签串 */
+                /* D/G 站「格式」下拉：与 P站同款选项，但转换逻辑走 sgDgConvertPrompt 适配 D/G 标签串 */
                 const dgFormatSel = $el("select.dg-format-select.sg-select", { title: sgPromptFormatTitle });
                 sgPromptFormatOptions.forEach(([value, label]) => {
                     dgFormatSel.appendChild($el("option", { value, textContent: label }));
                 });
                 {
                     const stDg = readNodeUiState();
-                    const nodeFormat = stDg && stDg.dg ? stDg.dg.promptFormat : undefined;
+                    const dgState = stDg && stDg.dg ? stDg.dg : null;
+                    let nodeFormat = dgState ? dgState.promptFormat : undefined;
+                    if (dgState && dgState.promptFormatVersion !== SG_PROMPT_FORMAT_REV && nodeFormat === "anima") nodeFormat = "none";
                     let initFormat = (nodeFormat !== undefined && nodeFormat !== null)
                         ? nodeFormat
-                        : (loadFromLocalStorage("dgPromptFormat", "anima") ?? "anima");
-                    if (!sgPromptFormatOptions.some(([v]) => v === initFormat)) initFormat = "anima";
+                        : (loadFromLocalStorage("dgPromptFormatV2", "none") ?? "none");
+                    if (!sgPromptFormatOptions.some(([v]) => v === initFormat)) initFormat = "none";
                     dgPromptFormat = initFormat;
                     dgFormatSel.value = initFormat;
                 }
                 dgFormatSel.addEventListener("change", () => {
                     dgPromptFormat = dgFormatSel.value;
-                    saveToLocalStorage("dgPromptFormat", dgPromptFormat);
+                    saveToLocalStorage("dgPromptFormatV2", dgPromptFormat);
                     try { if (typeof snapshotNodeUiState === "function") snapshotNodeUiState(); } catch (e) { /* 忽略 */ }
                     try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
                 });
@@ -4833,6 +5375,46 @@ app.registerExtension({
                 };
 
                 const proxiedMediaUrl = (url) => `/danbooru_gallery/image_proxy?url=${encodeURIComponent(url)}`;
+                /* C站 CDN 的显示地址通常带 /width=xxx/ 缩放段：下载原图时统一改成 /original=true/ */
+                const civitaiOriginalUrl = (url) => {
+                    const s = String(url || "").trim();
+                    if (!s) return "";
+                    try {
+                        const u = new URL(s);
+                        if (!/(^|\.)civitai\.(com|red)$/i.test(u.hostname)) return s;
+                        let done = false;
+                        const parts = u.pathname.split("/").map((seg) => {
+                            if (!/(?:^|,)(?:width|height|original|fit|quality)=/i.test(seg)) return seg;
+                            if (done) return null;
+                            done = true;
+                            return "original=true";
+                        }).filter((x) => x !== null);
+                        u.pathname = parts.join("/");
+                        return u.toString();
+                    } catch (e) {
+                        return s.replace(/\/(?:width|height)=\d+[^/]*\//i, "/original=true/");
+                    }
+                };
+                /* 下载原图专用：按站源取官方原图地址（不走预览/采样/缩略图） */
+                const getOriginalDownloadUrl = (postData) => {
+                    if (!postData) return "";
+                    const site = postData.source_site || "gelbooru";
+                    if (site === "civitai") {
+                        const raw = postData._civItem?.url || postData.file_url || postData.image_url || "";
+                        return civitaiOriginalUrl(raw);
+                    }
+                    if (site === "pixiv") {
+                        const idx = Math.max(0, Number(postData._pixivPageIndex) || 0);
+                        const origs = Array.isArray(postData.original_urls) ? postData.original_urls.filter(u => typeof u === "string" && /^https?:/i.test(u)) : [];
+                        const fromDetail = postData._pixivDetail?.images?.[idx]?.original_url || postData._pixivDetail?.images?.[0]?.original_url || "";
+                        const fileU = String(postData.file_url || postData.large_file_url || "");
+                        const isAssetThumb = /ai-img\.win/i.test(fileU);
+                        return (!isAssetThumb && fileU) || origs[idx] || origs[0] || fromDetail || fileU || "";
+                    }
+                    // D/G：file_url 是官方原图；large_file_url 只是采样图，只在没有 file_url 时兜底
+                    if (isUsableOriginalUrl(postData, postData.file_url)) return postData.file_url;
+                    return postData.file_url || postData.large_file_url || "";
+                };
 
                 const getImageExtension = (postData, imageUrl) => {
                     if (postData?.file_ext) return postData.file_ext;
@@ -6354,19 +6936,21 @@ app.registerExtension({
 
                         if (errorPosts.length > 0) {
                             const onlyErrors = normalRaw.length === 0;
-                            if (reset || posts.length === 0) {
-                                /* 首屏就失败：整屏只剩这张卡，详细信息照旧显示 */
-                                errorPosts.forEach(errorPost => renderErrorCell(errorPost, requestPage));
-                            } else if (onlyErrors) {
-                                /* 已有内容时续拉失败：错误卡别插进瀑布流中间挡图，
-                                   改成一条 toast + 退避，连续失败则熔断长冷却，
+                            if (onlyErrors) {
+                                if (reset || posts.length === 0) {
+                                    /* 首屏就拿不到图：只显示一行轻提示，不再把整块「排查面板」塞进界面 */
+                                    const errTitle = formatGalleryError(errorPosts[0]).title || "加载失败";
+                                    imageGrid.innerHTML = statusHTML('empty', errTitle + "，请稍后刷新重试", 'danbooru-status');
+                                    endOfResults = true;
+                                    return;
+                                }
+                                /* 已有内容时续拉失败：给轻提示 + 退避，连续失败则熔断长冷却，
                                    到点由 2s 轮询自动探活（不会无限刷同一游标）。 */
                                 const result = noteFetchFailure(errorPosts[0]?.error);
                                 reportFetchFailure(result, "这一批没取到");
                                 return;
-                            } else {
-                                logger.warn(`[fetchAndRender] 本批含 ${errorPosts.length} 个错误占位，正常图照渲染，错误格丢弃`);
                             }
+                            logger.warn(`[fetchAndRender] 本批含 ${errorPosts.length} 个错误占位，正常图照渲染，错误占位直接忽略`);
                         }
                         if (normalRaw.length > 0) noteFetchSuccess();
 
@@ -8159,22 +8743,44 @@ app.registerExtension({
                                     requireMedia: true,
                                 });
                                 const mediaPost = getPostWithOriginalMedia(hydratedPost);
-                                const imageUrl = getBestImageUrl(mediaPost, false);
+                                const imageUrl = getOriginalDownloadUrl(mediaPost);
                                 if (!imageUrl) {
                                     return;
                                 }
 
-                                // 获取图片文件扩展名
-                                const fileExt = getImageExtension(mediaPost, imageUrl);
-                                const fileName = `danbooru_${post.id}.${fileExt}`;
-
-                                // 通过后端代理下载，避免被 Cloudflare 按 cross-site referer 拦截
-                                // C站图片走 C站自己的带系统代理的 image_proxy
-                                const proxyUrl = post.source_site === "civitai"
+                                // 通过后端代理下载，避免被 Cloudflare 按 cross-site referer 拦截；
+                                // 必须带 orig=1&big=1：否则代理默认按缩略图宽度压成 200px WebP，下载到的不是原图
+                                const proxyUrl = (post.source_site === "civitai"
                                     ? `/super_civitai_gallery/image_proxy?url=${encodeURIComponent(imageUrl)}`
-                                    : proxiedMediaUrl(imageUrl);
+                                    : `/danbooru_gallery/image_proxy?url=${encodeURIComponent(imageUrl)}`) + "&orig=1&big=1";
                                 const response = await fetch(proxyUrl);
+                                if (!response.ok) return;
                                 const blob = await response.blob();
+
+                                // 文件名/扩展名按源址 URL 与实际响应类型来（不再统一套 danbooru_<id>.jpg）
+                                const buildOriginalFileName = () => {
+                                    let base = "";
+                                    try {
+                                        base = decodeURIComponent(new URL(imageUrl, location.href).pathname.split("/").filter(Boolean).pop() || "");
+                                    } catch (e) { base = ""; }
+                                    base = base.replace(/[\\/:*?"<>|]+/g, "_").trim();
+                                    const urlExt = (base.match(/\.([A-Za-z0-9]{2,5})$/i) || [])[1] || "";
+                                    const ct = String(response.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+                                    const ctMap = {
+                                        "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp",
+                                        "image/gif": "gif", "image/avif": "avif", "image/bmp": "bmp",
+                                        "video/mp4": "mp4", "video/webm": "webm",
+                                    };
+                                    const ext = ctMap[ct] || urlExt.toLowerCase() || getImageExtension(mediaPost, imageUrl) || "jpg";
+                                    const normExt = (x) => String(x || "").toLowerCase().replace(/^jpeg$/, "jpg");
+                                    if (base && urlExt) {
+                                        if (normExt(urlExt) === normExt(ext)) return base;
+                                        base = base.replace(/\.[A-Za-z0-9]{2,5}$/i, "");
+                                    }
+                                    if (!base) base = `${post.source_site || "image"}_${post.id}`;
+                                    return `${base}.${ext}`;
+                                };
+                                const fileName = buildOriginalFileName();
                                 const url = window.URL.createObjectURL(blob);
 
                                 const a = document.createElement('a');
@@ -8192,7 +8798,7 @@ app.registerExtension({
 
                     // 使用全局tooltip实例
                     if (!globalTooltip) {
-                        globalTooltip = $el("div.danbooru-tag-tooltip", { style: { display: "none", position: "absolute", zIndex: "1000" } });
+                        globalTooltip = $el("div.danbooru-tag-tooltip", { style: { display: "none", position: "absolute", zIndex: "10050" } });
                         const tagsContainer = $el("div", { className: "danbooru-tooltip-tags" });
                         globalTooltip.appendChild(tagsContainer);
                         document.body.appendChild(globalTooltip);
@@ -9175,24 +9781,15 @@ app.registerExtension({
                     }
                 };
                 const renderErrorCell = (errObj, galleryPage = currentVisiblePage) => {
+                    /* 失败提示改成轻量 toast，不再在瀑布流里塞整块错误排查面板（会挡住图片） */
+                    const info = formatGalleryError(errObj);
                     const signature = getGalleryErrorSignature(errObj);
-                    const existing = errorCellsBySignature.get(signature);
-                    if (existing && existing.element?.isConnected) {
-                        existing.count += 1;
-                        updateErrorCellCount(existing);
-                        return existing.element;
-                    }
-                    if (existing && !existing.element?.isConnected) {
-                        errorCellsBySignature.delete(signature);
-                    }
-                    const post = { ...errObj, id: `err_${errObj.pid || errObj.page || 'x'}_${_errSeq++}`, error_count: 1 };
-                    posts.push(post);
-                    const element = createPostElement(post, galleryPage);
-                    if (element) {
-                        imageGrid.appendChild(element);
-                        errorCellsBySignature.set(signature, { post, element, count: 1 });
-                    }
-                    return element;
+                    const now = Date.now();
+                    const prev = errorCellsBySignature.get(signature);
+                    if (prev && now - (prev.at || 0) < 3000) { prev.at = now; return null; }
+                    errorCellsBySignature.set(signature, { at: now });
+                    showToast(info.summary || info.title || "请求失败", "error");
+                    return null;
                 };
 
                 const observer = new ResizeObserver(() => {
@@ -9749,8 +10346,14 @@ app.registerExtension({
                 };
                 const mkCivSelect = (cls, options, savedKey, def, nodeKey) => {
                     const sel = $el(`select.${cls}.sg-select`, { title: cls });
-                    // 选项文案去掉括号及括号里的内容（如「安全 (PG+PG13)」→「安全」）
-                    const cleanLabel = (s) => String(s).replace(/\s*[（(][^）)]*[）)]/g, "").trim();
+                    // 选项文案去掉括号及括号里的内容（如「安全 (PG+PG13)」→「安全」），
+                    // 中文标签后面的英文注释也去掉（如「女人-WOMAN」→「女人」「Q版-CHIBI」→「Q版」）
+                    const cleanLabel = (s) => {
+                        let label = String(s).replace(/\s*[（(][^）)]*[）)]/g, "").trim();
+                        const m = /^(.+?)\s*-\s*[A-Za-z][A-Za-z0-9 \-–&'’.]*$/.exec(label);
+                        if (m && /[\u3400-\u9fff]/.test(m[1])) label = m[1].trim();
+                        return label;
+                    };
                     options.forEach(([label, value]) => sel.appendChild($el("option", { value, textContent: cleanLabel(label) })));
                     const nodeSt = civNodeState();
                     const nodeVal = nodeSt ? nodeSt[nodeKey] : undefined;
@@ -9955,17 +10558,18 @@ app.registerExtension({
                 });
                 {
                     const nodeStFormat = pixivNodeState();
-                    const nodeFormat = nodeStFormat ? nodeStFormat.promptFormat : undefined;
+                    let nodeFormat = nodeStFormat ? nodeStFormat.promptFormat : undefined;
+                    if (nodeStFormat && nodeStFormat.promptFormatVersion !== SG_PROMPT_FORMAT_REV && nodeFormat === "anima") nodeFormat = "none";
                     let initFormat = (nodeFormat !== undefined && nodeFormat !== null)
                         ? nodeFormat
-                        : (loadFromLocalStorage("pixivPromptFormat", "anima") ?? "anima");
-                    if (!PIXIV_PROMPT_FORMATS.some(([v]) => v === initFormat)) initFormat = "anima";
+                        : (loadFromLocalStorage("pixivPromptFormatV2", "none") ?? "none");
+                    if (!PIXIV_PROMPT_FORMATS.some(([v]) => v === initFormat)) initFormat = "none";
                     pixivPromptFormat = initFormat;
                     pixivFormatSel.value = initFormat;
                 }
                 pixivFormatSel.addEventListener("change", () => {
                     pixivPromptFormat = pixivFormatSel.value;
-                    saveToLocalStorage("pixivPromptFormat", pixivPromptFormat);
+                    saveToLocalStorage("pixivPromptFormatV2", pixivPromptFormat);
                     try { if (typeof snapshotNodeUiState === "function") snapshotNodeUiState(); } catch (e) { /* 忽略 */ }
                     try { if (typeof updateSelectionData === "function") updateSelectionData(); } catch (e) { /* 忽略 */ }
                 });
@@ -10172,7 +10776,8 @@ app.registerExtension({
                             setSel(pixivRatingSel, st.pixiv.rating);
                             setSel(pixivPromptSel, st.pixiv.promptFilter);
                             if (st.pixiv.promptFormat !== undefined && st.pixiv.promptFormat !== null) {
-                                const v = String(st.pixiv.promptFormat);
+                                let v = String(st.pixiv.promptFormat);
+                                if (st.pixiv.promptFormatVersion !== SG_PROMPT_FORMAT_REV && v === "anima") v = "none";
                                 if (PIXIV_PROMPT_FORMATS.some(([val]) => val === v)) {
                                     pixivPromptFormat = v;
                                     pixivFormatSel.value = v;
@@ -10183,10 +10788,14 @@ app.registerExtension({
                             /* 搜索词刻意不从节点恢复（与 C站一致） */
                         }
                         if (st.dg && typeof st.dg === "object") {
-                            const v = st.dg.promptFormat;
-                            if (v !== undefined && v !== null && sgPromptFormatOptions.some(([val]) => val === String(v))) {
-                                dgPromptFormat = String(v);
-                                dgFormatSel.value = dgPromptFormat;
+                            let v = st.dg.promptFormat;
+                            if (v !== undefined && v !== null) {
+                                v = String(v);
+                                if (st.dg.promptFormatVersion !== SG_PROMPT_FORMAT_REV && v === "anima") v = "none";
+                                if (sgPromptFormatOptions.some(([val]) => val === v)) {
+                                    dgPromptFormat = v;
+                                    dgFormatSel.value = dgPromptFormat;
+                                }
                             }
                         }
                         /* 旧版本节点里可能存了 dg.search / civ.search，一并忽略并清掉。 */
@@ -10206,6 +10815,7 @@ app.registerExtension({
                             nsfw_blur: nsfwBlurEnabled,
                             dg: {
                                 promptFormat: dgPromptFormat,
+                                promptFormatVersion: SG_PROMPT_FORMAT_REV,
                             },
                             civ: {
                                 nsfw: civNsfwSel.value,
@@ -10222,6 +10832,7 @@ app.registerExtension({
                                 rating: pixivRatingSel.value,
                                 promptFilter: pixivPromptSel.value,
                                 promptFormat: pixivPromptFormat,
+                                promptFormatVersion: SG_PROMPT_FORMAT_REV,
                                 wf: pixivWfBox.checked ? "1" : "0",
                             },
                         });
@@ -10801,14 +11412,27 @@ app.registerExtension({
 
                 this.onResize = (size) => {
                     const [width, height] = size;
-                    const contentWidth = Math.max(150, width - 24);
-                    container.style.width = `${contentWidth}px`;
+                    const floatVisible = !!(floatEnabled && floatHost && floatHost.style.display === "flex");
+                    if (floatVisible) syncFloatLayout();
+                    const floatZoom = floatVisible ? clampFloatScale(floatScale) : 1;
+                    const contentWidth = floatVisible
+                        ? Math.max(150, Math.round((floatBody.clientWidth || width) / floatZoom) - 4)
+                        : Math.max(150, width - 24);
+                    if (floatVisible) {
+                        container.style.width = `${Math.max(150, Math.round(floatBody.clientWidth || width) / floatZoom)}px`;
+                        container.style.height = `${Math.max(150, Math.round(floatBody.clientHeight || height) / floatZoom)}px`;
+                    } else {
+                        container.style.width = `${contentWidth}px`;
+                    }
                     imageGrid.style.width = "100%";
                     imageGrid.style.boxSizing = "border-box";
 
                     const controlsHeight = container.querySelector('.danbooru-controls')?.offsetHeight || 0;
                     if (controlsHeight > 0) {
-                        imageGrid.style.height = `${Math.max(120, height - controlsHeight - 10)}px`;
+                        const availHeight = floatVisible
+                            ? ((floatBody.clientHeight || height) / floatZoom)
+                            : height;
+                        imageGrid.style.height = `${Math.max(120, availHeight - controlsHeight - 10)}px`;
                     }
 
                     cachedColumnWidth = 0;
@@ -10816,9 +11440,25 @@ app.registerExtension({
                 }
             };
 
+            const onConfigure = nodeType.prototype.onConfigure;
+            nodeType.prototype.onConfigure = function () {
+                onConfigure?.apply(this, arguments);
+                /* 恢复工作流里的浮窗开关状态；延迟到 DOM widget 挂载完再搬 container */
+                try {
+                    const wantFloat = !!this.__sgFloatToggleWidget?.value;
+                    if (typeof this.__sgApplyFloatMode === "function") {
+                        setTimeout(() => {
+                            try { this.__sgApplyFloatMode(wantFloat); } catch (e) { /* 忽略 */ }
+                        }, 0);
+                    }
+                } catch (e) { /* 忽略 */ }
+            };
+
             const onRemoved = nodeType.prototype.onRemoved;
             nodeType.prototype.onRemoved = function () {
                 galleryQueuePreparers.delete(this);
+                try { this.__sgFloatRO?.disconnect?.(); this.__sgFloatRO = null; } catch (e) { /* 忽略 */ }
+                try { this.__sgFloatHost?.remove?.(); this.__sgFloatHost = null; } catch (e) { /* 忽略 */ }
                 /* 清理本节点起的定时器（补货轮询等）。不清的话，切回工作流时
                    旧节点的定时器仍在跑、新节点又建一个，多个轮询叠加会反复
                    触发 fetchAndRender —— 表现为刷新按钮疯狂闪烁、评分闪成"全部"。 */
@@ -11020,8 +11660,8 @@ $el("style", {
         display: block !important;
         margin: 0 !important;
         transform: translate(-50%, -50%) !important;
-        /* 只给两个圆点本身加向下的投影（不加 0 偏移的外发光），下移量/模糊都比原来更大、更黑 */
-        filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 1)) drop-shadow(0 4px 6px rgba(0, 0, 0, 0.95)) !important;
+        /* 图标投影改成纯色/描边会更省合成层：每张卡片都套 filter 会在拖动/缩放画布时掉帧 */
+        filter: none !important;
     }
 
     /* P站卡片右上角的「M」按钮（MA加载器解析）：纯字母标志，加粗居中 */
@@ -11065,8 +11705,7 @@ $el("style", {
         padding: 3px 6px 3px 5px;
         border: none;
         border-radius: 4px;
-        background: rgba(0, 0, 0, 0.62);
-        backdrop-filter: blur(2px);
+        background: rgba(0, 0, 0, 0.68);
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
         cursor: pointer;
         pointer-events: auto;
@@ -11106,7 +11745,7 @@ $el("style", {
     /* 通用按钮样式（底色与 C 站卡片按钮统一：rgba(0,0,0,.5)，只留一层薄薄的黑纱 */
     .danbooru-image-buttons button,
     .danbooru-image-left-buttons button {
-        background-color: rgba(0, 0, 0, 0.5) !important;
+        background-color: rgba(0, 0, 0, 0.58) !important;
         color: white !important;
         border: none !important;
         border-radius: 50% !important;
@@ -11117,8 +11756,6 @@ $el("style", {
         justify-content: center !important;
         cursor: pointer !important;
         transition: all 0.2s ease !important;
-        backdrop-filter: blur(5px) !important;
-        -webkit-backdrop-filter: blur(5px) !important;
         padding: 0 !important;
         margin: 0 !important;
     }

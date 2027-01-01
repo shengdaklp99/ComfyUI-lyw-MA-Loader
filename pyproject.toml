@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-lyw-ma-loader"
 description = "Visual LoRA loader for ComfyUI: group & stack LoRAs, presets/favorites, import LoRA strings, Civitai previews & trigger words, optional Lora Manager sync, and a built-in multi-site gallery for Danbooru / Gelbooru / Civitai / Pixiv."
-version = "1.0.38"
+version = "1.0.39"
 license = { text = "MIT License" }
 requires-python = ">=3.9"
 dependencies = [

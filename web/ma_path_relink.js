@@ -367,15 +367,14 @@ async function rematch(node) {
 }
 
 // 顶部小图标：常驻，不隐藏，始终保持与顶部一致的灰蓝色（缺失数量只在 tooltip 提示，不变黄色）。
-// 磁铁 = 把 LoRA 名字吸回本机实际文件。双线轮廓：一条闭合路径同时描外轮廓和内轮廓，
-// 两条腿上部各一道横线当极头分隔。线细（1.5）、胎厚（内外轮廓间距 3.9）、整体 18px，
-// 缩到工具条那一行里既不清瘦也不糊成一团。
-const RELINK_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"'
-    + ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    + '<path d="M3.9 3.2V11.3A8.1 8.1 0 0 0 20.1 11.3V3.2H16.2V11.3A4.2 4.2 0 0 1 7.8 11.3V3.2Z"/>'
-    + '<path d="M3.9 6.8H7.8"/>'
-    + '<path d="M16.2 6.8H20.1"/>'
-    + '</svg>';
+// 磁铁 = 把 LoRA 名字吸回本机实际文件。整枚图标一条 evenodd 路径画成：
+// 外轮廓（圆角极头）− 中间 U 形开口 − 圆头 U 形凹槽，三段子路径互相咬合而不是叠着盖上去。
+const RELINK_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+    + '<path fill="currentColor" fill-rule="evenodd" d="'
+    + 'M4 5.2A1.2 1.2 0 0 1 5.2 4H18.8A1.2 1.2 0 0 1 20 5.2V11.64A8 8 0 0 1 4 11.64Z'
+    + 'M9.33 11.64A2.67 2.67 0 0 0 14.67 11.64V5.2A1.2 1.2 0 0 1 15.87 4H8.13A1.2 1.2 0 0 1 9.33 5.2Z'
+    + 'M5.6 9.335A1.065 1.065 0 0 1 7.73 9.335V11.64A4.27 4.27 0 0 0 16.27 11.64V9.335A1.065 1.065 0 0 1 18.4 9.335V11.64A6.4 6.4 0 0 1 5.6 11.64Z'
+    + '"/></svg>';
 
 const buttonOf = new WeakMap();
 
@@ -389,9 +388,9 @@ function createRelinkButton(node) {
     btn.className = "ma-path-relink";
     btn.innerHTML = RELINK_ICON;
     btn.style.cssText = "display:inline-flex;align-items:center;justify-content:center;"
-        + "width:20px;height:20px;flex:0 0 auto;margin-left:6px;padding:0;"
-        + "border-radius:6px;border:1px solid transparent;background:transparent;"
-        + "cursor:pointer;transition:background-color .13s ease, color .13s ease, border-color .13s ease;";
+        + "width:24px;height:24px;flex:0 0 auto;margin-left:4px;margin-right:-3px;padding:0;"
+        + "border-radius:7px;border:1px solid transparent;background:transparent;"
+        + "cursor:pointer;transition:background-color .14s ease, color .14s ease, border-color .14s ease;";
     btn.onclick = async event => {
         event.stopPropagation();
         if (btn.disabled) return;
@@ -424,8 +423,8 @@ function syncRelinkButton(node) {
     const key = String(left.length);
     if (btn.dataset.state === key) return;
     btn.dataset.state = key;
-    // 始终使用与顶部一致的常态灰蓝色，不再因缺失变成黄色/琥珀色（缺失数量放到 tooltip 里）
-    btn.style.setProperty("color", "#7d879c", "important");
+    // 常态使用 Apple HIG 次级标签灰；悬停/按下交给 CSS 做柔和填充反馈
+    btn.style.setProperty("color", "#a1a1a6", "important");
     btn.style.setProperty("background", "transparent", "important");
     btn.style.setProperty("border-color", "transparent", "important");
     btn.title = maLang() === "en"
@@ -435,8 +434,11 @@ function syncRelinkButton(node) {
 
 // 悬浮显示：鼠标移上去给一点底色反馈（顶部条里只有一个 20px 的小图标）
 function hoverCss() {
-    return ".ma-path-relink:hover{background:rgba(143,166,255,0.16)!important;"
-        + "border-color:rgba(143,166,255,0.4)!important;color:#cfd8ff!important;}";
+    return ".ma-path-relink:hover{background:rgba(255,255,255,0.09)!important;"
+        + "border-color:rgba(255,255,255,0.10)!important;color:#f5f5f7!important;}"
+        + ".ma-path-relink:active{background:rgba(255,255,255,0.14)!important;transform:scale(0.94);}"
+        + ".ma-path-relink:focus-visible{outline:2px solid #0a84ff!important;outline-offset:1px;}"
+        + ".ma-path-relink svg{display:block;pointer-events:none;}";
 }
 let styleEl = null;
 function ensureRelinkStyle() {

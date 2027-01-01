@@ -10,6 +10,15 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.39
+
+- **Off-canvas floating panels**: both the MA Loader and the gallery node can switch to a floating panel from the title bar, with drag, resize and remembered size/position; switching back keeps the scroll/browse position, and the gallery floating panel supports Ctrl + wheel zoom
+- **Original image download fixes**: Danbooru / Gelbooru / Civitai / Pixiv now download the official original image, with filename and extension derived from the source URL and actual response type; Civitai switches to `/original=true/`, D/G prefer `file_url`, and files no longer get the compressed thumbnail or generic `danbooru_<id>.jpg` name
+- **Gallery browsing improvements**: filter dropdowns use a unified custom menu; panning or zooming the canvas only renders cards visible on screen to reduce drag jank; list load failures show a lightweight notice instead of a full error panel
+- **Format default**: the gallery Format dropdown now defaults to No conversion; old saved Anima defaults migrate to No conversion and prompts stay unchanged
+- **LoRA string import improvements**: dropping an image directly onto the MA Loader node on the canvas now parses it; supports subgraphs (`definitions.subgraphs` and legacy subgraphs) and the loader's own saved `properties.lora_data_state`, and merges external model resource lists
+- **Apple HIG interface polish**: the sidebar keeps its blue/gold accents while improving background, hierarchy, indentation and hover feedback; title-bar floating panel, locate and GitHub icons share a clean line style and cool light-gray palette; edit, delete and relink buttons use rounded squares with bolder, softer icons
+
 ### 1.0.38
 
 - **Pixiv multi-image collections**: multi-image posts are merged into one cover card with a collection icon and image count at the bottom-left; click to open a page showing only that collection's images, and click the bottom-left back button to return to the cover list; AI-type corner badges are hidden (still detected internally)
@@ -20,14 +29,14 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - **Advanced dropdown setting**: the gallery switch under Other settings is now a dropdown with **Enable advanced dropdown** and **ComfyUI native picker**; your choice is saved and takes effect after restarting ComfyUI
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.36)</summary>
+
 ### 1.0.36
 
 - **Trigger management upgrades**: the trigger right-click panel now supports search, per-word enable/mute, whole-group toggles and **Solo**, and opens for single triggers too; left-click quickly mutes or restores the whole row; triggers group by double separators, blank lines or matching outfit markers, and duplicate words can be toggled independently by position and saved with the workflow
 - **Loader ↔ gallery shortcuts**: the MA Loader title bar adds **Go to Gallery**, and the gallery node title bar adds **Go to Loader**; with multiple nodes a clickable list opens, and the gallery list shows each node's source site; when no gallery exists you can confirm to create and focus one
 - **Viewport-aware context menus**: base model, preset, LoRA row, add-card and folder menus stay inside the visible viewport and scroll when long, so top or bottom options are no longer unreachable
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.35)</summary>
 
 ### 1.0.35
 
@@ -267,6 +276,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - Initial public ComfyUI Registry release with groups, presets, Civitai metadata, Lora Manager integration, colors, chaining and i18n
 
+</details>
 </details>
 
 **Main node UI**

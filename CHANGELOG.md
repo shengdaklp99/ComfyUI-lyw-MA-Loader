@@ -46,6 +46,50 @@
 
 ---
 
+## 1.0.39（未发布）：画布外浮窗、画廊原图下载修复与 Apple HIG 界面优化
+
+> 待发布到 Comfy Registry。
+
+### 新增
+- **画布外浮窗（MA 加载器 + 画廊）**：
+  - 两个节点都新增可选画布外浮窗，默认仍保持画布内显示；标题栏按钮切换浮窗，节点内开关仅负责状态序列化
+  - 浮窗支持拖动、缩放、尺寸/位置记忆，切回画布内时按切换前浏览位置恢复滚动
+  - 画廊浮窗在切换前记录当前卡片位置，按浮窗宽度重排后滚回原卡片；支持 Ctrl + 滚轮缩放整个画廊界面
+  - 浮窗期间隐藏原 DOM widget，避免画布重绘和外观尺寸缓存导致裁剪或抢占
+- **LoRA 串导入增强**：
+  - 支持直接拖图片到画布上的 MA 加载器节点解析，并在导入弹窗提示文案中说明
+  - 支持新式 `definitions.subgraphs` 与旧式 `node.nodes` 子图里的 LoRA、提示词和采样节点解析
+  - 解析 MA 加载器自身保存的 `properties.lora_data_state`，避免工作流只写 `widgets_values: ["[]"]` 时被判为无 LoRA
+  - 外部调用方（如画廊模型资源弹窗）传入的 LoRA 文本/底模清单与工作流解析结果按文件名去重合并，工作流路径与权重优先
+  - Civitai `meta.comfy` 的 `prompt` / `workflow` 字段若为 JSON 字符串也会先解析再递归读取
+- **画廊浏览与筛选**：
+  - 筛选类 `select` 下拉改为统一自绘菜单，修复原生弹层在不同文字长度下左内边距不一致
+  - `sg_grid` 的虚拟滚动结合画布屏幕可见区计算，平移或缩放画布后只渲染可见卡片，减少画布拖动掉帧
+  - 画廊列表加载失败提示改为轻量 toast/提示，不再在瀑布流插入整块错误排查面板；连续失败增加退避与熔断冷却
+
+### 修复
+- **各站源「下载原图」**：
+  - 新增站点原图 URL 解析：C 站将 `/width=xxx/` 等缩放段替换为 `/original=true/`；P 站优先使用非缩略图原图地址或详情原图；D/G 站优先 `file_url`，`large_file_url` 仅兜底
+  - 代理下载统一附加 `orig=1&big=1`，避免后端代理默认压成 200px WebP 缩略图
+  - 文件名取源 URL 最后一段（清理非法字符），扩展名优先按响应 `Content-Type` 确定，回退 URL 扩展名，不再统一命名 `danbooru_<id>.jpg`
+  - 响应非 OK 时直接中止，不再保存错误内容
+- **提示词与底模解析**：工作流提示词/采样信息按多张子图分别解析后合并；底模展示文字去掉末尾冒号并移到标签右侧
+- **画廊格式默认值**：P站与 D/G 站格式下拉默认改为 `none`（无转换）；旧状态中未带版本号的 `anima` 默认视为旧默认并迁移到 `none`，新状态写入 `promptFormatVersion`
+
+### 界面（Apple HIG）
+- **MA 加载器左侧栏**：保留预设分类蓝色与收藏夹金色主色，优化深炭灰背景、分组行高、缩进、悬停/按下反馈与数量胶囊
+- **标题栏图标统一**：浮窗、定位、GitHub 图标改为简洁线框风格，默认冷白灰 `#dbe7f0`、悬停纯白、开启状态系统绿 `#30d158`；画廊主题 `super_skin.js` 的 GitHub 图标同步改造
+- **操作按钮与图标**：
+  - 编辑、删除、文件夹删除和顶部重新匹配按钮统一为圆角方框、柔和填充与细边框悬停反馈
+  - 加粗并圆润化图标线条；编辑保留“方框 + 铅笔”造型，磁铁换回干净双壁 U 形轮廓；顶部磁铁与下方 X 保持居中对齐
+  - 删除悬停使用系统红 `#ff453a` 淡底，补齐 `:focus-visible` 焦点环
+- **画廊主题**：卡片图标改用无 filter 的纯色/描边以降低合成层开销
+
+### 验证
+- `node --check` 通过：`web/ma_power_lora.js`、`web/ma_path_relink.js`、`web/gallery/danbooru_gallery/danbooru_gallery.js`、`web/gallery/theme/sg_grid.js`、`web/gallery/theme/sg_ui.js`、`web/gallery/theme/super_skin.js`、`web/gallery/global/gallery_i18n.js`、`web/gallery/global/translations/danbooru_translations.js`、`web/gallery/civitai_gallery/civitai_panel.js`
+
+---
+
 ## 1.0.38（已发布）：画廊格式转换、P站多图合集与提示词识别修复
 
 > 提交 `def7696`，已发布到 Comfy Registry。
