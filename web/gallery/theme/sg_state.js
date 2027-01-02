@@ -56,7 +56,7 @@ export function setBarStatus(host, kind, text) {
   if (!bar) {
     bar = document.createElement("div");
     bar.className = "sg-statusbar";
-    const grid = host.querySelector(".civitai-cardholder, .danbooru-image-grid");
+    const grid = host.querySelector(".lywma-civitai-cardholder, .lywma-danbooru-image-grid");
     host.insertBefore(bar, grid || null);
   }
   if (!kind) {
@@ -76,3 +76,81 @@ export function setBarStatus(host, kind, text) {
 }
 
 export default { ensureStateStyles, statusHTML, setBarStatus };
+
+// 内嵌画廊单独保存状态和请求中间件，不改网页全局函数。
+import { api as lywApi } from "/scripts/api.js";
+const storeKey = key => key === "Comfy.Locale" ? key : "lyw.ma.gallery." + key;
+export const maStore = Object.freeze({
+  getItem: key => globalThis.localStorage.getItem(storeKey(key)),
+  setItem: (key, value) => globalThis.localStorage.setItem(storeKey(key), value),
+  removeItem: key => { if (key !== "Comfy.Locale") globalThis.localStorage.removeItem(storeKey(key)); }
+});
+export const maSpace = Object.create(null);
+maSpace.fetch = (input, init) => {
+  if (typeof input === "string" && /^\/malora_(?:gallery|civitai)\//.test(input)) {
+    return lywApi.fetchApi(input, init);
+  }
+  return globalThis.fetch(input, init);
+};
+export const maFetch = (input, init) => maSpace.fetch(input, init);
+
+// 仅过滤画廊控件中的结构化凭据字段和 URL 参数，正负词、标签与正文原样保留。
+const privateField = /^(?:(?:danbooru|gelbooru|civitai|pixiv)[_-]?)?(?:api[_-]?key|auth(?:orization)?|access[_-]?token|refresh[_-]?token|api[_-]?token|token|password|cookie|phpsessid|session[_-]?id|client[_-]?secret|secret|signature|x-amz-(?:signature|security-token|credential))$/i;
+function cleanLink(value, depth = 0) {
+  if (typeof value !== "string" || !value || depth > 2) return value;
+  const plain = value.replace(/^((?:https?:)?\/\/)[^/?#]*@/i, "$1");
+  const start = plain.indexOf("?");
+  if (start < 0) return plain;
+  const fragment = plain.indexOf("#", start);
+  const tail = fragment >= 0 ? plain.slice(fragment) : "";
+  const fields = plain.slice(start + 1, fragment < 0 ? undefined : fragment).split("&");
+  const kept = [];
+  for (const field of fields) {
+    const i = field.indexOf("=");
+    const key = i < 0 ? field : field.slice(0, i);
+    try {
+      const name = decodeURIComponent(key);
+      if (privateField.test(name)) continue;
+      if (/^(?:url|src|image_url|preview_url)$/i.test(name) && i >= 0) {
+        const nested = decodeURIComponent(field.slice(i+1));
+        const safe = cleanLink(nested, depth+1);
+        if (safe !== nested) { kept.push(key + "=" + encodeURIComponent(safe)); continue; }
+      }
+    } catch (_) { /* 无法解码的不相关字段照旧 */ }
+    kept.push(field);
+  }
+  return plain.slice(0, start) + (kept.length ? "?" + kept.join("&") : "") + tail;
+}
+export function cleanGalleryValue(value, key = "") {
+  if (value === null || typeof value !== "object") {
+    return /(?:url|uri|src)$/i.test(key) ? cleanLink(value) : value;
+  }
+  if (Array.isArray(value)) return value.map(v => cleanGalleryValue(v));
+  const next = Object.create(null);
+  for (const [k,v] of Object.entries(value)) {
+    if (!privateField.test(k)) next[k] = cleanGalleryValue(v, k);
+  }
+  return next;
+}
+export function guardSelection(widget) {
+  if (!widget || widget.name !== "selection_data") return;
+  const desc = Object.getOwnPropertyDescriptor(widget, "value");
+  const clean = v => {
+    if (typeof v !== "string") return cleanGalleryValue(v);
+    if (!/(?:api[_-]?key|token|password|cookie|phpsessid|auth|session[_-]?id|signature|secret|credential|%[0-9a-f]{2}|@)/i.test(v)) return v;
+    try {
+      const obj = JSON.parse(v);
+      const scrubbed = cleanGalleryValue(obj);
+      return JSON.stringify(obj) === JSON.stringify(scrubbed) ? v : JSON.stringify(scrubbed);
+    } catch (_) { return v; }
+  };
+  if (desc && desc.configurable && "value" in desc && desc.writable) {
+    let v = clean(desc.value);
+    Object.defineProperty(widget, "value", { configurable: true, enumerable: desc.enumerable, get: () => v, set: x => { v = clean(x); } });
+  }
+  const old = widget.serializeValue;
+  widget.serializeValue = function(...args) {
+    const v = typeof old === "function" ? old.apply(this,args) : this.value;
+    return v && typeof v.then === "function" ? v.then(clean) : clean(v);
+  };
+}

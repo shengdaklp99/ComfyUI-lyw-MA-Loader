@@ -1,3 +1,6 @@
+import { galleryTranslateText as maDialogText } from "../global/gallery_i18n.js";
+const confirm = msg => window.confirm(maDialogText(String(msg)));
+import { maSpace, maFetch, maStore, guardSelection, cleanGalleryValue } from "../theme/sg_state.js";
 import { app } from "/scripts/app.js";
 import { $el } from "/scripts/ui.js";
 import { globalAutocompleteCache } from "../global/autocomplete_cache.js";
@@ -22,8 +25,8 @@ installZoomHide();
 
 // 创建logger实例
 const logger = createLogger('danbooru_gallery');
-// 打开全局日志，所有级别打到 ComfyUI 终端
-loggerClient.setConsoleOutput(true);
+// 默认关闭画廊的详细控制台日志。
+loggerClient.setConsoleOutput(false);
 
 const galleryQueuePreparers = new Map();
 let galleryQueueChain = Promise.resolve();
@@ -428,14 +431,14 @@ const civWorkflowBaseResources = (workflowRaw) => {
    - 未安装：显示「下载」按钮（走 C站 后端 download_model / 进度 / 取消，完成后原地变「已安装」）
    - 标题栏「MA加载器」：带 <lora:...> 串打开 lyw-MA-Loader 的「LORA 串导入」弹窗并自动解析 */
 const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
-    document.querySelectorAll(".danbooru-civ-res-overlay").forEach(el => el.remove());
+    document.querySelectorAll(".lywma-danbooru-civ-res-overlay").forEach(el => el.remove());
     const dlTimers = [];
-    const overlay = $el("div.danbooru-civ-res-overlay");
-    const box = $el("div.danbooru-civ-res-box");
-    const closeBtn = $el("button.danbooru-civ-res-close", { title: "关闭", textContent: "×" });
+    const overlay = $el("div.lywma-danbooru-civ-res-overlay");
+    const box = $el("div.lywma-danbooru-civ-res-box");
+    const closeBtn = $el("button.lywma-danbooru-civ-res-close", { title: "关闭", textContent: "×" });
     /* 标题栏「图片源地址」：等同卡片上的「打开图片源地址」按钮，直接跳这张图在 Civitai 的图片页 */
     const imgSrcId = imageId ? String(imageId) : "";
-    const srcPageBtn = $el("button.danbooru-civ-res-mabtn.danbooru-civ-res-srcpage", {
+    const srcPageBtn = $el("button.lywma-danbooru-civ-res-mabtn.lywma-danbooru-civ-res-srcpage", {
         textContent: "图片源地址",
         title: imgSrcId ? "在新标签页打开该图片的 Civitai 源地址" : "缺少图片 ID，无法打开源地址",
     });
@@ -448,19 +451,19 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         srcPageBtn.disabled = true;
         srcPageBtn.classList.add("disabled");
     }
-    const maBtn = $el("button.danbooru-civ-res-mabtn", {
+    const maBtn = $el("button.lywma-danbooru-civ-res-mabtn", {
         textContent: "MA加载器解析",
         title: "打开 lyw-MA-Loader 的「LORA 串导入」并自动解析这些 LoRA",
     });
-    const head = $el("div.danbooru-civ-res-head", {}, [
+    const head = $el("div.lywma-danbooru-civ-res-head", {}, [
         $el("span", { textContent: "使用到的模型" }),
-        $el("div.danbooru-civ-res-headbtns", {}, [srcPageBtn, maBtn, closeBtn]),
+        $el("div.lywma-danbooru-civ-res-headbtns", {}, [srcPageBtn, maBtn, closeBtn]),
     ]);
-    const list = $el("div.danbooru-civ-res-list", {}, [$el("div.danbooru-civ-res-tip", { textContent: "正在查询模型信息…" })]);
+    const list = $el("div.lywma-danbooru-civ-res-list", {}, [$el("div.lywma-danbooru-civ-res-tip", { textContent: "正在查询模型信息…" })]);
     box.append(head, list);
     overlay.append(box);
     document.body.append(overlay);
-    /* 弹窗可拖动 + 记忆位置（localStorage），且始终限制在视口内不超出屏幕 */
+    /* 弹窗可拖动 + 记忆位置（maStore），且始终限制在视口内不超出屏幕 */
     const CIV_POS_KEY = "danbooru_civ_res_dialog_pos";
     const clampBoxPos = (left, top) => {
         const vw = window.innerWidth || 1280;
@@ -482,7 +485,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
     };
     let civPosSaved = null;
     try {
-        const s = JSON.parse(localStorage.getItem(CIV_POS_KEY) || "null");
+        const s = JSON.parse(maStore.getItem(CIV_POS_KEY) || "null");
         if (s && Number.isFinite(s.left) && Number.isFinite(s.top)) {
             civPosSaved = s;
             applyBoxPos(s.left, s.top);
@@ -510,7 +513,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         civDrag = null;
         try {
             const r = box.getBoundingClientRect();
-            localStorage.setItem(CIV_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) }));
+            maStore.setItem(CIV_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) }));
         } catch (e) { /* ignore */ }
     };
     head.addEventListener("pointerup", endCivDrag);
@@ -567,7 +570,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
     try {
         /* 模型信息查询 与 MA-Loader 重扫本机名单 并行跑：后者不再排在查询之后拖慢显示 */
         const maRefreshing = ensureMaLorasFresh();
-        const resp = await fetch("/super_civitai_gallery/get_resource_info", {
+        const resp = await maFetch("/malora_civitai/get_resource_info", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ resources, image_id: imageId || "" }),
@@ -577,7 +580,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         const rows = Array.isArray(info) ? info : (info && Array.isArray(info.resources) ? info.resources : []);
         list.textContent = "";
         if (!rows.length) {
-            list.append($el("div.danbooru-civ-res-tip", { textContent: "没有查到模型资源信息" }));
+            list.append($el("div.lywma-danbooru-civ-res-tip", { textContent: "没有查到模型资源信息" }));
             return;
         }
         await maRefreshing;
@@ -585,9 +588,9 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         /* 下载完成 / 本地已有 → 在「操作位」里放统一的「已安装」标记 */
         const setInstalled = (slot, localName) => {
             const ctrlEl = slot.parentElement;
-            if (ctrlEl) ctrlEl.classList.remove("danbooru-civ-res-ctrl-busy");
+            if (ctrlEl) ctrlEl.classList.remove("lywma-danbooru-civ-res-ctrl-busy");
             slot.textContent = "";
-            const pill = $el("span.danbooru-civ-res-state.exists", { textContent: "已安装" });
+            const pill = $el("span.lywma-danbooru-civ-res-state.exists", { textContent: "已安装" });
             if (localName) pill.title = "本地文件：" + localName;
             slot.append(pill);
         };
@@ -596,24 +599,24 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
             const versionId = r.modelVersionId;
             const rawType = String(r.modelType || r.type || "lora").toLowerCase();
             const dlType = rawType === "model" ? "checkpoint" : rawType;
-            const fill = $el("div.danbooru-civ-res-progfill");
-            const txt = $el("span.danbooru-civ-res-progtxt", { textContent: "0%" });
-            const prog = $el("div.danbooru-civ-res-prog", {}, [$el("div.danbooru-civ-res-progtrack", {}, [fill]), txt]);
-            const cancelBtn = $el("button.danbooru-civ-res-btn.danbooru-civ-res-cancel", { textContent: "取消", title: "取消下载" });
+            const fill = $el("div.lywma-danbooru-civ-res-progfill");
+            const txt = $el("span.lywma-danbooru-civ-res-progtxt", { textContent: "0%" });
+            const prog = $el("div.lywma-danbooru-civ-res-prog", {}, [$el("div.lywma-danbooru-civ-res-progtrack", {}, [fill]), txt]);
+            const cancelBtn = $el("button.lywma-danbooru-civ-res-btn.lywma-danbooru-civ-res-cancel", { textContent: "取消", title: "取消下载" });
             slot.textContent = "";
-            if (slot.parentElement) slot.parentElement.classList.add("danbooru-civ-res-ctrl-busy");
+            if (slot.parentElement) slot.parentElement.classList.add("lywma-danbooru-civ-res-ctrl-busy");
             slot.append(prog, cancelBtn);
             const fail = (msg) => {
                 slot.textContent = "";
-                if (slot.parentElement) slot.parentElement.classList.add("danbooru-civ-res-ctrl-busy");
-                const err = $el("span.danbooru-civ-res-state.missing", { textContent: msg });
-                const retry = $el("button.danbooru-civ-res-dlbtn", { title: "重试下载" });
+                if (slot.parentElement) slot.parentElement.classList.add("lywma-danbooru-civ-res-ctrl-busy");
+                const err = $el("span.lywma-danbooru-civ-res-state.missing", { textContent: msg });
+                const retry = $el("button.lywma-danbooru-civ-res-dlbtn", { title: "重试下载" });
                 retry.innerHTML = DL_ICON;
                 retry.addEventListener("click", (ev) => { ev.stopPropagation(); startDownload(r, slot, installedHint); });
                 slot.append(err, retry);
             };
             try {
-                const dlResp = await fetch("/super_civitai_gallery/download_model", {
+                const dlResp = await maFetch("/malora_civitai/download_model", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ version_id: versionId, type: dlType, file_name: r.fileName || "" }),
@@ -625,7 +628,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                 const taskId = dlData.task_id;
                 cancelBtn.addEventListener("click", (ev) => {
                     ev.stopPropagation();
-                    fetch("/super_civitai_gallery/cancel_download", {
+                    maFetch("/malora_civitai/cancel_download", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ task_id: taskId }),
@@ -633,7 +636,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                 });
                 const timer = setInterval(async () => {
                     try {
-                        const pr = await fetch("/super_civitai_gallery/download_progress?task_id=" + encodeURIComponent(taskId));
+                        const pr = await maFetch("/malora_civitai/download_progress?task_id=" + encodeURIComponent(taskId));
                         if (!pr.ok) throw new Error("HTTP " + pr.status);
                         const pd = await pr.json();
                         if (pd.status === "downloading" || pd.status === "cancelling") {
@@ -685,7 +688,7 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
             }
             /* 模型名：有 Civitai 原址时可点击直接跳到模型页（和 C站 网页的「Resources used」一样） */
             const nameEl = srcUrl
-                ? $el("a.danbooru-civ-res-name", {
+                ? $el("a.lywma-danbooru-civ-res-name", {
                     textContent: name,
                     href: srcUrl,
                     target: "_blank",
@@ -693,14 +696,14 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
                     title: "在 Civitai 打开该模型原址：" + srcUrl,
                     onclick: (ev) => ev.stopPropagation(),
                 })
-                : $el("span.danbooru-civ-res-name", { textContent: name });
+                : $el("span.lywma-danbooru-civ-res-name", { textContent: name });
             if (srcUrl) {
                 nameEl.style.textDecoration = "underline";
                 nameEl.style.textUnderlineOffset = "2px";
                 nameEl.style.cursor = "pointer";
             }
-            const infoEl = $el("div.danbooru-civ-res-info", {}, [nameEl]);
-            if (subParts.length) infoEl.append($el("span.danbooru-civ-res-sub", { textContent: subParts.join(" · ") }));
+            const infoEl = $el("div.lywma-danbooru-civ-res-info", {}, [nameEl]);
+            if (subParts.length) infoEl.append($el("span.lywma-danbooru-civ-res-sub", { textContent: subParts.join(" · ") }));
 
             /* —— 本地匹配：优先走 lyw-MA-Loader 的本地匹配机制，没装 MA-Loader 才用后端 exists —— */
             let installed = !!r.exists;
@@ -742,25 +745,25 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
 
             /* 右侧：[操作位: 下载圆钮/已安装/进度] [类型标签] [权重框(仅LoRA)] —— 参考 C站 资源清单样式
                （模型名文字本身已可点击跳转 Civitai 原址，不再单列「打开原址」图标） */
-            const slot = $el("div.danbooru-civ-res-slot");
-            const ctrl = $el("div.danbooru-civ-res-ctrl", {}, [slot]);
+            const slot = $el("div.lywma-danbooru-civ-res-slot");
+            const ctrl = $el("div.lywma-danbooru-civ-res-ctrl", {}, [slot]);
             if (installed) {
                 setInstalled(slot, localName);
             } else if (r.modelVersionId) {
-                const dlBtn = $el("button.danbooru-civ-res-dlbtn", { title: "从 Civitai 下载到本地模型目录" });
+                const dlBtn = $el("button.lywma-danbooru-civ-res-dlbtn", { title: "从 Civitai 下载到本地模型目录" });
                 dlBtn.innerHTML = DL_ICON;
                 dlBtn.addEventListener("click", (ev) => { ev.stopPropagation(); startDownload(r, slot, r.fileName || ""); });
                 slot.append(dlBtn);
             } else {
-                slot.append($el("span.danbooru-civ-res-state.missing", { textContent: "未查到", title: "后端没查到该资源的模型版本信息，暂时无法下载" }));
+                slot.append($el("span.lywma-danbooru-civ-res-state.missing", { textContent: "未查到", title: "后端没查到该资源的模型版本信息，暂时无法下载" }));
             }
             const typeLabel = TYPE_LABEL[rType] || (rType ? rType.toUpperCase() : "MODEL");
             const isCkpt = isCkptType(rType);
-            ctrl.append($el("span.danbooru-civ-res-type" + (isCkpt ? ".ckpt" : ""), { textContent: typeLabel }));
+            ctrl.append($el("span.lywma-danbooru-civ-res-type" + (isCkpt ? ".ckpt" : ""), { textContent: typeLabel }));
             /* 权重框：只有 LoRA 行有；CHECKPOINT 胶囊直接贴行右缘，和权重框右缘对齐 */
-            if (isLora) ctrl.append($el("span.danbooru-civ-res-weight", { textContent: weightVal, title: "权重 " + weightVal }));
+            if (isLora) ctrl.append($el("span.lywma-danbooru-civ-res-weight", { textContent: weightVal, title: "权重 " + weightVal }));
 
-            const itemEl = $el("div.danbooru-civ-res-item", {}, [infoEl, ctrl]);
+            const itemEl = $el("div.lywma-danbooru-civ-res-item", {}, [infoEl, ctrl]);
             if (isLora) buckets.lora.push(itemEl);
             else if (isCkptType(rType)) buckets.ckpt.push(itemEl);
             else buckets.other.push(itemEl);
@@ -774,9 +777,9 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         ];
         sections.forEach((sec) => {
             if (!sec.items.length) return;
-            list.append($el("div.danbooru-civ-res-sec", {}, [
-                $el("span.danbooru-civ-res-secname", { textContent: sec.title }),
-                $el("span.danbooru-civ-res-seccnt", { textContent: String(sec.items.length) }),
+            list.append($el("div.lywma-danbooru-civ-res-sec", {}, [
+                $el("span.lywma-danbooru-civ-res-secname", { textContent: sec.title }),
+                $el("span.lywma-danbooru-civ-res-seccnt", { textContent: String(sec.items.length) }),
             ]));
             sec.items.forEach((el) => list.append(el));
         });
@@ -835,18 +838,21 @@ const showCivResourcesDialog = async (resources, imageId, workflowRaw) => {
         }
     } catch (e) {
         list.textContent = "";
-        list.append($el("div.danbooru-civ-res-tip", { textContent: "查询模型资源失败：" + (e && e.message ? e.message : e) }));
+        list.append($el("div.lywma-danbooru-civ-res-tip", { textContent: "查询模型资源失败：" + (e && e.message ? e.message : e) }));
     }
 };
 
 app.registerExtension({
-    name: "SuperGallery.BooruGallery",
+    name: "LYW.MA.SuperGallery.BooruGallery",
     async setup() {
         const originalQueuePrompt = app.queuePrompt;
+        const active = node => (node?.mode ?? 0) === 0 && node?.graph &&
+            (node.graph === app.graph || node.graph?.getRootGraph?.() === app.graph);
         app.queuePrompt = function (...args) {
+            if (![...galleryQueuePreparers.keys()].some(active)) return originalQueuePrompt.apply(this, args);
             const queuedRun = galleryQueueChain.then(async () => {
                 const enabledPreparers = Array.from(galleryQueuePreparers.entries())
-                    .filter(([node]) => node?.mode === 0)
+                    .filter(([node]) => active(node))
                     .map(([, prepare]) => prepare());
                 await Promise.all(enabledPreparers);
                 return originalQueuePrompt.apply(this, args);
@@ -864,18 +870,18 @@ app.registerExtension({
             // 本地存储函数
             const saveToLocalStorage = (key, value) => {
                 try {
-                    localStorage.setItem(`danbooru_gallery_${key}`, JSON.stringify(value));
+                    maStore.setItem(`danbooru_gallery_${key}`, JSON.stringify(value));
                 } catch (e) {
-                    logger.warn(`[Danbooru Gallery] Failed to save to localStorage: ${key}`, e);
+                    logger.warn(`[Danbooru Gallery] Failed to save to maStore: ${key}`, e);
                 }
             };
 
             const loadFromLocalStorage = (key, defaultValue) => {
                 try {
-                    const item = localStorage.getItem(`danbooru_gallery_${key}`);
+                    const item = maStore.getItem(`danbooru_gallery_${key}`);
                     return item ? JSON.parse(item) : defaultValue;
                 } catch (e) {
-                    logger.warn(`[Danbooru Gallery] Failed to load from localStorage: ${key}`, e);
+                    logger.warn(`[Danbooru Gallery] Failed to load from maStore: ${key}`, e);
                     return defaultValue;
                 }
             };
@@ -919,6 +925,7 @@ app.registerExtension({
 
                 // 确保widget不可见
                 if (selectionWidget) {
+                    guardSelection(selectionWidget);
                     selectionWidget.computeSize = () => [0, -4]; // 返回0宽度和负高度来隐藏
                     selectionWidget.draw = () => { }; // 覆盖draw方法，不绘制任何内容
                     selectionWidget.type = "hidden"; // 设置为隐藏类型
@@ -948,7 +955,7 @@ app.registerExtension({
                 /* ===== 节点级 UI 状态（随工作流 node.properties 持久化）=====
                    站源/选项归属于「节点自己」：同一个工作流里的不同节点可以各自选各自的站源，
                    刷新浏览器 / 切换工作流 / 重启 ComfyUI 后按各自 properties 恢复。
-                   localStorage 只作为新节点的默认值与兜底。 */
+                   maStore 只作为新节点的默认值与兜底。 */
                 const NODE_STATE_PROP = "sg_ui_state";
                 let appReady = false; // initializeApp 完成首次加载后置 true
                 const readNodeUiState = () => {
@@ -961,18 +968,18 @@ app.registerExtension({
                     try {
                         if (!nodeInstance.properties) nodeInstance.properties = {};
                         const prev = readNodeUiState() || {};
-                        nodeInstance.properties[NODE_STATE_PROP] = Object.assign({}, prev, patch);
+                        nodeInstance.properties[NODE_STATE_PROP] = cleanGalleryValue(Object.assign({}, prev, patch));
                         try { app.graph?.change?.(); } catch (e) { /* 忽略 */ }
                         try { nodeInstance.setDirtyCanvas?.(true, true); } catch (e) { /* 忽略 */ }
                     } catch (e) { /* 忽略 */ }
                 };
 
                 /* sg-dom-panel：低缩放时被 zoom_hide.js 整块 display:none 的标记 */
-                const container = $el("div.danbooru-gallery.sg-scope.sg-dom-panel");
+                const container = $el("div.lywma-danbooru-gallery.sg-scope.sg-dom-panel");
                 container.style.boxSizing = "border-box";
 
                 // 添加错误显示区域
-                const errorDisplay = $el("div.danbooru-error-display", {
+                const errorDisplay = $el("div.lywma-danbooru-error-display", {
                     style: {
                         display: "none",
                         color: "#dc3545",
@@ -988,7 +995,7 @@ app.registerExtension({
                 container.appendChild(errorDisplay);
 
                 // 添加tag提示显示区域
-                const tagHintDisplay = $el("div.danbooru-tag-hint-display", {
+                const tagHintDisplay = $el("div.lywma-danbooru-tag-hint-display", {
                     style: {
                         display: "none",
                         color: "#17a2b8",
@@ -1064,38 +1071,38 @@ app.registerExtension({
 
                 const buildGalleryErrorElement = (errorLike) => {
                     const info = formatGalleryError(errorLike);
-                    const card = $el("div.danbooru-layered-error");
-                    card.appendChild($el("div.danbooru-layered-error-title", { textContent: info.title }));
-                    card.appendChild($el("div.danbooru-layered-error-summary", { textContent: info.summary }));
+                    const card = $el("div.lywma-danbooru-layered-error");
+                    card.appendChild($el("div.lywma-danbooru-layered-error-title", { textContent: info.title }));
+                    card.appendChild($el("div.lywma-danbooru-layered-error-summary", { textContent: info.summary }));
 
                     if (info.causes.length > 0) {
-                        const causeList = $el("ul.danbooru-layered-error-list");
+                        const causeList = $el("ul.lywma-danbooru-layered-error-list");
                         info.causes.forEach(item => causeList.appendChild($el("li", { textContent: item })));
-                        card.appendChild($el("div.danbooru-layered-error-section", [
-                            $el("div.danbooru-layered-error-label", { textContent: "可能原因" }),
+                        card.appendChild($el("div.lywma-danbooru-layered-error-section", [
+                            $el("div.lywma-danbooru-layered-error-label", { textContent: "可能原因" }),
                             causeList,
                         ]));
                     }
 
                     if (info.suggestions.length > 0) {
-                        const suggestionList = $el("ul.danbooru-layered-error-list");
+                        const suggestionList = $el("ul.lywma-danbooru-layered-error-list");
                         info.suggestions.forEach(item => suggestionList.appendChild($el("li", { textContent: item })));
-                        card.appendChild($el("div.danbooru-layered-error-section", [
-                            $el("div.danbooru-layered-error-label", { textContent: "可以尝试" }),
+                        card.appendChild($el("div.lywma-danbooru-layered-error-section", [
+                            $el("div.lywma-danbooru-layered-error-label", { textContent: "可以尝试" }),
                             suggestionList,
                         ]));
                     }
 
                     const rawDetails = stringifyErrorDetail(info.details);
                     if (rawDetails) {
-                        card.appendChild($el("details.danbooru-layered-error-details", [
+                        card.appendChild($el("details.lywma-danbooru-layered-error-details", [
                             $el("summary", { textContent: "原始异常详情（给 AI 看）" }),
                             $el("pre", { textContent: rawDetails }),
                         ]));
                     }
 
                     if (info.tip) {
-                        card.appendChild($el("div.danbooru-layered-error-tip", { textContent: info.tip }));
+                        card.appendChild($el("div.lywma-danbooru-layered-error-tip", { textContent: info.tip }));
                     }
                     return card;
                 };
@@ -1164,7 +1171,7 @@ app.registerExtension({
                     }
                     try {
                         const source = uiSettings.source_site || "danbooru";
-                        const response = await fetch(`/danbooru_gallery/check_network?source=${encodeURIComponent(source)}`);
+                        const response = await maFetch(`/malora_gallery/check_network?source=${encodeURIComponent(source)}`);
                         const data = await response.json();
                         const isConnected = data.success && data.connected;
                         const now = Date.now();
@@ -1223,14 +1230,14 @@ app.registerExtension({
                 const floatStorageKey = () => "sgGalleryFloatLayout.v2." + String(nodeInstance.id ?? "default");
                 const readFloatLayout = () => {
                     try {
-                        const raw = localStorage.getItem(floatStorageKey());
+                        const raw = maStore.getItem(floatStorageKey());
                         if (raw) {
                             const parsed = JSON.parse(raw);
                             if (parsed && typeof parsed === "object") return parsed;
                         }
                     } catch (e) { /* 忽略 */ }
                     try {
-                        const legacyScale = parseFloat(localStorage.getItem("sgGalleryFloatZoom.v1"));
+                        const legacyScale = parseFloat(maStore.getItem("sgGalleryFloatZoom.v1"));
                         if (Number.isFinite(legacyScale)) return { scale: legacyScale };
                     } catch (e) { /* 忽略 */ }
                     return {};
@@ -1250,7 +1257,7 @@ app.registerExtension({
                             nodeHeight: Math.round(savedFloatNodeSize?.[1] || 938)
                         };
                         loadedFloatLayout = data;
-                        localStorage.setItem(floatStorageKey(), JSON.stringify(data));
+                        maStore.setItem(floatStorageKey(), JSON.stringify(data));
                     } catch (e) { /* 忽略 */ }
                 };
                 const scheduleSaveFloatLayout = () => {
@@ -1262,7 +1269,7 @@ app.registerExtension({
                    浮窗与节点内是同一份 DOM，但宽度/列数不同，容器搬家还会把滚动容器重置到顶部。
                    切换时先记下视口顶部的那张卡片，布局重排后再滚回它原来的位置。 */
                 const getBrowseGrid = () => {
-                    try { return container.querySelector(".danbooru-image-grid"); } catch (e) { return null; }
+                    try { return container.querySelector(".lywma-danbooru-image-grid"); } catch (e) { return null; }
                 };
                 const captureBrowsePosition = () => {
                     try {
@@ -1337,7 +1344,7 @@ app.registerExtension({
                         if (snap.postId) {
                             try {
                                 const escaped = (window.CSS && CSS.escape) ? CSS.escape(String(snap.postId)) : String(snap.postId).replace(/"/g, '\\"');
-                                target = grid.querySelector(`.danbooru-image-wrapper[data-post-id="${escaped}"]`);
+                                target = grid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${escaped}"]`);
                             } catch (e) { target = null; }
                         }
                         if (!target && snap.index >= 0) target = grid.children[snap.index] || null;
@@ -1367,6 +1374,47 @@ app.registerExtension({
                             if (delay === 1500) cleanup();
                         }, delay);
                     }
+                };
+                /* 从「收藏夹 / 工作流 / 历史 / 作者」模式退出回到普通画廊时：
+                   优先定位到进入模式前选中的那张卡片（按它所在的逻辑页跳回来，底部页码也一起恢复），
+                   没有选中卡片就回到进入前的浏览位置。 */
+                const applyModeReturnRestore = (mem) => {
+                    if (!mem) return;
+                    try {
+                        const grid = getBrowseGrid();
+                        if (!grid) return;
+                        try { grid.__sgRelayout?.(); } catch (e) { /* 忽略 */ }
+                        const findCard = (pid) => {
+                            if (!pid) return null;
+                            try {
+                                const esc = (window.CSS && CSS.escape) ? CSS.escape(String(pid)) : String(pid).replace(/"/g, '\\"');
+                                return grid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${esc}"]`);
+                            } catch (e) { return null; }
+                        };
+                        const selId = String(mem.selectedPostId || "");
+                        const selEl = findCard(selId);
+                        if (selEl) {
+                            /* 卡片是重建的新 DOM：补上选中样式并同步选择数据（底部页码/兜底跳页一起更新） */
+                            if (!uiSettings.multi_select_enabled) {
+                                grid.querySelectorAll('.lywma-danbooru-image-wrapper.selected').forEach(w => {
+                                    if (w !== selEl) w.classList.remove('selected');
+                                });
+                            }
+                            selEl.classList.add('selected');
+                            try { updateSelectionData(); } catch (e) { /* 忽略 */ }
+                            restoreBrowsePosition({ postId: selId, index: -1, offsetY: 12, ratio: 0 });
+                            return;
+                        }
+                        const anchor = mem.anchor;
+                        if (anchor && (anchor.postId || anchor.index >= 0)) {
+                            restoreBrowsePosition({
+                                postId: anchor.postId || "",
+                                index: anchor.index,
+                                offsetY: anchor.offsetY,
+                                ratio: anchor.ratio,
+                            });
+                        }
+                    } catch (e) { /* 忽略 */ }
                 };
                 const applyFloatGeometry = (defaultW, defaultH) => {
                     if (!floatHost) return;
@@ -1453,7 +1501,7 @@ app.registerExtension({
                             .sg-float-close{width:26px;height:24px;border:0;border-radius:5px;background:transparent;color:#ddd;font-size:18px;line-height:20px;cursor:pointer;}
                             .sg-float-close:hover{background:#ef4444;color:#fff;}
                             .sg-float-body{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;display:flex;}
-                            .sg-float-body>.danbooru-gallery{min-width:0!important;min-height:0!important;box-sizing:border-box;}
+                            .sg-float-body>.lywma-danbooru-gallery{min-width:0!important;min-height:0!important;box-sizing:border-box;}
                         `;
                         (document.head || document.documentElement).appendChild(styleEl);
                     }
@@ -1582,7 +1630,7 @@ app.registerExtension({
                                 nodeWidth: savedFloatNodeSize[0],
                                 nodeHeight: savedFloatNodeSize[1]
                             });
-                            try { localStorage.setItem(floatStorageKey(), JSON.stringify(loadedFloatLayout)); } catch (e) { /* 忽略 */ }
+                            try { maStore.setItem(floatStorageKey(), JSON.stringify(loadedFloatLayout)); } catch (e) { /* 忽略 */ }
                         }
                         savedDomComputeSize = domWidget ? domWidget.computeSize : null;
                         savedDomType = domWidget ? domWidget.type : null;
@@ -1786,6 +1834,13 @@ app.registerExtension({
                 const ALL_DUPLICATE_LIMIT = 3;
                 const seenPostIds = new Set();
                 const postGalleryPages = new WeakMap(); // 重绘卡片时保留其逻辑页归属
+                /* 「收藏夹 / 工作流 / 历史 / 作者」模式切换时的浏览位置记忆：
+                   - lastSelectedCardLoc：最近选中的卡片和它所在页（底部兜底跳页也靠这条记录）
+                   - normalReturnMemory：进入模式按钮前普通视图的页码 / 滚动锚点 / 选中卡片
+                   - lastResetWasSpecial：上一次重置加载时是否处于上述模式，用来识别「进入 / 退出模式」 */
+                let lastSelectedCardLoc = null;
+                let normalReturnMemory = null;
+                let lastResetWasSpecial = null;
                 let selectionQueueId = 0; // 每次入队递增，确保后端不会复用旧执行结果
                 /* 历史按「每个画廊节点各自一份」：需要一个跨刷新/跨会话稳定的 id。
                    关键点：properties 在 onNodeCreated 生成后，会被随后的 configure() 用工作流
@@ -1796,7 +1851,7 @@ app.registerExtension({
                     if (!nodeInstance.properties) nodeInstance.properties = {};
                     if (!nodeInstance.properties.sg_history_uid) {
                         nodeInstance.properties.sg_history_uid =
-                            'danbooru-gallery-' + (crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Math.random().toString(36).slice(2, 10));
+                            'lywma-danbooru-gallery-' + (crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Math.random().toString(36).slice(2, 10));
                     }
                     return nodeInstance.properties.sg_history_uid;
                 };
@@ -1820,7 +1875,7 @@ app.registerExtension({
                     return r;
                 };
                 // 标记自己为最后活跃节点（自己节点上的任何交互都更新全局指针）
-                const markActive = () => { window.__lastActiveGalleryNodeId = getNodeInstanceId(); };
+                const markActive = () => { maSpace.__lastActiveGalleryNodeId = getNodeInstanceId(); };
                 /* images 输出口是否连线：没连就只输出提示词，后端不必下载原图（否则每次要 10 秒） */
                 const isImagesOutputConnected = () => {
                     try {
@@ -1852,9 +1907,9 @@ app.registerExtension({
                 // 用户认证管理功能
                 const loadUserAuth = async () => {
                     try {
-                        const response = await fetch('/danbooru_gallery/user_auth');
+                        const response = await maFetch('/malora_gallery/user_auth');
                         const data = await response.json();
-                        userAuth = data;
+                        if (data?.success) userAuth = data;
                         return data;
                     } catch (e) {
                         logger.warn("加载用户认证信息失败:", e);
@@ -1863,26 +1918,22 @@ app.registerExtension({
                     }
                 };
 
-                const saveUserAuth = async (username, api_key, gelbooru_user_id = "", gelbooru_api_key = "") => {
+                const saveUserAuth = async (username, api_key, gelbooru_user_id = "", gelbooru_api_key = "", clear_api_key = false, clear_gelbooru_api_key = false) => {
+                    const fields = {};
+                    if (username !== userAuth.username || api_key || clear_api_key)
+                        Object.assign(fields, { username, api_key, clear_api_key });
+                    if (gelbooru_user_id !== userAuth.gelbooru_user_id || gelbooru_api_key || clear_gelbooru_api_key)
+                        Object.assign(fields, { gelbooru_user_id, gelbooru_api_key, clear_gelbooru_api_key });
                     try {
-                        const response = await fetch('/danbooru_gallery/user_auth', {
+                        const response = await maFetch('/malora_gallery/user_auth', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
                             },
-                            body: JSON.stringify({ username: username, api_key: api_key, gelbooru_user_id, gelbooru_api_key })
+                            body: JSON.stringify(fields)
                         });
                         const data = await response.json();
-                        if (data.success) {
-                            userAuth = {
-                                username,
-                                api_key,
-                                has_auth: Boolean(username && api_key),
-                                gelbooru_user_id,
-                                gelbooru_api_key,
-                                gelbooru_has_auth: Boolean(gelbooru_user_id && gelbooru_api_key)
-                            };
-                        }
+                        if (data.success) userAuth = data;
                         return data;
                     } catch (e) {
                         logger.warn("保存用户认证信息失败:", e);
@@ -1963,6 +2014,26 @@ app.registerExtension({
                     if (currentSource() === "pixiv") return String(dAuthorName || "").trim();
                     return authorNameToTag(dAuthorName);
                 };
+                /* 「收藏夹 / 工作流 / 历史 / 作者」四种互斥按钮是否有任意一个开着。
+                   模式切换前记下普通视图的浏览位置，退出模式后回到之前选中的卡片。 */
+                const inSpecialGalleryMode = () => {
+                    try {
+                        if (historyMode) return true;
+                        const src = currentSource();
+                        if (src === "civitai") {
+                            if (civFavoritesMode) return true;
+                            if (typeof civWfBox !== "undefined" && civWfBox && civWfBox.checked) return true;
+                        } else if (src === "pixiv") {
+                            if (pixivFavoritesMode) return true;
+                            if (typeof pixivWfBox !== "undefined" && pixivWfBox && pixivWfBox.checked) return true;
+                        } else {
+                            const favTag = currentFavoriteTag();
+                            if (hasFavoriteAuth() && favTag && (searchInput?.value || "").includes(favTag)) return true;
+                        }
+                        if (activeAuthorTag()) return true;
+                    } catch (e) { /* 忽略 */ }
+                    return false;
+                };
 
                 const getToastLevel = (type) => {
                     // 将toast类型映射到全局toast管理器的等级
@@ -1977,7 +2048,7 @@ app.registerExtension({
 
                 // 收藏管理功能
                 /* C站收藏：本地 favorites.json + 可选 C站收藏夹同步。
-                   走 /super_civitai_gallery/toggle_favorite（需要完整 item），返回 {status:'added'|'removed'}。 */
+                   走 /malora_civitai/toggle_favorite（需要完整 item），返回 {status:'added'|'removed'}。 */
                 const toggleCivitaiFavorite = async (postId, button = null) => {
                     const post = posts.find(p => String(p.id) === String(postId));
                     const item = post && post._civItem;
@@ -1991,7 +2062,7 @@ app.registerExtension({
                         button.innerHTML = '<div class="spinner"></div>';
                     }
                     try {
-                        const resp = await fetch("/super_civitai_gallery/toggle_favorite", {
+                        const resp = await maFetch("/malora_civitai/toggle_favorite", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ item }),
@@ -2032,8 +2103,8 @@ app.registerExtension({
                         return { success: false, error: String(e) };
                     }
                 };
-                /* P站收藏：本地 py/danbooru_gallery/pixiv_favorites.json。
-                   走 /danbooru_gallery/pixiv/toggle_favorite（需要 P站原始 item），返回 {success, status:'added'|'removed'}。 */
+                /* P站收藏：本地 py/malora_gallery/pixiv_favorites.json。
+                   走 /malora_gallery/pixiv/toggle_favorite（需要 P站原始 item），返回 {success, status:'added'|'removed'}。 */
                 const togglePixivFavorite = async (postId, button = null) => {
                     const post = posts.find(p => String(p.id) === String(postId));
                     /* 优先发原始 _pixivItem；历史卡片 / 缓存旧条目可能没有，直接把整张归一化卡片发给后端，
@@ -2054,7 +2125,7 @@ app.registerExtension({
                         button.innerHTML = spinHTML;
                     }
                     try {
-                        const resp = await fetch("/danbooru_gallery/pixiv/toggle_favorite", {
+                        const resp = await maFetch("/malora_gallery/pixiv/toggle_favorite", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
                             body: JSON.stringify({ item }),
@@ -2097,7 +2168,7 @@ app.registerExtension({
                                 button.classList.remove("favorited");
                             }
                         }
-                        try { window.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
+                        try { maSpace.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
                         showToast(added ? (t('favorite') + '成功') : '已取消收藏', 'success', button);
                         if (data.cloud_error) showToast("本地收藏已更新，但未能同步到 Pixiv 云端收藏：" + data.cloud_error, "warning");
                         return { success: true, status: data.status };
@@ -2125,7 +2196,7 @@ app.registerExtension({
                     }
 
                     try {
-                        const response = await fetch('/danbooru_gallery/favorites/add', {
+                        const response = await maFetch('/malora_gallery/favorites/add', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -2211,7 +2282,7 @@ app.registerExtension({
                     }
 
                     try {
-                        const response = await fetch('/danbooru_gallery/favorites/remove', {
+                        const response = await maFetch('/malora_gallery/favorites/remove', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -2292,7 +2363,7 @@ app.registerExtension({
                     try {
                         if (requestedSource === "civitai") {
                             // C站收藏存在本地 favorites.json（{id: item}），post id 用 civ_ 前缀
-                            const response = await fetch(`/super_civitai_gallery/get_all_favorites_data`);
+                            const response = await maFetch(`/malora_civitai/get_all_favorites_data`);
                             const data = await response.json();
                             if (requestedSource !== currentSource()) return userFavorites;
                             userFavorites = Object.keys(data || {}).map(id => `civ_${id}`);
@@ -2300,13 +2371,13 @@ app.registerExtension({
                         }
                         if (requestedSource === "pixiv") {
                             // P站收藏存在本地 pixiv_favorites.json（{work_id: post}），post id 用 px_ 前缀
-                            const response = await fetch(`/danbooru_gallery/pixiv/get_all_favorites_data`);
+                            const response = await maFetch(`/malora_gallery/pixiv/get_all_favorites_data`);
                             const data = await response.json();
                             if (requestedSource !== currentSource()) return userFavorites;
                             userFavorites = Object.keys(data || {}).map(id => `px_${id}`);
                             return userFavorites;
                         }
-                        const response = await fetch(`/danbooru_gallery/favorites?source=${encodeURIComponent(requestedSource)}`);
+                        const response = await maFetch(`/malora_gallery/favorites?source=${encodeURIComponent(requestedSource)}`);
                         const data = await response.json();
                         // A rapid source switch can leave an older request in flight.
                         // Never let that response replace the new source's favorites.
@@ -2340,12 +2411,12 @@ app.registerExtension({
                     // 语言只跟随 ComfyUI 的 Comfy.Locale：在画廊里切换时同步修改 ComfyUI 自己的语言设置，不再使用本地覆盖项
                     try {
                         if (language !== 'zh' && language !== 'en') return false;
-                        try { localStorage.removeItem('MPL_LANG'); localStorage.removeItem('SG_LANG'); } catch (e) { /* ignore */ }
+                        try { maStore.removeItem('MPL_LANG'); maStore.removeItem('SG_LANG'); } catch (e) { /* ignore */ }
                         const uiSettings = (typeof app !== 'undefined' && app && app.ui) ? app.ui.settings : null;
                         if (uiSettings && typeof uiSettings.setSettingValue === 'function') {
                             uiSettings.setSettingValue('Comfy.Locale', language);
                         }
-                        try { localStorage.setItem('Comfy.Locale', language); } catch (e) { /* ignore */ }
+                        try { maStore.setItem('Comfy.Locale', language); } catch (e) { /* ignore */ }
                         return true;
                     } catch (e) {
                         logger.warn("保存语言设置失败:", e);
@@ -2359,13 +2430,13 @@ app.registerExtension({
                     searchInput.placeholder = t('searchPlaceholder');
 
                     // 更新按钮文本和提示
-                    const categoryButton = categoryDropdown.querySelector('.danbooru-category-button');
+                    const categoryButton = categoryDropdown.querySelector('.lywma-danbooru-category-button');
                     if (categoryButton) {
                         categoryButton.innerHTML = `${t('categories')} <svg class="arrow-down" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
                         categoryButton.title = t('categoriestooltip');
                     }
 
-                    const formattingButton = formattingDropdown.querySelector('.danbooru-category-button');
+                    const formattingButton = formattingDropdown.querySelector('.lywma-danbooru-category-button');
                     if (formattingButton) {
                         formattingButton.innerHTML = `${t('formatting')} <svg class="arrow-down" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
                         formattingButton.title = t('formattingTooltip');
@@ -2380,7 +2451,7 @@ app.registerExtension({
                     }
 
                     // 更新类别标签
-                    const categoryItems = categoryDropdown.querySelectorAll('.danbooru-category-item label');
+                    const categoryItems = categoryDropdown.querySelectorAll('.lywma-danbooru-category-item label');
                     const categoryKeys = ['artist', 'copyright', 'character', 'general', 'meta'];
                     categoryItems.forEach((label, index) => {
                         if (categoryKeys[index]) {
@@ -2389,7 +2460,7 @@ app.registerExtension({
                     });
 
                     // 更新格式选项
-                    const formatItems = formattingDropdown.querySelectorAll('.danbooru-category-item label');
+                    const formatItems = formattingDropdown.querySelectorAll('.lywma-danbooru-category-item label');
                     if (formatItems.length >= 2) {
                         formatItems[0].textContent = t('escapeBrackets');
                         formatItems[1].textContent = t('replaceUnderscores');
@@ -2425,7 +2496,7 @@ app.registerExtension({
                     }
 
                     // 更新加载状态文本
-                    const loadingElement = imageGrid.querySelector('.danbooru-loading');
+                    const loadingElement = imageGrid.querySelector('.lywma-danbooru-loading');
                     if (loadingElement) {
                         loadingElement.textContent = t('loading');
                     }
@@ -2454,7 +2525,7 @@ app.registerExtension({
                     });
                 } catch (e) { /* ignore */ }
 
-                const searchInput = $el("input.danbooru-search-input.sg-input", { type: "text", placeholder: t('searchPlaceholder'), title: t('searchPlaceholder') });
+                const searchInput = $el("input.lywma-danbooru-search-input.sg-input", { type: "text", placeholder: t('searchPlaceholder'), title: t('searchPlaceholder') });
                 const SOURCE_SITES = [
                     { value: "danbooru", label: "Danbooru" },
                     { value: "gelbooru", label: "Gelbooru" },
@@ -2462,14 +2533,14 @@ app.registerExtension({
                     { value: "pixiv", label: "P站 (Pixiv)" },
                 ];
                 const VALID_SOURCES = SOURCE_SITES.map(s => s.value);
-                // 首帧就要正确：值一律先按 localStorage 里的记忆态渲染，
+                // 首帧就要正确：值一律先按 maStore 里的记忆态渲染，
                 // 不要等异步设置回来再 updateSourceState()（那一下就是"闪"）。
                 const rememberedSource = (() => {
                     const v = loadFromLocalStorage('sourceSite', null);
                     return VALID_SOURCES.includes(v) ? v : "danbooru";
                 })();
                 const rememberedDisplayAll = Boolean(loadFromLocalStorage('gelbooruDisplayAllSiteContent', false));
-                const sourceSelect = $el("select.danbooru-source-select.sg-select", {
+                const sourceSelect = $el("select.lywma-danbooru-source-select.sg-select", {
                     title: t('sourceTooltip')
                 }, SOURCE_SITES.map(site => $el("option", {
                     value: site.value,
@@ -2478,7 +2549,7 @@ app.registerExtension({
                 try { sourceSelect.value = rememberedSource; } catch (e) { /* 忽略 */ }
                 const displayAllInputEl = $el("input", { type: "checkbox" });
                 displayAllInputEl.checked = rememberedDisplayAll;
-                const displayAllSiteContentToggle = $el("label.danbooru-gelbooru-display-all-toggle.sg-check", {
+                const displayAllSiteContentToggle = $el("label.lywma-danbooru-gelbooru-display-all-toggle.sg-check", {
                     title: t('displayAllSiteContentTooltip')
                 }, [
                     displayAllInputEl,
@@ -2596,7 +2667,7 @@ app.registerExtension({
                     return "all";
                 };
                 const createRatingSelect = () => {
-                    const select = $el("select.danbooru-rating-select.sg-select", { title: t('ratingTooltip') });
+                    const select = $el("select.lywma-danbooru-rating-select.sg-select", { title: t('ratingTooltip') });
                     RATING_OPTION_KEYS.forEach((key) => {
                         select.appendChild($el("option", {
                             value: key,
@@ -2629,8 +2700,8 @@ app.registerExtension({
                 initRatingSelection();
 
                 const createCategoryCheckbox = (name, checked = false) => { // Default to false, will be set later
-                    const id = `danbooru-category-${name}`;
-                    const checkbox = $el("input", { type: "checkbox", id, name, checked: checked, className: "danbooru-category-checkbox sg-checkbox" });
+                    const id = `lywma-danbooru-category-${name}`;
+                    const checkbox = $el("input", { type: "checkbox", id, name, checked: checked, className: "lywma-danbooru-category-checkbox sg-checkbox" });
                     checkbox.addEventListener('change', async () => {
                         const newSelectedCategories = Array.from(categoryDropdown.querySelectorAll("input:checked")).map(i => i.name);
                         uiSettings.selected_categories = newSelectedCategories;
@@ -2638,18 +2709,18 @@ app.registerExtension({
                         await saveUiSettings(uiSettings);
                         updateSelectionData();
                     });
-                    return $el("div.danbooru-category-item.sg-menu__item", [
+                    return $el("div.lywma-danbooru-category-item.sg-menu__item", [
                         checkbox,
                         $el("label", { htmlFor: id, textContent: t(name) })
                     ]);
                 };
 
-                const categoryDropdown = $el("div.danbooru-category-dropdown.sg-dropdown", [
-                    $el("button.danbooru-category-button.sg-btn", {
+                const categoryDropdown = $el("div.lywma-danbooru-category-dropdown.sg-dropdown", [
+                    $el("button.lywma-danbooru-category-button.sg-btn", {
                         innerHTML: `${t('categories')} <svg class="arrow-down" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
                         title: t('categoriestooltip')
                     }),
-                    $el("div.danbooru-category-list.sg-menu", {}, [
+                    $el("div.lywma-danbooru-category-list.sg-menu", {}, [
                         createCategoryCheckbox("artist"),
                         createCategoryCheckbox("copyright"),
                         createCategoryCheckbox("character"),
@@ -2659,8 +2730,8 @@ app.registerExtension({
                 ]);
 
                 const createFormattingCheckbox = (name, label, checked = true) => {
-                    const id = `danbooru-format-${name}`;
-                    const checkbox = $el("input", { type: "checkbox", id, name, checked, className: "danbooru-format-checkbox sg-checkbox" });
+                    const id = `lywma-danbooru-format-${name}`;
+                    const checkbox = $el("input", { type: "checkbox", id, name, checked, className: "lywma-danbooru-format-checkbox sg-checkbox" });
                     checkbox.addEventListener('change', async () => {
                         const newFormattingOptions = {
                             escapeBrackets: formattingDropdown.querySelector('[name="escapeBrackets"]').checked,
@@ -2671,18 +2742,18 @@ app.registerExtension({
                         await saveUiSettings(uiSettings);
                         updateSelectionData();
                     });
-                    return $el("div.danbooru-category-item.sg-menu__item", [
+                    return $el("div.lywma-danbooru-category-item.sg-menu__item", [
                         checkbox,
                         $el("label", { htmlFor: id, textContent: label })
                     ]);
                 };
 
-                const formattingDropdown = $el("div.danbooru-formatting-dropdown.danbooru-category-dropdown.sg-dropdown", [
-                    $el("button.danbooru-category-button.sg-btn", {
+                const formattingDropdown = $el("div.lywma-danbooru-formatting-dropdown.lywma-danbooru-category-dropdown.sg-dropdown", [
+                    $el("button.lywma-danbooru-category-button.sg-btn", {
                         innerHTML: `${t('formatting')} <svg class="arrow-down" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
                         title: t('formattingTooltip')
                     }),
-                    $el("div.danbooru-category-list.sg-menu", {}, [
+                    $el("div.lywma-danbooru-category-list.sg-menu", {}, [
                         createFormattingCheckbox("escapeBrackets", t('escapeBrackets')),
                         createFormattingCheckbox("replaceUnderscores", t('replaceUnderscores')),
                     ])
@@ -2783,20 +2854,20 @@ app.registerExtension({
                 document.addEventListener("click", (e) => {
                     const dropdowns = [categoryDropdown, formattingDropdown];
                     dropdowns.forEach(dropdown => {
-                        const list = dropdown.querySelector(".danbooru-category-list");
-                        const button = dropdown.querySelector(".danbooru-category-button");
+                        const list = dropdown.querySelector(".lywma-danbooru-category-list");
+                        const button = dropdown.querySelector(".lywma-danbooru-category-button");
 
                         if (!button || !list) return;
 
                         if (!dropdown.contains(e.target)) {
                             list.classList.remove("show");
                             button.classList.remove("open");
-                        } else if (e.target.closest(".danbooru-category-button")) {
+                        } else if (e.target.closest(".lywma-danbooru-category-button")) {
                             // Close other dropdowns
                             dropdowns.forEach(otherDropdown => {
                                 if (otherDropdown !== dropdown) {
-                                    otherDropdown.querySelector(".danbooru-category-list")?.classList.remove("show");
-                                    const otherButton = otherDropdown.querySelector(".danbooru-category-button");
+                                    otherDropdown.querySelector(".lywma-danbooru-category-list")?.classList.remove("show");
+                                    const otherButton = otherDropdown.querySelector(".lywma-danbooru-category-button");
                                     otherButton?.classList.remove("open");
                                 }
                             });
@@ -2807,7 +2878,7 @@ app.registerExtension({
                 });
 
                 // 排行榜按钮
-                const rankingButton = $el("button.danbooru-ranking-button.sg-btn", {
+                const rankingButton = $el("button.lywma-danbooru-ranking-button.sg-btn", {
                     title: t('rankingTooltip')
                 });
                 rankingButton.innerHTML = `
@@ -2820,7 +2891,7 @@ app.registerExtension({
                    ${t('ranking')}`;
 
                 // 收藏夹按钮
-                const favoritesButton = $el("button.danbooru-favorites-button.sg-btn", {
+                const favoritesButton = $el("button.lywma-danbooru-favorites-button.sg-btn", {
                     title: t('favorites')
                 });
                 favoritesButton.innerHTML = `
@@ -2927,10 +2998,10 @@ app.registerExtension({
                         const defaultFirstBlur = Boolean(loadFromLocalStorage(NSFW_BLUR_UNIFY_ON_RELOAD_KEY, true));
                         if (defaultFirstBlur) {
                             // 每个页面会话只在启动时应用一次「默认首次模糊」，之后新加节点/手动切换按最后一次状态走
-                            if (!window.__sgNsfwBlurBootApplied) {
-                                window.__sgNsfwBlurBootApplied = true;
+                            if (!maSpace.__sgNsfwBlurBootApplied) {
+                                maSpace.__sgNsfwBlurBootApplied = true;
                                 // 初始工作流可能连续创建多个节点：这 2 秒内统一强制开启，避免切工作流时先清后糊
-                                window.__sgNsfwBlurBootForceUntil = Date.now() + 2000;
+                                maSpace.__sgNsfwBlurBootForceUntil = Date.now() + 2000;
                                 saveToLocalStorage(NSFW_BLUR_STORAGE_KEY, true);
                                 return true;
                             }
@@ -2973,7 +3044,7 @@ app.registerExtension({
 
                 // 创建设置页面对话框
                 const showSettingsDialog = (initialState = {}) => {
-                    const dialog = $el("div.danbooru-settings-dialog", {
+                    const dialog = $el("div.lywma-danbooru-settings-dialog", {
                         style: {
                             position: "fixed",
                             top: "0",
@@ -2989,7 +3060,7 @@ app.registerExtension({
                     });
 
                     
-                    const dialogContent = $el("div.danbooru-settings-dialog-content", {
+                    const dialogContent = $el("div.lywma-danbooru-settings-dialog-content", {
                         style: {
                             backgroundColor: "var(--comfy-menu-bg)",
                             border: "1px solid var(--input-border-color)",
@@ -3015,7 +3086,7 @@ app.registerExtension({
                     });
 
 
-                    const sidebar = $el("div.danbooru-settings-sidebar", {
+                    const sidebar = $el("div.lywma-danbooru-settings-sidebar", {
                         style: {
                             width: "180px",
                             flexShrink: "0",
@@ -3024,7 +3095,7 @@ app.registerExtension({
                     });
 
 
-                    const scrollContainer = $el("div.danbooru-settings-scroll-container", {
+                    const scrollContainer = $el("div.lywma-danbooru-settings-scroll-container", {
                         style: {
                             flex: "1",
                             overflowY: "auto",
@@ -3045,7 +3116,7 @@ app.registerExtension({
                     });
 
                     // 语言设置部分
-                    const languageSection = $el("div.danbooru-settings-section", {
+                    const languageSection = $el("div.lywma-danbooru-settings-section", {
                         style: {
                             marginBottom: "20px",
                             padding: "16px",
@@ -3089,7 +3160,7 @@ app.registerExtension({
                         const isActive = globalMultiLanguageManager.getLanguage() === lang;
                         const button = $el("button", {
                             textContent: text,
-                            className: `danbooru-language-select-button ${isActive ? 'active' : ''}`,
+                            className: `lywma-danbooru-language-select-button ${isActive ? 'active' : ''}`,
                             dataset: { lang: lang } // Store lang in dataset
                         });
                         return button;
@@ -3107,7 +3178,7 @@ app.registerExtension({
 
 
                     // 黑名单设置部分
-                    const blacklistSection = $el("div.danbooru-settings-section", {
+                    const blacklistSection = $el("div.lywma-danbooru-settings-section", {
                         style: {
                             marginBottom: "20px",
                             padding: "16px",
@@ -3173,7 +3244,7 @@ app.registerExtension({
                     blacklistSection.appendChild(blacklistTextarea);
 
                     // 提示词过滤设置部分
-                    const filterSection = $el("div.danbooru-settings-section", {
+                    const filterSection = $el("div.lywma-danbooru-settings-section", {
                         style: {
                             marginBottom: "20px",
                             padding: "16px",
@@ -3270,7 +3341,7 @@ app.registerExtension({
                     filterSection.appendChild(filterTextarea);
 
                     // 用户认证设置部分
-                    const authSection = $el("div.danbooru-settings-section", {
+                    const authSection = $el("div.lywma-danbooru-settings-section", {
                         style: {
                             marginBottom: "20px",
                             padding: "16px",
@@ -3331,7 +3402,7 @@ app.registerExtension({
 
                     const apiKeyInput = $el("input", {
                         type: "password",
-                        placeholder: t('authPlaceholderApiKey'),
+                        placeholder: userAuth.has_auth ? (galleryResolveLanguage() === 'zh' ? '已保存，留空保留。清空用户名可移除' : 'Saved. Leave blank to keep. Clear username to remove.') : t('authPlaceholderApiKey'),
                         value: (initialState.apiKey ?? userAuth.api_key) || "",
                         style: {
                             width: "100%",
@@ -3372,7 +3443,7 @@ app.registerExtension({
 
                     const gelbooruApiKeyInput = $el("input", {
                         type: "password",
-                        placeholder: t('gelbooruApiKeyPlaceholder'),
+                        placeholder: userAuth.gelbooru_has_auth ? (galleryResolveLanguage() === 'zh' ? '已保存，留空保留。清空用户 ID 可移除' : 'Saved. Leave blank to keep. Clear user ID to remove.') : t('gelbooruApiKeyPlaceholder'),
                         value: (initialState.gelbooruApiKey ?? userAuth.gelbooru_api_key) || "",
                         style: {
                             width: "100%",
@@ -3408,14 +3479,26 @@ app.registerExtension({
                     authSection.appendChild(authTitle);
                     authSection.appendChild(authDescription);
                     authSection.appendChild(usernameInput);
+                    const clearKeyControl = (site, input) => {
+                        const box = $el("input", { type: "checkbox" });
+                        box.checked = false;
+                        const wrap = $el("label", { style: { display: "flex", gap: "6px", alignItems: "center" } }, [box]);
+                        wrap.appendChild(document.createTextNode(galleryResolveLanguage() === "zh"
+                            ? "保存时清除 " + site + " 密钥" : "Clear " + site + " key on save"));
+                        box.addEventListener("change", () => { input.disabled = box.checked; });
+                        authSection.appendChild(wrap);
+                        return box;
+                    };
                     authSection.appendChild(apiKeyInput);
+                    const clearD = clearKeyControl("Danbooru", apiKeyInput);
                     authSection.appendChild(gelbooruAuthDescription);
                     authSection.appendChild(gelbooruUserIdInput);
                     authSection.appendChild(gelbooruApiKeyInput);
+                    const clearG = clearKeyControl("Gelbooru", gelbooruApiKeyInput);
                     authSection.appendChild(apiKeyHelpButton);
 
                     // 自动补全设置
-                    const autocompleteSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const autocompleteSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const autocompleteTitle = $el("h3", { textContent: t('autocompleteSettings'), style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     const autocompleteDesc = $el("p", { textContent: t('autocompleteEnableDescription'), style: { margin: "0 0 12px 0", color: "#888", fontSize: "0.9em" } });
                     const autocompleteEnableCheckbox = $el("input", { type: "checkbox", id: "autocompleteEnableCheckbox", checked: initialState.autocompleteEnabled ?? uiSettings.autocomplete_enabled, style: { width: "16px", height: "16px" } });
@@ -3445,7 +3528,7 @@ app.registerExtension({
                     /* 「悬浮提示设置」整块已从界面撤下（不再挂进 'ui' 分区），
                        但 tooltipEnableCheckbox 仍保留：保存逻辑要读 .checked，
                        删变量会 ReferenceError；不挂 DOM 后它固定等于已存的设置值。 */
-                    const tooltipSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const tooltipSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const tooltipTitle = $el("h3", { textContent: t('tooltipSettings'), style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     const tooltipDesc = $el("p", { textContent: t('tooltipEnableDescription'), style: { margin: "0 0 12px 0", color: "#888", fontSize: "0.9em" } });
                     const tooltipEnableCheckbox = $el("input", { type: "checkbox", id: "tooltipEnableCheckbox", checked: initialState.tooltipEnabled ?? uiSettings.tooltip_enabled, style: { width: "16px", height: "16px" } });
@@ -3457,7 +3540,7 @@ app.registerExtension({
                     tooltipSection.appendChild(tooltipEnableDiv);
 
                     // 多选模式设置
-                    const selectionModeSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const selectionModeSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const selectionModeTitle = $el("h3", { textContent: t('selectionModeSettings'), style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     const selectionModeDesc = $el("p", { textContent: t('selectionModeDescription'), style: { margin: "0 0 12px 0", color: "#888", fontSize: "0.9em" } });
                     const multiSelectCheckbox = $el("input", { type: "checkbox", id: "multiSelectCheckbox", checked: initialState.multiSelectEnabled ?? uiSettings.multi_select_enabled ?? false, style: { width: "16px", height: "16px" } });
@@ -3469,7 +3552,7 @@ app.registerExtension({
                     selectionModeSection.appendChild(multiSelectDiv);
 
                     // 大图设置：卡片放大镜查看大图时的方式（前端本地设置，默认一段快速图）
-                    const bigImageSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const bigImageSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const bigImageTitle = $el("h3", { textContent: t('bigImageSettings'), style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     const bigImageDesc = $el("p", { textContent: t('bigImageDesc'), style: { margin: "0 0 12px 0", color: "#888", fontSize: "0.9em", lineHeight: "1.6" } });
                     const bigImageModeLabel = $el("label", { htmlFor: "bigImageModeSelect", textContent: t('bigImageMode'), style: { color: "var(--comfy-input-text)", fontSize: "0.9em" } });
@@ -3487,7 +3570,7 @@ app.registerExtension({
                     bigImageSection.appendChild(bigImageModeDiv);
 
                     // NSFW 模糊设置：按每张卡片自己的分级处理；开关在面板眼睛按钮上
-                    const nsfwSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const nsfwSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const nsfwTitle = $el("h3", { textContent: "NSFW 模糊", style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     const nsfwDesc = $el("p", { textContent: "仅对 NSFW 分级（可疑、露骨等）的卡片模糊；普通、敏感、安全、全年龄卡片保持清晰。用面板设置按钮左侧的眼睛按钮随时开关；关闭模糊后即恢复原图。", style: { margin: "0 0 12px 0", color: "#888", fontSize: "0.9em", lineHeight: "1.6" } });
                     const nsfwDefaultCheckbox = $el("input", { type: "checkbox", id: "nsfwBlurDefaultFirstCheckbox", checked: Boolean(loadFromLocalStorage(NSFW_BLUR_UNIFY_ON_RELOAD_KEY, true)), style: { width: "16px", height: "16px" } });
@@ -3500,7 +3583,7 @@ app.registerExtension({
                     nsfwSection.appendChild(nsfwDefaultDesc);
 
                     // 预加载设置
-                    const preloadSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const preloadSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     const preloadTitle = $el("h3", { textContent: "预加载", style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } });
                     preloadSection.appendChild(preloadTitle);
 
@@ -3580,10 +3663,10 @@ app.registerExtension({
                     const browserCacheTtlDiv = mkCacheRow("浏览器图片缓存有效期(小时)：", browserCacheTtlInput, "（Cache API 仅按有效期清理，不按张数限制，默认 24 小时）");
 
                     /* ===== 「缓存」分区：按用途分类（列表张数 / 缩略图 / 放大镜大图 / 浏览器端）各自成组 ===== */
-                    const cacheSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const cacheSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     cacheSection.appendChild($el("h3", { textContent: "缓存", style: { margin: "0 0 12px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } }));
                     const mkCacheGroup = (title, desc, rows) => {
-                        const card = $el("div.danbooru-settings-subcard", {
+                        const card = $el("div.lywma-danbooru-settings-subcard", {
                             style: {
                                 marginBottom: "14px", padding: "12px 14px",
                                 border: "1px solid var(--input-border-color)", borderRadius: "8px",
@@ -3697,7 +3780,7 @@ app.registerExtension({
                     /* 「G站防重复」和「启用全局日志」两个控件已从设置界面撤下：
        - 控件本身保留（不挂进 DOM），因为下面保存逻辑仍要读它们的值，
          删掉变量会直接 ReferenceError；不挂 DOM 后它们就固定等于已保存的
-         uiSettings / localStorage 值，等于「保持原状、界面不再暴露」。 */
+         uiSettings / maStore 值，等于「保持原状、界面不再暴露」。 */
                     preloadSection.appendChild(preloadCountDiv);
                     preloadSection.appendChild(prewarmCountDiv);
                     preloadSection.appendChild(imageConcurrencyDiv);
@@ -3710,7 +3793,7 @@ app.registerExtension({
                     /* ===== C站分区：完整复刻原 C站设置面板「用户」分区的全部功能 =====
                        同步开关 / API Key / 收藏夹选择 / 立即同步 / 上传本地收藏 / 同步规则说明。
                        全部复用 C站后端路由（C站模块仍在 import，路由照常可用），仅在站源=Civitai 时显示。 */
-                    const civSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const civSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     civSection.appendChild($el("h3", { textContent: "C站 · 收藏同步与 API", style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } }));
                     const civStatus = $el("span", { textContent: "", style: { fontSize: "0.85em", color: "#7B68EE", marginLeft: "8px" } });
                     let civStatusTimer = 0;
@@ -3721,8 +3804,8 @@ app.registerExtension({
                     };
                     civSection.appendChild(civStatus);
 
-                    const CIV_API = "/super_civitai_gallery";
-                    const civSave = (body) => fetch(`${CIV_API}/save_sync_settings`, {
+                    const CIV_API = "/malora_civitai";
+                    const civSave = (body) => maFetch(`${CIV_API}/save_sync_settings`, {
                         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
                     });
                     const civState = { enabled: false, hasKey: false, collections: [], collectionId: null, collectionName: "", localPending: 0, syncing: false, last: null };
@@ -3773,7 +3856,7 @@ app.registerExtension({
                     };
                     const civLoad = async () => {
                         try {
-                            const r = await fetch(`${CIV_API}/get_sync_settings`, { cache: "no-store" });
+                            const r = await maFetch(`${CIV_API}/get_sync_settings`, { cache: "no-store" });
                             const d = await r.json();
                             civState.enabled = !!d.sync_enabled;
                             civState.hasKey = !!d.has_api_key;
@@ -3812,6 +3895,18 @@ app.registerExtension({
                         } catch (e) { civSay("保存失败：" + e.message); }
                     };
                     civKeyBtn.addEventListener("click", saveCivKey);
+                    const clearC = $el("button", { type: "button", textContent: galleryResolveLanguage() === "zh" ? "清除共享密钥" : "Clear shared key" });
+                    civKeyRow.appendChild(clearC);
+                    clearC.addEventListener("click", async () => {
+                        if (!confirm(galleryResolveLanguage() === "zh" ? "清除画廊与 MA 共享的 Civitai 密钥并关闭收藏同步？" : "Clear the Civitai key shared with MA and turn off sync?")) return;
+                        try {
+                            const r = await civSave({ sync_enabled: false, clear_api_key: true });
+                            if (!r.ok) throw new Error("HTTP " + r.status);
+                            civKeyInput.value = "";
+                            await civLoad();
+                            civSay(galleryResolveLanguage() === "zh" ? "共享密钥已清除" : "Shared key cleared");
+                        } catch (e) { civSay("Failed: " + e.message); }
+                    });
                     civKeyInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); saveCivKey(); } });
                     civColSel.addEventListener("change", async () => {
                         civSay("保存中…");
@@ -3825,7 +3920,7 @@ app.registerExtension({
                         if (civState.syncing) return;
                         civState.syncing = true; civRender();
                         try {
-                            const r = await fetch(`${CIV_API}/sync_civitai_favorites`, { method: "POST" });
+                            const r = await maFetch(`${CIV_API}/sync_civitai_favorites`, { method: "POST" });
                             const d = await r.json();
                             civState.last = r.ok ? d : { added: 0, removed: 0, error: (d && d.reason) || "HTTP " + r.status };
                             civSay(civState.last.error ? "同步失败：" + civState.last.error : "同步完成 +" + civState.last.added);
@@ -3836,7 +3931,7 @@ app.registerExtension({
                         if (civState.syncing) return;
                         civState.syncing = true; civRender();
                         try {
-                            const r = await fetch(`${CIV_API}/upload_local_favorites`, { method: "POST" });
+                            const r = await maFetch(`${CIV_API}/upload_local_favorites`, { method: "POST" });
                             const d = await r.json();
                             if (!r.ok) throw new Error((d && d.reason) || "HTTP " + r.status);
                             civSay("已上传 " + d.uploaded + " 张" + (d.skipped ? "，跳过 " + d.skipped + " 张" : "") + (d.failed ? "，失败 " + d.failed + " 张" : ""));
@@ -3853,7 +3948,7 @@ app.registerExtension({
                     civLoad(); // 打开时载入状态
 
                     /* ===== P站分区：Pixiv AI 作品聚合（aitag.win）说明 / 缓存 ===== */
-                    const pixivSection = $el("div.danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
+                    const pixivSection = $el("div.lywma-danbooru-settings-section", { style: { marginBottom: "20px", padding: "16px", border: "1px solid var(--input-border-color)", borderRadius: "8px", backgroundColor: "var(--comfy-input-bg)" } });
                     pixivSection.appendChild($el("h3", { textContent: "P站 · Pixiv (aitag.win)", style: { margin: "0 0 8px 0", color: "var(--comfy-input-text)", fontSize: "1.1em", fontWeight: "500" } }));
                     pixivSection.appendChild($el("p", {
                         textContent: "数据源：aitag.win 的 Pixiv AI 作品聚合（非 pixiv 官方接口）。图床与 Pixiv 原图由本机后端经系统代理取图，原图加载失败会自动回退图床预览。P站收藏可通过下方一键 Pixiv 授权登录同步到官方云端收藏；未授权时保存在本地（pixiv_favorites.json）。",
@@ -3920,7 +4015,7 @@ app.registerExtension({
                     };
                     const refreshPixivCloudStatus = async (opts = {}) => {
                         try {
-                            const r = await fetch("/danbooru_gallery/pixiv/cloud_status", { cache: "no-store" });
+                            const r = await maFetch("/malora_gallery/pixiv/cloud_status", { cache: "no-store" });
                             const d = await r.json();
                             if (d && !pixivVisibilityDirty) {
                                 pixivVisibilitySelect.value = d.private === true ? "private" : "public";
@@ -3956,7 +4051,7 @@ app.registerExtension({
                             const d = await refreshPixivCloudStatus();
                             if (d && d.loggedIn) {
                                 showToast("Pixiv 授权成功，已开启云端收藏同步", "success");
-                                try { window.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
+                                try { maSpace.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
                                 return;
                             }
                             if (Date.now() >= pixivOAuthPollDeadline) {
@@ -3971,7 +4066,7 @@ app.registerExtension({
                         pixivOAuthLoginBtn.disabled = true;
                         setPixivCloudStatus("状态：正在启动 Pixiv 授权登录...", "rgba(255,255,255,0.6)");
                         try {
-                            const r = await fetch("/danbooru_gallery/pixiv/oauth/start", {
+                            const r = await maFetch("/malora_gallery/pixiv/oauth/start", {
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ base: window.location.origin })
@@ -4008,7 +4103,7 @@ app.registerExtension({
                         if (!confirm("退出 Pixiv 授权？退出后收藏不再同步到 Pixiv 云端，本地收藏保留。")) return;
                         pixivOAuthLogoutBtn.disabled = true;
                         try {
-                            await fetch("/danbooru_gallery/pixiv/oauth/logout", { method: "POST" });
+                            await maFetch("/malora_gallery/pixiv/oauth/logout", { method: "POST" });
                             await refreshPixivCloudStatus();
                             showToast("已退出 Pixiv 授权（本地收藏保留）", "success");
                         } catch (e) {
@@ -4022,7 +4117,7 @@ app.registerExtension({
                         pixivVisibilityDirty = true;
                         pixivVisibilitySelect.disabled = true;
                         try {
-                            const r = await fetch("/danbooru_gallery/pixiv/cloud_config", {
+                            const r = await maFetch("/malora_gallery/pixiv/cloud_config", {
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ private: isPrivate })
@@ -4046,7 +4141,7 @@ app.registerExtension({
                         pixivOAuthFallbackBtn.disabled = true;
                         setPixivCloudStatus("状态：正在用回调地址换取 Pixiv 令牌...", "rgba(255,255,255,0.6)");
                         try {
-                            const r = await fetch("/danbooru_gallery/pixiv/oauth/exchange", {
+                            const r = await maFetch("/malora_gallery/pixiv/oauth/exchange", {
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ url: raw })
@@ -4073,7 +4168,7 @@ app.registerExtension({
                         pixivCloudSyncBtn.disabled = true;
                         setPixivCloudStatus("状态：正在同步 Pixiv 云收藏与本地收藏...", "rgba(255,255,255,0.6)");
                         try {
-                            const r = await fetch("/danbooru_gallery/pixiv/sync_favorites", { method: "POST" });
+                            const r = await maFetch("/malora_gallery/pixiv/sync_favorites", { method: "POST" });
                             const d = await r.json().catch(() => null);
                             if (!r.ok || !d || !d.success) {
                                 const msg = (d && d.error) || ("HTTP " + r.status);
@@ -4083,7 +4178,7 @@ app.registerExtension({
                                 const summary = `云端 ${d.cloud_count} 张，拉取到本地 ${d.pulled} 张，补传云端 ${d.pushed} 张` + (d.failed ? `，失败 ${d.failed} 张` : "");
                                 setPixivCloudStatus("状态：" + summary + (d.error ? "（" + d.error + "）" : ""), d.failed ? "#ffb84d" : "#6fdc8c");
                                 showToast("Pixiv 云端收藏同步完成：" + summary, d.failed ? "warning" : "success");
-                                try { window.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
+                                try { maSpace.SGFeed?.invalidateFavoritesVersion?.(); } catch (e) { /* 忽略 */ }
                                 try { await loadFavorites("pixiv"); } catch (e) { /* 忽略 */ }
                                 try {
                                     if (uiSettings.source_site === "pixiv" && pixivFavoritesMode) fetchAndRender(true);
@@ -4236,13 +4331,14 @@ app.registerExtension({
                             let authSuccess = true;
                             if (
                                 newUsername !== userAuth.username ||
-                                newApiKey !== userAuth.api_key ||
+                                Boolean(newApiKey) ||
                                 newGelbooruUserId !== userAuth.gelbooru_user_id ||
-                                newGelbooruApiKey !== userAuth.gelbooru_api_key
+                                Boolean(newGelbooruApiKey) || clearD.checked || clearG.checked
                             ) {
-                                const authResult = await saveUserAuth(newUsername, newApiKey, newGelbooruUserId, newGelbooruApiKey);
+                                const authResult = await saveUserAuth(newUsername, newApiKey, newGelbooruUserId, newGelbooruApiKey, clearD.checked, clearG.checked);
                                 authSuccess = authResult.success;
                                 if (authSuccess) {
+                                    apiKeyInput.value = ""; gelbooruApiKeyInput.value = "";
                                     await loadFavorites(); // 登录成功后重新加载收藏夹
                                 } else {
                                     showToast(authResult.error || "保存认证信息失败", 'error');
@@ -4482,7 +4578,7 @@ app.registerExtension({
                     blacklistTextarea.focus();
 
                     // Add event listeners after all elements are defined
-                    dialog.querySelectorAll('.danbooru-language-select-button').forEach(button => {
+                    dialog.querySelectorAll('.lywma-danbooru-language-select-button').forEach(button => {
                         button.onclick = async () => {
                             const lang = button.dataset.lang;
                             if (globalMultiLanguageManager.getLanguage() === lang) return;
@@ -4516,7 +4612,7 @@ app.registerExtension({
                 };
 
                 // 创建设置按钮
-                const settingsButton = $el("button.danbooru-settings-button.sg-btn.sg-btn--icon", {
+                const settingsButton = $el("button.lywma-danbooru-settings-button.sg-btn.sg-btn--icon", {
                     innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon">
                         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
                         <circle cx="12" cy="12" r="3"></circle>
@@ -4528,7 +4624,7 @@ app.registerExtension({
                 });
 
                 // 创建筛选按钮
-                const filterButton = $el("button.danbooru-filter-button.sg-btn.sg-btn--icon", {
+                const filterButton = $el("button.lywma-danbooru-filter-button.sg-btn.sg-btn--icon", {
                     innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon">
                         <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
                     </svg>`,
@@ -4538,7 +4634,7 @@ app.registerExtension({
                     }
                 });
 
-                const nsfwBlurButton = $el("button.danbooru-nsfw-blur-button.sg-btn.sg-btn--icon", {
+                const nsfwBlurButton = $el("button.lywma-danbooru-nsfw-blur-button.sg-btn.sg-btn--icon", {
                     innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon">
                         <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
                         <circle cx="12" cy="12" r="3"></circle>
@@ -4549,7 +4645,7 @@ app.registerExtension({
                 nsfwBlurEyeButton = nsfwBlurButton;
                 applyNsfwBlurState();
 
-                const refreshButton = $el("button.danbooru-refresh-button.sg-btn.sg-btn--icon", {
+                const refreshButton = $el("button.lywma-danbooru-refresh-button.sg-btn.sg-btn--icon", {
                     title: t('refreshTooltip')
                 });
                 refreshButton.innerHTML = `
@@ -4599,13 +4695,13 @@ app.registerExtension({
                 };
 
 
-                const imageGrid = $el("div.danbooru-image-grid");
+                const imageGrid = $el("div.lywma-danbooru-image-grid");
                 /* 与 C 站共用的统一网格：等缝隙 + 随容器拉伸 */
                 bindGrid(imageGrid);
 
                 // 创建筛选对话框
                 const showFilterDialog = () => {
-                    const dialog = $el("div.danbooru-settings-dialog", {
+                    const dialog = $el("div.lywma-danbooru-settings-dialog", {
                         style: {
                             position: "absolute",
                             top: "0",
@@ -4621,7 +4717,7 @@ app.registerExtension({
                         onclick: (e) => { if (e.target === dialog) dialog.remove(); }
                     });
 
-                    const content = $el("div.danbooru-settings-dialog-content", {
+                    const content = $el("div.lywma-danbooru-settings-dialog-content", {
                         style: {
                             width: "420px",
                             padding: "20px",
@@ -4656,8 +4752,8 @@ app.registerExtension({
                     const createRadio = (name, value, label, checked) => {
                         const radioId = `filter-type-${value}`;
                         const radio = $el("input", { type: "radio", name, value, id: radioId, checked, style: { display: 'none' } });
-                        const indicator = $el("span.danbooru-radio-indicator");
-                        const radioLabel = $el("label.danbooru-radio-label", {
+                        const indicator = $el("span.lywma-danbooru-radio-indicator");
+                        const radioLabel = $el("label.lywma-danbooru-radio-label", {
                             htmlFor: radioId,
                             className: checked ? 'checked' : ''
                         }, [
@@ -4667,7 +4763,7 @@ app.registerExtension({
 
                         // Set initial styles for checked state
                         // The container now IS the label, which contains the hidden radio button.
-                        const container = $el("div.danbooru-radio-button-wrapper", {}, [radio, radioLabel]);
+                        const container = $el("div.lywma-danbooru-radio-button-wrapper", {}, [radio, radioLabel]);
 
                         return container;
                     };
@@ -4676,7 +4772,7 @@ app.registerExtension({
                     const pageRadio = createRadio("filter-type", "page", t('filterByPage'), filterType === 'page');
 
                     const radioGroup = $el("div", {
-                        className: "danbooru-radio-group",
+                        className: "lywma-danbooru-radio-group",
                         style: {
                             display: "flex",
                             justifyContent: "center",
@@ -4688,9 +4784,9 @@ app.registerExtension({
 
 
                     // 时间范围筛选
-                    const timeSection = $el("div.danbooru-settings-section");
+                    const timeSection = $el("div.lywma-danbooru-settings-section");
                     const createInputRow = (label, input) => {
-                        const row = $el("div.danbooru-input-row", {}, [
+                        const row = $el("div.lywma-danbooru-input-row", {}, [
                             $el("label", { textContent: label, style: { color: "#ccc", fontSize: "0.9em", userSelect: "none" } }),
                             input
                         ]);
@@ -4716,7 +4812,7 @@ app.registerExtension({
                     );
 
                     // 起始页码筛选
-                    const pageSection = $el("div.danbooru-settings-section");
+                    const pageSection = $el("div.lywma-danbooru-settings-section");
                     const startPageInput = $el("input", { type: "number", id: "startPage", min: "1", placeholder: "1", value: filterState.startPage || '' });
                     pageSection.append(
                         createInputRow(t('startPage'), startPageInput)
@@ -4743,7 +4839,7 @@ app.registerExtension({
                             radioGroup.querySelectorAll('input[type="radio"]').forEach(radio => {
                                 const label = radioGroup.querySelector(`label[for="${radio.id}"]`);
                                 if (label) {
-                                    const indicator = label.querySelector('.danbooru-radio-indicator');
+                                    const indicator = label.querySelector('.lywma-danbooru-radio-indicator');
 
                                     if (radio.checked) {
                                         label.classList.add('checked');
@@ -4781,12 +4877,12 @@ app.registerExtension({
                     // 按钮
                     const footer = $el("div", { style: { display: "flex", justifyContent: "flex-end", gap: "12px", paddingTop: "15px", borderTop: "1px solid var(--input-border-color)" } });
 
-                    const cancelButton = $el("button.danbooru-dialog-button--secondary", {
+                    const cancelButton = $el("button.lywma-danbooru-dialog-button--secondary", {
                         textContent: t('cancel'),
                         onclick: () => dialog.remove()
                     });
 
-                    const resetButton = $el("button.danbooru-dialog-button--secondary", {
+                    const resetButton = $el("button.lywma-danbooru-dialog-button--secondary", {
                         textContent: t('reset'),
                         onclick: () => {
                             filterState = { startTime: null, endTime: null, startPage: null };
@@ -4797,7 +4893,7 @@ app.registerExtension({
                             fetchAndRender(true);
                         }
                     });
-                    const applyButton = $el("button.danbooru-dialog-button--primary", {
+                    const applyButton = $el("button.lywma-danbooru-dialog-button--primary", {
                         textContent: t('apply'),
                         onclick: () => {
                             const selectedType = radioGroup.querySelector('input[name="filter-type"]:checked').value;
@@ -4855,7 +4951,7 @@ app.registerExtension({
                 // 提示词过滤功能
                 let currentFilterTags = [];
                 let filterEnabled = true; // 默认开启过滤功能
-                // 默认值就直接取 localStorage 的记忆态：工具栏第一帧画出来就是
+                // 默认值就直接取 maStore 的记忆态：工具栏第一帧画出来就是
                 // 上次的源和"全部内容"状态，不会先闪 Danbooru/隐藏再跳过去。
                 const rememberedSourceSite = (() => {
                     const v = loadFromLocalStorage('sourceSite', null);
@@ -4877,7 +4973,7 @@ app.registerExtension({
 
                 const loadUiSettings = async () => {
                     try {
-                        const response = await fetch('/danbooru_gallery/ui_settings');
+                        const response = await maFetch('/malora_gallery/ui_settings');
                         const data = await response.json();
                         if (data.success) {
                             uiSettings = {
@@ -4998,7 +5094,7 @@ app.registerExtension({
 
                 const saveUiSettings = async (settings) => {
                     try {
-                        const response = await fetch('/danbooru_gallery/ui_settings', {
+                        const response = await maFetch('/malora_gallery/ui_settings', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(settings)
@@ -5013,7 +5109,7 @@ app.registerExtension({
 
                 const loadBlacklist = async () => {
                     try {
-                        const response = await fetch('/danbooru_gallery/blacklist');
+                        const response = await maFetch('/malora_gallery/blacklist');
                         const data = await response.json();
                         currentBlacklist = data.blacklist || [];
                     } catch (e) {
@@ -5024,7 +5120,7 @@ app.registerExtension({
 
                 const saveBlacklist = async (blacklistItems) => {
                     try {
-                        const response = await fetch('/danbooru_gallery/blacklist', {
+                        const response = await maFetch('/malora_gallery/blacklist', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -5041,7 +5137,7 @@ app.registerExtension({
 
                 const loadFilterTags = async () => {
                     try {
-                        const response = await fetch('/danbooru_gallery/filter_tags');
+                        const response = await maFetch('/malora_gallery/filter_tags');
                         const data = await response.json();
                         currentFilterTags = data.filter_tags || [];
                         filterEnabled = data.filter_enabled !== undefined ? data.filter_enabled : true;
@@ -5054,7 +5150,7 @@ app.registerExtension({
 
                 const saveFilterTags = async (filterTags, enabled) => {
                     try {
-                        const response = await fetch('/danbooru_gallery/filter_tags', {
+                        const response = await maFetch('/malora_gallery/filter_tags', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -5148,7 +5244,7 @@ app.registerExtension({
                         if (source === "gelbooru") {
                             params.set("force_public_detail", "1");
                         }
-                        const response = await fetch(`/danbooru_gallery/posts?${params}`);
+                        const response = await maFetch(`/malora_gallery/posts?${params}`);
                         const contentType = response.headers.get("content-type") || "unknown";
                         let data;
                         try {
@@ -5374,7 +5470,7 @@ app.registerExtension({
                     };
                 };
 
-                const proxiedMediaUrl = (url) => `/danbooru_gallery/image_proxy?url=${encodeURIComponent(url)}`;
+                const proxiedMediaUrl = (url) => `/malora_gallery/image_proxy?url=${encodeURIComponent(url)}`;
                 /* C站 CDN 的显示地址通常带 /width=xxx/ 缩放段：下载原图时统一改成 /original=true/ */
                 const civitaiOriginalUrl = (url) => {
                     const s = String(url || "").trim();
@@ -5509,7 +5605,7 @@ app.registerExtension({
                 let currentTags = ""; // 追踪当前搜索条件，用于决定是否重置游标（搜索条件变化时清空 lastPostId）
 
                 /* ===== Civitai 站源适配 =====
-                   C站作为第三个站源接入本画廊：调用 C站后端已有的 /super_civitai_gallery/images
+                   C站作为第三个站源接入本画廊：调用 C站后端已有的 /malora_civitai/images
                    接口（带系统代理、NSFW 三档、游标分页），把返回的 item 归一成本画廊统一的 post
                    结构，之后完全复用 D站的去重/过滤/渲染/分页/输出链路。原始 item 挂到 _civItem，
                    供「C站专属按钮」与节点输出使用。 */
@@ -5802,8 +5898,8 @@ app.registerExtension({
                 let civCursorStack = [];          // 游标栈：前进 push，上一页 pop
                 let civNextCursor = null;         // 下一页游标
                 let civTotalPagesHint = 0;        // 收藏视图的数字总页数（普通视图为 0）
-                let civFavoritesMode = false;     // C站「收藏夹」视图开关（对应 /super_civitai_gallery/get_favorites_images）
-                let pixivFavoritesMode = false;   // P站「收藏夹」视图开关（对应 /danbooru_gallery/pixiv/get_favorites_images）
+                let civFavoritesMode = false;     // C站「收藏夹」视图开关（对应 /malora_civitai/get_favorites_images）
+                let pixivFavoritesMode = false;   // P站「收藏夹」视图开关（对应 /malora_gallery/pixiv/get_favorites_images）
 
                 const normalizeCivitaiItem = (item, idx) => {
                     if (!item || (item.type !== "image" && item.type !== "video")) return null;
@@ -5862,7 +5958,7 @@ app.registerExtension({
                     const civPeriod = (typeof civPeriodSel !== "undefined" && civPeriodSel.value) || "AllTime";
                     const civBase = (typeof civBaseSel !== "undefined" && civBaseSel.value) || "";
                     const civTagId = (typeof civTagSel !== "undefined" && civTagSel.value) || "";
-                    // C站文本搜索：走 Civitai 网站同款语义搜索（后端 /super_civitai_gallery/images?search=...：
+                    // C站文本搜索：走 Civitai 网站同款语义搜索（后端 /malora_civitai/images?search=...：
                     // tRPC semanticImageSearch.search + 按 imageId 补水 prompt），不是本地过滤。
                     // 收藏视图（本地收藏列表）不支持服务端搜索，仍用下面的提示词本地筛选兜底。
                     const civSearchRaw = (typeof civSearchInput !== "undefined" && civSearchInput.value.trim()) || "";
@@ -5922,10 +6018,10 @@ app.registerExtension({
                         return p;
                     };
                     const buildUrl = (p) => favMode
-                        ? `/super_civitai_gallery/get_favorites_images?${p}`
-                        : `/super_civitai_gallery/images?${p}`;
+                        ? `/malora_civitai/get_favorites_images?${p}`
+                        : `/malora_civitai/images?${p}`;
                     const fetchOnce = async (cur) => {
-                        const resp = await fetch(buildUrl(buildParams(cur)), { signal });
+                        const resp = await maFetch(buildUrl(buildParams(cur)), { signal });
                         const text = await resp.text();
                         // 被新请求 abort 时必须抛出，交给外层 catch 的 AbortError 分支丢弃本次结果，
                         // 绝不能吞成 {} 继续渲染空列表（快速连改筛选会触发这个竞态）。
@@ -5976,13 +6072,13 @@ app.registerExtension({
                 };
 
                 /* ===== P站（Pixiv AI 作品聚合，数据源 aitag.win）取数 / 详情 / 提示词 ===== */
-                const PIXIV_API = "/danbooru_gallery/pixiv";
+                const PIXIV_API = "/malora_gallery/pixiv";
                 /* P站列表 URL 的缓存版本号：后端列表策略变化（如接入 show_r18 分级过滤）时 +1，
                    让浏览器 IndexedDB 里按 URL 缓存的旧列表响应失效重拉（后端忽略这个参数）。 */
                 const PIXIV_LIST_CACHE_VER = "2";
                 const PIXIV_ASSET_BASE_DEFAULT = "https://ai-img.10118899.xyz/";
                 const pixivAssetBase = () => {
-                    const b = (typeof window !== "undefined" && window.__pixivAssetBase) ? String(window.__pixivAssetBase) : "";
+                    const b = (typeof window !== "undefined" && maSpace.__pixivAssetBase) ? String(maSpace.__pixivAssetBase) : "";
                     return (b || PIXIV_ASSET_BASE_DEFAULT).replace(/\/?$/, "/");
                 };
                 /* P站缩略图缓存 key 与 CDN host 解耦：把 asset URL 归一成 pixiv-cdn://相对路径。
@@ -6162,7 +6258,7 @@ app.registerExtension({
                         try {
                             // 分级参数已经包含在 URL 和后端缓存 key 里，不能再因为 rating 非空就 no-store，
                             // 否则每次刷新都会跳过共享列表缓存层（内存 + IndexedDB）直打上游
-                            resp = await fetch(url, { signal, headers, cache: (favMode || needFresh) ? "no-store" : "default" });
+                            resp = await maFetch(url, { signal, headers, cache: (favMode || needFresh) ? "no-store" : "default" });
                         } catch (e) {
                             if (e?.name === "AbortError" || (signal && signal.aborted)) throw e;
                             const err = new Error("无法连接 P站 后端接口");
@@ -6171,7 +6267,7 @@ app.registerExtension({
                                 error_info: {
                                     title: "P站请求失败",
                                     summary: err.message,
-                                    causes: ["ComfyUI 后端未启动或 /danbooru_gallery/pixiv/* 接口未注册。", "网络 / 代理异常。"],
+                                    causes: ["ComfyUI 后端未启动或 /malora_gallery/pixiv/* 接口未注册。", "网络 / 代理异常。"],
                                     suggestions: ["确认 ComfyUI 正在运行后点刷新重试。", "查看 ComfyUI 控制台日志确认插件加载成功。"],
                                     details: { raw_exception: String(e) },
                                 },
@@ -6245,13 +6341,13 @@ app.registerExtension({
                     }
                     return { posts: [], totalPages: 0, end: true, page: curPage, nextPage: curPage + 1 };
                 };
-                /* P站详情 / 提示词：/danbooru_gallery/pixiv/work/{id}（后端带 30 分钟缓存） */
+                /* P站详情 / 提示词：/malora_gallery/pixiv/work/{id}（后端带 30 分钟缓存） */
                 const _pixivDetailCache = new Map();
                 const fetchPixivDetail = async (postOrId) => {
                     const wid = String((postOrId && (postOrId.pixiv_id || postOrId.id)) || postOrId || "").replace(/^px_/, "");
                     if (!wid) throw new Error("缺少作品 ID");
                     if (_pixivDetailCache.has(wid)) return _pixivDetailCache.get(wid);
-                    const resp = await fetch(`${PIXIV_API}/work/${encodeURIComponent(wid)}`);
+                    const resp = await maFetch(`${PIXIV_API}/work/${encodeURIComponent(wid)}`);
                     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                     const d = await resp.json();
                     if (!d || d.error) throw new Error((d && d.error) || "详情为空");
@@ -6497,16 +6593,54 @@ app.registerExtension({
                     showRefreshLoading();
                     updatePaginationControls();
 
-                    const loadingIndicator = imageGrid.querySelector('.danbooru-loading');
+                    const loadingIndicator = imageGrid.querySelector('.lywma-danbooru-loading');
                     if (!loadingIndicator) {
-                        imageGrid.insertAdjacentHTML('beforeend', statusHTML('loading', t('loading'), 'danbooru-status danbooru-loading'));
+                        imageGrid.insertAdjacentHTML('beforeend', statusHTML('loading', t('loading'), 'lywma-danbooru-status lywma-danbooru-loading'));
+                    }
+
+                    /* 模式按钮（收藏夹/工作流/历史/作者）切换检测：
+                       - 进入模式前：记下普通视图的页码、滚动锚点、选中卡片（及它所在页）
+                       - 退出模式：按记录把网格拉回那一页，并在渲染完成后滚回选中的卡片
+                       - 普通模式下重新搜索/筛选/排序：清掉旧记录 */
+                    let modeReturnRestore = null;
+                    if (reset) {
+                        const nowSpecial = inSpecialGalleryMode();
+                        const prevSpecial = lastResetWasSpecial;
+                        if (prevSpecial === false && nowSpecial) {
+                            const anchor = captureBrowsePosition();
+                            const selWrap = imageGrid.querySelector('.lywma-danbooru-image-wrapper.selected');
+                            const selPostId = (lastSelectedCardLoc && lastSelectedCardLoc.postId)
+                                || (selWrap && selWrap.dataset ? selWrap.dataset.postId : "");
+                            const selPage = (lastSelectedCardLoc && lastSelectedCardLoc.page)
+                                || (selWrap && selWrap.dataset ? normalizePageNumber(selWrap.dataset.galleryPage, currentVisiblePage) : currentVisiblePage);
+                            normalReturnMemory = {
+                                source: currentSource(),
+                                page: normalizePageNumber(currentVisiblePage, 1),
+                                anchor,
+                                selectedPostId: selPostId ? String(selPostId) : "",
+                                selectedPage: normalizePageNumber(selPage, normalizePageNumber(currentVisiblePage, 1)),
+                            };
+                        } else if (prevSpecial === true && !nowSpecial) {
+                            if (normalReturnMemory && normalReturnMemory.source === currentSource()) {
+                                modeReturnRestore = normalReturnMemory;
+                            }
+                            normalReturnMemory = null;
+                        } else if (prevSpecial === false && !nowSpecial) {
+                            normalReturnMemory = null;
+                        }
+                        lastResetWasSpecial = nowSpecial;
                     }
 
                     if (reset) {
                         cancelGelbooruPrefetch();
                         resetFetchBackoff(); /* 手动刷新/换条件：立即解除熔断，允许重试 */
-                        const requestedStartPage = normalizePageNumber(startPageOverride,
-                            (uiSettings.source_site === "civitai" || uiSettings.source_site === "pixiv") ? 1 : normalizePageNumber(filterState.startPage, 1));
+                        /* 退出模式回来时优先回到之前选中卡片所在的页（底部页码记录的兜底） */
+                        const restorePage = modeReturnRestore
+                            ? normalizePageNumber(modeReturnRestore.selectedPage, normalizePageNumber(modeReturnRestore.page, 1))
+                            : null;
+                        const requestedStartPage = restorePage
+                            || normalizePageNumber(startPageOverride,
+                                (uiSettings.source_site === "civitai" || uiSettings.source_site === "pixiv") ? 1 : normalizePageNumber(filterState.startPage, 1));
                         currentPage = requestedStartPage;
                         currentVisiblePage = requestedStartPage;
                         pageWindowStart = requestedStartPage;
@@ -6530,13 +6664,13 @@ app.registerExtension({
                         consecutiveAllDuplicateBatches = 0;
                         logger.info(`[fetchAndRender] reset完成: posts清空, endOfResults=置false, seenPostIds清空`);
                         imageGrid.innerHTML = "";
-                        imageGrid.insertAdjacentHTML('beforeend', statusHTML('loading', t('loading'), 'danbooru-status danbooru-loading'));
+                        imageGrid.insertAdjacentHTML('beforeend', statusHTML('loading', t('loading'), 'lywma-danbooru-status lywma-danbooru-loading'));
                         imageGrid.scrollTop = 0;
                         updatePaginationControls();
                     }
 
                     /* ── 历史模式：像收藏夹一样作为画廊数据源，图直接进主网格 ──
-                       历史图来自后端 /danbooru_gallery/history（本节点跑工作流时真正加载过的图），
+                       历史图来自后端 /malora_gallery/history（本节点跑工作流时真正加载过的图），
                        转成 post 后走完全相同的 renderPost → createPostElement 链路，
                        复用卡片按钮、图片缓存、网格布局，不另起浮层。 */
                     if (historyMode) {
@@ -6545,12 +6679,12 @@ app.registerExtension({
                             // 历史图要显示“已收藏”红心，得先有收藏列表；平时它是后台异步拉的，
                             // 历史渲染时可能还没到，这里等一次再渲染（60s 内会用已有结果，不重复请求）。
                             if (histSource !== "civitai" && hasFavoriteAuth()) {
-                                const favAge = Date.now() - (window.__sgFavAt || 0);
+                                const favAge = Date.now() - (maSpace.__sgFavAt || 0);
                                 if (!userFavorites.length || favAge > 60000) {
                                     try {
                                         if (favAge > 60000) {
                                             await loadFavorites();
-                                            window.__sgFavAt = Date.now();
+                                            maSpace.__sgFavAt = Date.now();
                                         }
                                     } catch (e) { /* 忽略，没列表就显示未收藏 */ }
                                 }
@@ -6559,11 +6693,11 @@ app.registerExtension({
                             // 历史缓存张数跟设置走（各站独立，默认 100）
                             const histLimit = Math.min(Math.max(parseInt(uiSettings.cache_history_count, 10) || 100, 10), 5000);
                             const histUrl = histSource === "civitai"
-                                ? `/super_civitai_gallery/get_history?limit=${histLimit}`
+                                ? `/malora_civitai/get_history?limit=${histLimit}`
                                 : (histSource === "pixiv"
-                                    ? `/danbooru_gallery/history?source=pixiv&limit=${histLimit}`
-                                    : `/danbooru_gallery/history?limit=${histLimit}`);
-                            const resp = await fetch(histUrl, { signal: requestController.signal, cache: "no-store" });
+                                    ? `/malora_gallery/history?source=pixiv&limit=${histLimit}`
+                                    : `/malora_gallery/history?limit=${histLimit}`);
+                            const resp = await maFetch(histUrl, { signal: requestController.signal, cache: "no-store" });
                             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                             const j = await resp.json();
                             const entries = (j && j.items) || [];
@@ -6693,11 +6827,11 @@ app.registerExtension({
                             try { imageGrid.__sgSig = ""; layoutAbs(imageGrid, true); } catch (e) { /* 兜底 */ }
                             restoreSelectionMarks();
                             if (!histPosts.length) {
-                                imageGrid.innerHTML = statusHTML('empty', `还没有记录。跑一次工作流后，这里会列出这个节点加载过的图（最多 ${Math.min(Math.max(parseInt(uiSettings.cache_history_count, 10) || 100, 10), 5000)} 条）。`, 'danbooru-status');
+                                imageGrid.innerHTML = statusHTML('empty', `还没有记录。跑一次工作流后，这里会列出这个节点加载过的图（最多 ${Math.min(Math.max(parseInt(uiSettings.cache_history_count, 10) || 100, 10), 5000)} 条）。`, 'lywma-danbooru-status');
                             }
                         } catch (e) {
                             logger.warn(`[history] 读取失败: ${e?.message || e}`);
-                            imageGrid.innerHTML = statusHTML('empty', `历史读取失败：${e && e.message ? e.message : e}`, 'danbooru-status');
+                            imageGrid.innerHTML = statusHTML('empty', `历史读取失败：${e && e.message ? e.message : e}`, 'lywma-danbooru-status');
                         } finally {
                             isLoading = false;
                             endOfResults = true; // 历史不分页
@@ -6733,7 +6867,7 @@ app.registerExtension({
                         }
                         isLoading = false;
                         hideRefreshLoading();
-                        const indicator = imageGrid.querySelector('.danbooru-loading');
+                        const indicator = imageGrid.querySelector('.lywma-danbooru-loading');
                         if (indicator) indicator.remove();
                         updateCurrentPageIndicator();
                         return;
@@ -6837,7 +6971,7 @@ app.registerExtension({
                                 newPosts = [];
                             }
                         } else if (src === "pixiv") {
-                            /* P站：走 /danbooru_gallery/pixiv/works（最新 / 月榜 / 搜索 / 作者）或收藏列表。
+                            /* P站：走 /malora_gallery/pixiv/works（最新 / 月榜 / 搜索 / 作者）或收藏列表。
                                每页 60 条，按 page 数字翻页；reset 时带 X-SG-Fresh 让后端跳过 10 分钟列表缓存。
                                分级筛选（通用版「分级」改动）由后端按标签过滤，前端负责自动跳过被滤空的页。 */
                             const pixAuthor = (typeof activeAuthorTag === "function") ? activeAuthorTag() : "";
@@ -6870,7 +7004,7 @@ app.registerExtension({
                                 if (reset) endOfResults = true;
                             }
                         } else {
-                            const response = await fetch(`/danbooru_gallery/posts?${params}`, {
+                            const response = await maFetch(`/malora_gallery/posts?${params}`, {
                                 signal: requestController.signal,
                             });
                             responseStatus = response.status;
@@ -6940,7 +7074,7 @@ app.registerExtension({
                                 if (reset || posts.length === 0) {
                                     /* 首屏就拿不到图：只显示一行轻提示，不再把整块「排查面板」塞进界面 */
                                     const errTitle = formatGalleryError(errorPosts[0]).title || "加载失败";
-                                    imageGrid.innerHTML = statusHTML('empty', errTitle + "，请稍后刷新重试", 'danbooru-status');
+                                    imageGrid.innerHTML = statusHTML('empty', errTitle + "，请稍后刷新重试", 'lywma-danbooru-status');
                                     endOfResults = true;
                                     return;
                                 }
@@ -6958,7 +7092,7 @@ app.registerExtension({
                             endOfResults = true;
                             logger.info(`[fetchAndRender] → endOfResults=置true (newPosts=0 errorPosts=0)`);
                             if (reset) {
-                                imageGrid.innerHTML = statusHTML('empty', t('noResults'), 'danbooru-status');
+                                imageGrid.innerHTML = statusHTML('empty', t('noResults'), 'lywma-danbooru-status');
                             } else {
                                 // 非首次：不销毁已加载内容，只轻提示"到底了"。
                                 // 这里不是请求失败，别再套错误卡（错误卡会显示成红色
@@ -6972,7 +7106,7 @@ app.registerExtension({
 
                         if (filteredPosts.length === 0 && freshRaw.length === 0 && reset && errorPosts.length === 0) {
                             logger.info(`[fetchAndRender] reset无结果, 显示noResults`);
-                            imageGrid.innerHTML = statusHTML('empty', t('noResults'), 'danbooru-status');
+                            imageGrid.innerHTML = statusHTML('empty', t('noResults'), 'lywma-danbooru-status');
                             return;
                         }
 
@@ -7004,13 +7138,19 @@ app.registerExtension({
                                         added = true;
                                     }
                                 }
-                                if (added) window.__sgUserFavoritesDirty = true;
+                                if (added) maSpace.__sgUserFavoritesDirty = true;
                             }
                         } catch (e) { /* 忽略 */ }
 
                         posts.push(...filteredPosts);
                         filteredPosts.forEach(post => renderPost(post, requestPage));
                         restoreSelectionMarks();
+                        if (modeReturnRestore) {
+                            /* 退出模式按钮回到普通视图：滚回进入前选中的卡片 / 浏览位置 */
+                            const mem = modeReturnRestore;
+                            modeReturnRestore = null;
+                            applyModeReturnRestore(mem);
+                        }
                         logger.info(`[fetchAndRender] 渲染${filteredPosts.length}张, 总posts=${posts.length}`);
 
                         // 渲染后回收最老端，维持滑动窗口(浏览多少回收多少)
@@ -7079,7 +7219,7 @@ app.registerExtension({
                         if (activePostsController === requestController) activePostsController = null;
                         logger.info(`[fetchAndRender] finally: isLoading=置false endOfResults=${endOfResults} parseFailed=${parseFailed}`);
                         hideRefreshLoading();
-                        const indicator = imageGrid.querySelector('.danbooru-loading');
+                        const indicator = imageGrid.querySelector('.lywma-danbooru-loading');
                         if (indicator) indicator.remove();
                         updateCurrentPageIndicator();
                         // 每次加载完成后检查是否需要补充更多（maybeLoadMore）
@@ -7145,8 +7285,8 @@ app.registerExtension({
                         if (isLoading) { armEmptyWatchdog(); return; }
                         if (Date.now() < fetchBackoffUntil) { armEmptyWatchdog(); return; } /* 熔断/退避冷却中，别抢跑 */
                         if (posts.length > 0) return;
-                        if (imageGrid.querySelector(".danbooru-image-wrapper")) return;
-                        if (imageGrid.querySelector(".danbooru-error-cell")) return;
+                        if (imageGrid.querySelector(".lywma-danbooru-image-wrapper")) return;
+                        if (imageGrid.querySelector(".lywma-danbooru-error-cell")) return;
                         /* 节点已从画布摘除（切工作流时旧实例可能还挂着 watchdog）就别再救了，
                            否则旧节点的重试会和新节点的首屏加载叠加，加剧刷新按钮闪烁。 */
                         if (!imageGrid.isConnected) return;
@@ -7199,7 +7339,7 @@ app.registerExtension({
                     // 多个画廊节点同时存在时，只让当前在视口内的节点检查补货；隐藏/拖出屏幕的节点不白跑
                     if (document.hidden || !imageGrid.isConnected) return;
                     // 正在拖动画布/滚轮缩放时不做补货检查与渲染，避免和每帧平移抢主线程
-                    if (performance.now() < (window.__sgCanvasBusyUntil || 0)) return;
+                    if (performance.now() < (maSpace.__sgCanvasBusyUntil || 0)) return;
                     const gridRect = imageGrid.getBoundingClientRect();
                     if (gridRect.width === 0 || gridRect.height === 0) return;
                     if (gridRect.bottom < -200 || gridRect.top > window.innerHeight + 200
@@ -7318,12 +7458,12 @@ app.registerExtension({
                     markActive();
                     // 在打开编辑面板时，检查当前图像是否被选中
                     // 强制将当前编辑的图像设置为选中状态，并更新 selectionWidget
-                    const currentSelectedElement = imageGrid.querySelector('.danbooru-image-wrapper.selected');
+                    const currentSelectedElement = imageGrid.querySelector('.lywma-danbooru-image-wrapper.selected');
                     if (currentSelectedElement && currentSelectedElement.dataset.postId && currentSelectedElement.dataset.postId != post.id) { // 检查 dataset.postId 是否存在
                         currentSelectedElement.classList.remove('selected');
 
                     }
-                    const targetWrapper = imageGrid.querySelector(`.danbooru-image-wrapper[data-post-id="${post.id}"]`);
+                    const targetWrapper = imageGrid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${post.id}"]`);
                     if (targetWrapper) {
                         targetWrapper.classList.add('selected');
                         // 触发一次点击事件来更新 selectionWidget
@@ -7343,7 +7483,7 @@ app.registerExtension({
                     const editablePost = temporaryTagEdits[post.id];
 
                     // Panel container
-                    const panel = $el("div.danbooru-edit-panel", {
+                    const panel = $el("div.lywma-danbooru-edit-panel", {
                         style: {
                             position: "fixed", top: "0", left: "0", width: "100%", height: "100%",
                             backgroundColor: "rgba(0, 0, 0, 0.7)", zIndex: "10001",
@@ -7352,7 +7492,7 @@ app.registerExtension({
                     });
 
                     // Panel content
-                    const content = $el("div.danbooru-edit-panel-content", {
+                    const content = $el("div.lywma-danbooru-edit-panel-content", {
                         style: {
                             backgroundColor: "var(--comfy-menu-bg)", border: "1px solid var(--input-border-color)",
                             borderRadius: "12px", padding: "20px", width: "700px", maxWidth: "90vw",
@@ -7364,14 +7504,14 @@ app.registerExtension({
                     // Title
                     const titleBar = $el("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "15px" } }, [
                         $el("h2", { textContent: t('editPanelTitle'), style: { margin: "0", color: "var(--comfy-input-text)", fontSize: "1.3em" } }),
-                        $el("button.danbooru-edit-panel-close-button", {
+                        $el("button.lywma-danbooru-edit-panel-close-button", {
                             innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
                             title: t('close'),
                             onclick: () => closePanel(isPostCurrentlySelected) // 将捕获到的选中状态传递给 closePanel
                         })
                     ]);
 
-                    const tagsContainer = $el("div.danbooru-edit-tags-container", { style: { overflowY: "auto", flex: "1", paddingRight: "10px" } });
+                    const tagsContainer = $el("div.lywma-danbooru-edit-tags-container", { style: { overflowY: "auto", flex: "1", paddingRight: "10px" } });
 
                     const closePanel = async (wasSelectedOnOpen) => { // 接收打开面板时的选中状态
                         panel.remove();
@@ -7414,7 +7554,7 @@ app.registerExtension({
                         }
 
                         // 重新渲染该post
-                        const oldPostElement = imageGrid.querySelector(`.danbooru-image-wrapper[data-post-id="${post.id}"]`);
+                        const oldPostElement = imageGrid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${post.id}"]`);
 
                         const postIndex = posts.findIndex(p => p.id == post.id);
                         const newPostElement = createPostElement(posts[postIndex], oldPostElement?.dataset.galleryPage); // 使用 posts 数组中的最新数据
@@ -7446,9 +7586,10 @@ app.registerExtension({
 
                             }
                             updateSelectionData();
-                        } else { // 如果打开面板时未选中，则清除所有选中的图像和提示词
+                        } else if (uiSettings.multi_select_enabled) { // 如果打开面板时未选中，则清除所有选中的图像和提示词
+                            // 单选模式保留原来选中的卡片，不清空（单选始终要有一张选中）
 
-                            imageGrid.querySelectorAll('.danbooru-image-wrapper.selected').forEach(w => {
+                            imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected').forEach(w => {
 
                                 w.classList.remove('selected');
                             });
@@ -7464,7 +7605,7 @@ app.registerExtension({
 
                         // 重新计算 isTrulyEdited 状态并更新指示器 (这里调用 updateEditedStatus 会基于新的逻辑进行判断)
                         // 注意：这里不再需要手动删除 temporaryTagEdits，因为 updateEditedStatus 会在判断为未编辑时将其设置为 undefined
-                        let indicator = newPostElement ? newPostElement.querySelector('.danbooru-edited-indicator') : null;
+                        let indicator = newPostElement ? newPostElement.querySelector('.lywma-danbooru-edited-indicator') : null;
                         if (newPostElement) {
                             // 确保 newPostElement 已经添加到 DOM 中，updateEditedStatus 才能找到 indicator
                             // 或者直接传递 isTrulyEdited 状态
@@ -7504,7 +7645,7 @@ app.registerExtension({
                         },
                         onclick: async () => {
                             // Collect selected categories from checkboxes
-                            const selectedCategoriesCheckboxes = panel.querySelectorAll('.danbooru-edit-category-checkbox:checked');
+                            const selectedCategoriesCheckboxes = panel.querySelectorAll('.lywma-danbooru-edit-category-checkbox:checked');
                             const selectedCategoriesToCopy = Array.from(selectedCategoriesCheckboxes).map(cb => cb.name);
 
                             const postToCopy = temporaryTagEdits[post.id] || post;
@@ -7526,7 +7667,7 @@ app.registerExtension({
                     editPanelFooter.appendChild(copyTagsButton);
 
                     // "Reset Tags" button (moved and restyled)
-                    const resetTagsButton = $el("button.danbooru-reset-tags-button", {
+                    const resetTagsButton = $el("button.lywma-danbooru-reset-tags-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg> ${t('resetTags')}`,
                         title: t('resetTags'),
                         onclick: async () => {
@@ -7547,7 +7688,7 @@ app.registerExtension({
                                 renderTagsInPanel(tagsContainer, originalPostData, panel);
 
                                 // 5. Update "edited" indicator on the main grid item
-                                const wrapperElement = imageGrid.querySelector(`.danbooru-image-wrapper[data-post-id="${post.id}"]`);
+                                const wrapperElement = imageGrid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${post.id}"]`);
                                 if (wrapperElement) {
                                     updateEditedStatus(wrapperElement, originalPostData.id);
                                 }
@@ -7596,18 +7737,18 @@ app.registerExtension({
                         const displayText = translation ? `${tag} [${translation}]` : tag;
                         const span = $el("span", {
                             textContent: displayText,
-                            className: `danbooru-tooltip-tag danbooru-clickable-tag tag-category-${category}`,
+                            className: `lywma-danbooru-tooltip-tag lywma-danbooru-clickable-tag tag-category-${category}`,
                         });
 
                         const removeExistingMenus = () => {
-                            document.querySelectorAll('.danbooru-tag-context-menu').forEach(menu => menu.remove());
+                            document.querySelectorAll('.lywma-danbooru-tag-context-menu').forEach(menu => menu.remove());
                         };
 
                         span.addEventListener('click', (e) => {
                             e.stopPropagation();
                             removeExistingMenus();
 
-                            const menu = $el("div.danbooru-tag-context-menu", {
+                            const menu = $el("div.lywma-danbooru-tag-context-menu", {
                                 style: {
                                     position: 'absolute',
                                     zIndex: '10002',
@@ -7619,7 +7760,7 @@ app.registerExtension({
                                 }
                             });
 
-                            const searchOption = $el("div.danbooru-context-menu-item", {
+                            const searchOption = $el("div.lywma-danbooru-context-menu-item", {
                                 textContent: '🔍 ' + t('search'),
                                 onclick: () => {
                                     const currentVal = searchInput.value.trim();
@@ -7639,7 +7780,7 @@ app.registerExtension({
                                 }
                             });
 
-                            const deleteOption = $el("div.danbooru-context-menu-item", {
+                            const deleteOption = $el("div.lywma-danbooru-context-menu-item", {
                                 textContent: '🗑️ ' + t('delete'),
                                 onclick: () => {
                                     const tagStringKey = `tag_string_${category}`;
@@ -7692,7 +7833,7 @@ app.registerExtension({
                     let translations = {};
                     if (globalMultiLanguageManager.getLanguage() === 'zh' && allTags.length > 0) {
                         try {
-                            const response = await fetch('/danbooru_gallery/translate_tags_batch', {
+                            const response = await maFetch('/malora_gallery/translate_tags_batch', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ tags: allTags })
@@ -7704,17 +7845,17 @@ app.registerExtension({
 
                     const hasDetails = Boolean(postData.created_at || (postData.image_width && postData.image_height));
                     if (hasDetails) {
-                        const detailsSection = $el("div.danbooru-edit-panel-section.danbooru-edit-details-section");
-                        detailsSection.appendChild($el("div.danbooru-tooltip-category-header", { textContent: t('details') }));
+                        const detailsSection = $el("div.lywma-danbooru-edit-panel-section.lywma-danbooru-edit-details-section");
+                        detailsSection.appendChild($el("div.lywma-danbooru-tooltip-category-header", { textContent: t('details') }));
                         if (postData.created_at) {
                             const date = new Date(postData.created_at);
                             const formattedDate = Number.isNaN(date.getTime())
                                 ? String(postData.created_at)
                                 : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-                            detailsSection.appendChild($el("div", { textContent: `${t('uploaded')}: ${formattedDate}`, className: "danbooru-tooltip-upload-date" }));
+                            detailsSection.appendChild($el("div", { textContent: `${t('uploaded')}: ${formattedDate}`, className: "lywma-danbooru-tooltip-upload-date" }));
                         }
                         if (postData.image_width && postData.image_height) {
-                            detailsSection.appendChild($el("div", { textContent: `${t('resolution')}: ${postData.image_width}×${postData.image_height}`, className: "danbooru-tooltip-upload-date" }));
+                            detailsSection.appendChild($el("div", { textContent: `${t('resolution')}: ${postData.image_width}×${postData.image_height}`, className: "lywma-danbooru-tooltip-upload-date" }));
                         }
                         tagsContainer.appendChild(detailsSection);
                     }
@@ -7722,7 +7863,7 @@ app.registerExtension({
                     categoryOrder.forEach(categoryName => {
                         const tags = categorizedTags[categoryName];
                         if (tags.length > 0) {
-                            const section = $el("div.danbooru-edit-panel-section"); // Changed class name for clarity
+                            const section = $el("div.lywma-danbooru-edit-panel-section"); // Changed class name for clarity
 
                             // Add a checkbox for each category in the edit panel
                             const categoryCheckboxId = `edit-panel-category-${categoryName}`;
@@ -7731,7 +7872,7 @@ app.registerExtension({
                                 id: categoryCheckboxId,
                                 name: categoryName,
                                 checked: getSelectedPromptCategories().includes(categoryName),
-                                className: "danbooru-edit-category-checkbox"
+                                className: "lywma-danbooru-edit-category-checkbox"
                             });
                             const categoryLabel = $el("label", {
                                 htmlFor: categoryCheckboxId,
@@ -7741,7 +7882,7 @@ app.registerExtension({
 
                             const categoryHeader = $el("div", { style: { display: "flex", alignItems: "center", marginBottom: "4px" } }, [categoryCheckbox, categoryLabel]);
                             section.appendChild(categoryHeader);
-                            const tagsWrapper = $el("div.danbooru-tooltip-tags-wrapper");
+                            const tagsWrapper = $el("div.lywma-danbooru-tooltip-tags-wrapper");
                             tags.forEach(tag => {
                                 if (!tag) return;
                                 const translation = translations[tag];
@@ -7749,15 +7890,15 @@ app.registerExtension({
                             });
 
                             // Add "+" button for adding new tags
-                            const addButton = $el("button.danbooru-add-tag-button", {
+                            const addButton = $el("button.lywma-danbooru-add-tag-button", {
                                 textContent: "+",
                                 title: t('addTag'),
                                 onclick: (e) => {
                                     e.stopPropagation();
                                     addButton.style.display = 'none'; // Hide the add button
 
-                                    const inputContainer = $el("div.danbooru-add-tag-container");
-                                    const input = $el("input.danbooru-add-tag-input", { type: "text", placeholder: t('addTag') + "..." });
+                                    const inputContainer = $el("div.lywma-danbooru-add-tag-container");
+                                    const input = $el("input.lywma-danbooru-add-tag-input", { type: "text", placeholder: t('addTag') + "..." });
 
                                     inputContainer.appendChild(input);
                                     tagsWrapper.appendChild(inputContainer);
@@ -7770,7 +7911,7 @@ app.registerExtension({
                                         language: globalMultiLanguageManager.getLanguage(),
                                         source: uiSettings.source_site || "danbooru",
                                         maxSuggestions: uiSettings.autocomplete_max_results || 20,
-                                        customClass: 'danbooru-tag-editor-autocomplete',
+                                        customClass: 'lywma-danbooru-tag-editor-autocomplete',
                                         formatTag: (tag) => {
                                             // 应用格式化设置
                                             let processedTag = tag;
@@ -7843,7 +7984,7 @@ app.registerExtension({
                     });
 
                     // After rendering, check if the post is edited and update the main grid item
-                    const postElement = imageGrid.querySelector(`.danbooru-image-wrapper[data-post-id="${postData.id}"]`);
+                    const postElement = imageGrid.querySelector(`.lywma-danbooru-image-wrapper[data-post-id="${postData.id}"]`);
                     if (postElement) {
                         updateEditedStatus(postElement, postData.id);
                     }
@@ -7890,7 +8031,7 @@ app.registerExtension({
 
                 // 辅助函数：收集所有选中图片的数据并更新 widget
                 const updateSelectionData = () => {
-                    const selectedWrappers = imageGrid.querySelectorAll('.danbooru-image-wrapper.selected');
+                    const selectedWrappers = imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected');
                     const selections = [];
 
                     for (const wrapper of selectedWrappers) {
@@ -7935,6 +8076,19 @@ app.registerExtension({
                         }
                     }
 
+                    /* 记住最后选中的卡片和它所在的逻辑页：模式按钮取消后按这条记录回到那张卡，
+                       底部「当前页 / 跳转」也用这条页码记录做兜底 */
+                    try {
+                        if (selectedWrappers.length) {
+                            const lastWrap = selectedWrappers[selectedWrappers.length - 1];
+                            const lastSel = selections[selections.length - 1] || {};
+                            lastSelectedCardLoc = {
+                                postId: String(lastWrap.dataset?.postId || lastSel.post_id || ""),
+                                page: normalizePageNumber(lastWrap.dataset?.galleryPage, currentVisiblePage),
+                            };
+                        }
+                    } catch (e) { /* 忽略 */ }
+
                     const selectionData = { selections: selections, nodeId: getNodeInstanceId(), download_image: isImagesOutputConnected() };
 
                     // 更新 widget（仍保留用于兼容回退）
@@ -7955,7 +8109,7 @@ app.registerExtension({
 
                 const prepareSelectionForQueue = async () => {
                     try {
-                        const selectedWrappers = imageGrid.querySelectorAll('.danbooru-image-wrapper.selected');
+                        const selectedWrappers = imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected');
                         if (selectedWrappers.length === 0) {
                             let savedSelectionData = {};
                             try {
@@ -8108,7 +8262,7 @@ app.registerExtension({
 
                 // 辅助函数：更新选中计数显示
                 const updateSelectionCount = (count) => {
-                    const countBadge = document.querySelector('.danbooru-selection-count');
+                    const countBadge = document.querySelector('.lywma-danbooru-selection-count');
                     if (countBadge) {
                         if (count > 0 && uiSettings.multi_select_enabled) {
                             countBadge.textContent = t('selectedCount').replace('{count}', count);
@@ -8125,11 +8279,13 @@ app.registerExtension({
                     }
                 };
 
-                // 辅助函数：清除所有选中
+                // 辅助函数：清除所有选中（单选模式不允许清空，始终保留一张选中卡片）
                 const clearAllSelections = () => {
-                    imageGrid.querySelectorAll('.danbooru-image-wrapper.selected').forEach(w => {
+                    if (!uiSettings.multi_select_enabled) return;
+                    imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected').forEach(w => {
                         w.classList.remove('selected');
                     });
+                    lastSelectedCardLoc = null;
                     updateSelectionData();
                 };
 
@@ -8148,7 +8304,7 @@ app.registerExtension({
                         }
                         if (ids.size === 0) return;
                         let marked = 0;
-                        imageGrid.querySelectorAll('.danbooru-image-wrapper').forEach(wrapper => {
+                        imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper').forEach(wrapper => {
                             if (wrapper.classList.contains('selected')) return;
                             const postId = wrapper.dataset?.postId;
                             if (postId && ids.has(String(postId))) {
@@ -8157,7 +8313,7 @@ app.registerExtension({
                             }
                         });
                         if (marked > 0) {
-                            updateSelectionCount(imageGrid.querySelectorAll('.danbooru-image-wrapper.selected').length);
+                            updateSelectionCount(imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected').length);
                         }
                     } catch (error) {
                         logger.warn(`[selection] 恢复选中标记失败: ${error?.message || error}`);
@@ -8166,13 +8322,13 @@ app.registerExtension({
 
                 /* 图片宽高记忆：P站列表接口不返回宽高，卡片首次渲染只能按 3:4 占位，
                    等图片加载完再变成真实比例（例如 1:1）会让卡高骤变、整列重排，看起来就是闪烁。
-                   这里按缩略图 URL 把首次加载到的真实比例记进 localStorage，下次刷新/重建卡片一开始就用真实比例占位。 */
+                   这里按缩略图 URL 把首次加载到的真实比例记进 maStore，下次刷新/重建卡片一开始就用真实比例占位。 */
                 const SG_IMG_RATIO_KEY = "danbooru_gallery_img_ratios_v1";
                 let sgImgRatioMap = null;
                 let sgImgRatioSaveTimer = null;
                 const loadSgImgRatios = () => {
                     if (sgImgRatioMap) return sgImgRatioMap;
-                    try { sgImgRatioMap = JSON.parse(localStorage.getItem(SG_IMG_RATIO_KEY) || "{}") || {}; }
+                    try { sgImgRatioMap = JSON.parse(maStore.getItem(SG_IMG_RATIO_KEY) || "{}") || {}; }
                     catch (e) { sgImgRatioMap = {}; }
                     return sgImgRatioMap;
                 };
@@ -8192,13 +8348,13 @@ app.registerExtension({
                         for (let i = 0; i < keys.length - 3000; i++) delete map[keys[i]];
                     }
                     // 尽快落盘（下一 tick）：原来 600ms 防抖会让「刷新太快」时刚记下的
-                    // 比例还没写进 localStorage，下次刷新第一张又是 3:4→真实比例的
+                    // 比例还没写进 maStore，下次刷新第一张又是 3:4→真实比例的
                     // 高度跳变/闪烁。改成 0ms 合并写：同一批次仍只写一次，但最迟下一个
                     // 事件循环就持久化，远快于人手按 F5 的间隔。
                     if (!sgImgRatioSaveTimer) {
                         sgImgRatioSaveTimer = setTimeout(() => {
                             sgImgRatioSaveTimer = null;
-                            try { localStorage.setItem(SG_IMG_RATIO_KEY, JSON.stringify(map)); } catch (e) { /* 忽略 */ }
+                            try { maStore.setItem(SG_IMG_RATIO_KEY, JSON.stringify(map)); } catch (e) { /* 忽略 */ }
                         }, 0);
                     }
                 };
@@ -8289,7 +8445,7 @@ app.registerExtension({
                 };
                 /* 官方原图代理地址：带 orig=1 让后端只缓存原始字节、不做任何缩放，保留官方原尺寸 */
                 const bigImageOriginalProxyUrl = (imgSite, src) => {
-                    const proxy = imgSite === "civitai" ? "/super_civitai_gallery/image_proxy" : "/danbooru_gallery/image_proxy";
+                    const proxy = imgSite === "civitai" ? "/malora_civitai/image_proxy" : "/malora_gallery/image_proxy";
                     return `${proxy}?url=${encodeURIComponent(src)}&orig=1&big=1`;
                 };
                 const bigPlanEntryUrl = (imgSite, entry, w) => {
@@ -8527,9 +8683,9 @@ app.registerExtension({
                 };
 
                 const createPostElement = (post, galleryPage = null, opts = {}) => {
-                    // 统一图片链路按站点选 provider：C站走 /super_civitai_gallery/image_proxy（带系统代理），
-                    // P站走 /danbooru_gallery/image_proxy（后端像素级放行 ai-img / pximg 并带各自 Referer），
-                    // 其余走 /danbooru_gallery/image_proxy 的 D/G 路径。
+                    // 统一图片链路按站点选 provider：C站走 /malora_civitai/image_proxy（带系统代理），
+                    // P站走 /malora_gallery/image_proxy（后端像素级放行 ai-img / pximg 并带各自 Referer），
+                    // 其余走 /malora_gallery/image_proxy 的 D/G 路径。
                     const imgSite = post?.source_site === "civitai" ? "civitai" : (post?.source_site === "pixiv" ? "pixiv" : "danbooru");
                     const rememberedPage = post && typeof post === "object" ? postGalleryPages.get(post) : null;
                     const resolvedGalleryPage = normalizePageNumber(galleryPage, normalizePageNumber(rememberedPage, currentVisiblePage));
@@ -8537,14 +8693,14 @@ app.registerExtension({
 
                     // error 占位格：红色边框，直接显示错误文本，占据一个图片格空间
                     if (post && post.error) {
-                        const wrapper = $el("div.danbooru-image-wrapper", {
+                        const wrapper = $el("div.lywma-danbooru-image-wrapper", {
                             style: { border: '1px solid #ff6b6b', minHeight: '180px', display: 'flex', alignItems: 'stretch', justifyContent: 'stretch', color: '#ff6b6b', fontSize: '0.85em', padding: '8px', textAlign: 'left', background: 'var(--comfy-input-bg)', gridRowEnd: `span ${Math.ceil(180 / 10)}` }
                         });
-                        wrapper.classList.add("danbooru-error-wrapper");
+                        wrapper.classList.add("lywma-danbooru-error-wrapper");
                         wrapper.dataset.postId = `err_${post.pid || post.page || '?'}`;
                         wrapper.dataset.errorCount = String(post.error_count || 1);
                         if (resolvedGalleryPage) wrapper.dataset.galleryPage = String(resolvedGalleryPage);
-                        wrapper.appendChild($el("div.danbooru-error-merge-badge", {
+                        wrapper.appendChild($el("div.lywma-danbooru-error-merge-badge", {
                             textContent: `同类错误已合并 x${post.error_count || 1}`,
                             style: { display: (post.error_count || 1) > 1 ? "block" : "none" }
                         }));
@@ -8554,7 +8710,7 @@ app.registerExtension({
 
                     if (!post.id || !post.preview_file_url) return null;
 
-                    const wrapper = $el("div.danbooru-image-wrapper");
+                    const wrapper = $el("div.lywma-danbooru-image-wrapper");
                     wrapper.dataset.postId = post.id; // 显式设置 data-post-id
                     if (resolvedGalleryPage) wrapper.dataset.galleryPage = String(resolvedGalleryPage);
                     /* NSFW 模糊：只模糊这一张卡片本身（按它自己的分级）。
@@ -8646,19 +8802,32 @@ app.registerExtension({
 
                             // 单选模式下，先清除所有其他图像的选中状态
                             if (!isMultiSelectMode) {
-                                imageGrid.querySelectorAll('.danbooru-image-wrapper').forEach(w => {
+                                imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper').forEach(w => {
                                     if (w !== wrapper) {
                                         w.classList.remove('selected');
                                     }
                                 });
                             }
 
-                            // 切换当前图像的选中状态
+                            // 切换当前图像的选中状态：
+                            // 单选模式始终保留一张选中卡片——再点已选中的卡片不会取消它；
+                            // 多选模式才允许点一下选中、再点一下取消。
                             if (!isSelected) {
                                 wrapper.classList.add('selected');
-                            } else {
+                            } else if (isMultiSelectMode) {
                                 wrapper.classList.remove('selected');
                             }
+                            /* 记住选中卡片（含它所在页）：模式按钮取消回来 / 底部兜底跳页都要用 */
+                            try {
+                                if (wrapper.classList.contains('selected')) {
+                                    lastSelectedCardLoc = {
+                                        postId: String(wrapper.dataset?.postId || post.id || ""),
+                                        page: normalizePageNumber(wrapper.dataset?.galleryPage, currentVisiblePage),
+                                    };
+                                } else if (!imageGrid.querySelector('.lywma-danbooru-image-wrapper.selected')) {
+                                    lastSelectedCardLoc = null;
+                                }
+                            } catch (err) { /* 忽略 */ }
 
                             // 收集所有选中图片的数据并更新 widget
                             updateSelectionData();
@@ -8723,7 +8892,7 @@ app.registerExtension({
                     sgLoadImage(img, { site: imgSite, url: previewUrl, onError: () => showImageLoadError() });
 
                     // 创建下载按钮
-                    const downloadButton = $el("button.danbooru-download-button", {
+                    const downloadButton = $el("button.lywma-danbooru-download-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                             <polyline points="7 10 12 15 17 10"></polyline>
@@ -8751,9 +8920,9 @@ app.registerExtension({
                                 // 通过后端代理下载，避免被 Cloudflare 按 cross-site referer 拦截；
                                 // 必须带 orig=1&big=1：否则代理默认按缩略图宽度压成 200px WebP，下载到的不是原图
                                 const proxyUrl = (post.source_site === "civitai"
-                                    ? `/super_civitai_gallery/image_proxy?url=${encodeURIComponent(imageUrl)}`
-                                    : `/danbooru_gallery/image_proxy?url=${encodeURIComponent(imageUrl)}`) + "&orig=1&big=1";
-                                const response = await fetch(proxyUrl);
+                                    ? `/malora_civitai/image_proxy?url=${encodeURIComponent(imageUrl)}`
+                                    : `/malora_gallery/image_proxy?url=${encodeURIComponent(imageUrl)}`) + "&orig=1&big=1";
+                                const response = await maFetch(proxyUrl);
                                 if (!response.ok) return;
                                 const blob = await response.blob();
 
@@ -8798,8 +8967,8 @@ app.registerExtension({
 
                     // 使用全局tooltip实例
                     if (!globalTooltip) {
-                        globalTooltip = $el("div.danbooru-tag-tooltip", { style: { display: "none", position: "absolute", zIndex: "10050" } });
-                        const tagsContainer = $el("div", { className: "danbooru-tooltip-tags" });
+                        globalTooltip = $el("div.lywma-danbooru-tag-tooltip", { style: { display: "none", position: "absolute", zIndex: "10050" } });
+                        const tagsContainer = $el("div", { className: "lywma-danbooru-tooltip-tags" });
                         globalTooltip.appendChild(tagsContainer);
                         document.body.appendChild(globalTooltip);
                     }
@@ -8808,7 +8977,7 @@ app.registerExtension({
                         const displayText = translation ? `${tag} [${translation}]` : tag;
                         return $el("span", {
                             textContent: displayText,
-                            className: `danbooru-tooltip-tag tag-category-${category}`,
+                            className: `lywma-danbooru-tooltip-tag tag-category-${category}`,
                         });
                     };
 
@@ -8826,7 +8995,7 @@ app.registerExtension({
 
                         clearTimeout(globalTooltipTimeout);
 
-                        const tagsContainer = globalTooltip.querySelector('.danbooru-tooltip-tags');
+                        const tagsContainer = globalTooltip.querySelector('.lywma-danbooru-tooltip-tags');
                         tagsContainer.innerHTML = '';
                         let postForTooltip = await hydrateGelbooruTooltipPost(post);
                         if (post.source_site === "pixiv") {
@@ -8838,24 +9007,24 @@ app.registerExtension({
                         }
 
                         // Details Section
-                        const detailsSection = $el("div.danbooru-tooltip-section");
-                        detailsSection.appendChild($el("div.danbooru-tooltip-category-header", { textContent: t('details') }));
+                        const detailsSection = $el("div.lywma-danbooru-tooltip-section");
+                        detailsSection.appendChild($el("div.lywma-danbooru-tooltip-category-header", { textContent: t('details') }));
                         if (postForTooltip.source_site === "pixiv") {
-                            if (postForTooltip.title) detailsSection.appendChild($el("div", { textContent: `标题: ${postForTooltip.title}`, className: "danbooru-tooltip-upload-date" }));
-                            if (postForTooltip.username) detailsSection.appendChild($el("div", { textContent: `作者: ${postForTooltip.username}`, className: "danbooru-tooltip-upload-date" }));
-                            if (postForTooltip.ai_type) detailsSection.appendChild($el("div", { textContent: `AI 类型: ${postForTooltip.ai_type}`, className: "danbooru-tooltip-upload-date" }));
+                            if (postForTooltip.title) detailsSection.appendChild($el("div", { textContent: `标题: ${postForTooltip.title}`, className: "lywma-danbooru-tooltip-upload-date" }));
+                            if (postForTooltip.username) detailsSection.appendChild($el("div", { textContent: `作者: ${postForTooltip.username}`, className: "lywma-danbooru-tooltip-upload-date" }));
+                            if (postForTooltip.ai_type) detailsSection.appendChild($el("div", { textContent: `AI 类型: ${postForTooltip.ai_type}`, className: "lywma-danbooru-tooltip-upload-date" }));
                             detailsSection.appendChild($el("div", {
                                 textContent: `浏览 ${postForTooltip.total_view || 0} · 收藏 ${postForTooltip.total_bookmarks || 0} · 共 ${postForTooltip.image_count || 1} 张`,
-                                className: "danbooru-tooltip-upload-date",
+                                className: "lywma-danbooru-tooltip-upload-date",
                             }));
                         }
                         if (postForTooltip.created_at) {
                             const date = new Date(postForTooltip.created_at);
                             const formattedDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-                            detailsSection.appendChild($el("div", { textContent: `${t('uploaded')}: ${formattedDate}`, className: "danbooru-tooltip-upload-date" }));
+                            detailsSection.appendChild($el("div", { textContent: `${t('uploaded')}: ${formattedDate}`, className: "lywma-danbooru-tooltip-upload-date" }));
                         }
                         if (postForTooltip.image_width && postForTooltip.image_height) {
-                            detailsSection.appendChild($el("div", { textContent: `${t('resolution')}: ${postForTooltip.image_width}×${postForTooltip.image_height}`, className: "danbooru-tooltip-upload-date" }));
+                            detailsSection.appendChild($el("div", { textContent: `${t('resolution')}: ${postForTooltip.image_width}×${postForTooltip.image_height}`, className: "lywma-danbooru-tooltip-upload-date" }));
                         }
                         tagsContainer.appendChild(detailsSection);
 
@@ -8902,7 +9071,7 @@ app.registerExtension({
                         if (globalMultiLanguageManager.getLanguage() === 'zh') {
                             try {
                                 if (allTags.length > 0) {
-                                    const response = await fetch('/danbooru_gallery/translate_tags_batch', {
+                                    const response = await maFetch('/malora_gallery/translate_tags_batch', {
                                         method: 'POST',
                                         headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify({ tags: allTags })
@@ -8925,9 +9094,9 @@ app.registerExtension({
                         // Render all tag categories with translations
                         categoryOrder.forEach(categoryName => {
                             if (categorizedTags[categoryName].size > 0) {
-                                const section = $el("div.danbooru-tooltip-section");
-                                section.appendChild($el("div.danbooru-tooltip-category-header", { textContent: t(categoryName) }));
-                                const tagsWrapper = $el("div.danbooru-tooltip-tags-wrapper");
+                                const section = $el("div.lywma-danbooru-tooltip-section");
+                                section.appendChild($el("div.lywma-danbooru-tooltip-category-header", { textContent: t(categoryName) }));
+                                const tagsWrapper = $el("div.lywma-danbooru-tooltip-tags-wrapper");
                                 categorizedTags[categoryName].forEach(tag => {
                                     const translation = translations[tag];
                                     tagsWrapper.appendChild(createTagSpan(tag, categoryName, translation));
@@ -8951,18 +9120,18 @@ app.registerExtension({
                             }
                         }
                         if (postForTooltip.source_site === "pixiv" || postForTooltip.source_site === "civitai") {
-                            const promptSection = $el("div.danbooru-tooltip-section.danbooru-tooltip-prompt-section");
-                            promptSection.appendChild($el("div.danbooru-tooltip-category-header", { textContent: "提示词" }));
+                            const promptSection = $el("div.lywma-danbooru-tooltip-section.lywma-danbooru-tooltip-prompt-section");
+                            promptSection.appendChild($el("div.lywma-danbooru-tooltip-category-header", { textContent: "提示词" }));
                             if (tooltipPromptText) {
-                                promptSection.appendChild($el("div.danbooru-tooltip-prompt-text", { textContent: tooltipPromptText }));
+                                promptSection.appendChild($el("div.lywma-danbooru-tooltip-prompt-text", { textContent: tooltipPromptText }));
                             } else {
-                                promptSection.appendChild($el("div.danbooru-tooltip-prompt-empty", { textContent: "该作品未附带可解析的提示词" }));
+                                promptSection.appendChild($el("div.lywma-danbooru-tooltip-prompt-empty", { textContent: "该作品未附带可解析的提示词" }));
                             }
                             tagsContainer.appendChild(promptSection);
                         }
 
                         /* 复制按钮：复制全部标签（空格=AND 语法，便于直接粘进搜索框） */
-                        const copyBar = $el("div.danbooru-tooltip-copybar");
+                        const copyBar = $el("div.lywma-danbooru-tooltip-copybar");
                         const copyToClipboard = (text) => {
                             try {
                                 navigator.clipboard.writeText(text);
@@ -8976,7 +9145,7 @@ app.registerExtension({
                                 } catch (e2) { return false; }
                             }
                         };
-                        const copyBtn = $el("button.danbooru-tooltip-copy", {
+                        const copyBtn = $el("button.lywma-danbooru-tooltip-copy", {
                             textContent: t('copyTags') || "复制标签",
                             title: t('copyTags') || "复制标签",
                         });
@@ -8991,7 +9160,7 @@ app.registerExtension({
                         });
                         copyBar.appendChild(copyBtn);
                         if (tooltipPromptText) {
-                            const copyPromptBtn = $el("button.danbooru-tooltip-copy.danbooru-tooltip-copy-prompt", {
+                            const copyPromptBtn = $el("button.lywma-danbooru-tooltip-copy.lywma-danbooru-tooltip-copy-prompt", {
                                 textContent: "复制提示词",
                                 title: "复制提示词",
                             });
@@ -9003,7 +9172,7 @@ app.registerExtension({
                             });
                             copyBar.appendChild(copyPromptBtn);
                         }
-                        const oldCopyBar = globalTooltip.querySelector('.danbooru-tooltip-copybar');
+                        const oldCopyBar = globalTooltip.querySelector('.lywma-danbooru-tooltip-copybar');
                         if (oldCopyBar) oldCopyBar.remove();
                         globalTooltip.insertBefore(copyBar, globalTooltip.firstChild);
 
@@ -9075,7 +9244,7 @@ app.registerExtension({
                     // 所以历史卡片优先用它，避免已收藏的图在历史里显示成未收藏。
                     const postFavKey = (post && post.source_site === "pixiv" && post.pixiv_id) ? `px_${post.pixiv_id}` : String(post.id);
                     const isFavorited = inFavoritesMode || post._favorited === true || userFavorites.includes(String(post.id)) || userFavorites.includes(postFavKey);
-                    const favoriteButton = $el("button.danbooru-favorite-button", {
+                    const favoriteButton = $el("button.lywma-danbooru-favorite-button", {
                         "data-post-id": post.id,
                         innerHTML: isFavorited ?
                             `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="#FFD700" stroke="#FFD700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -9086,8 +9255,8 @@ app.registerExtension({
                             </svg>`,
                         title: isFavorited ? t('unfavorite') : t('favorite'),
                         /* ⚠ $el 的 className 会整体覆盖标签名里带的类，基础类必须写全，
-                           否则未收藏态拿不到 .danbooru-favorite-button（显隐 CSS 就失效） */
-                        className: isFavorited ? 'danbooru-favorite-button favorited' : 'danbooru-favorite-button',
+                           否则未收藏态拿不到 .lywma-danbooru-favorite-button（显隐 CSS 就失效） */
+                        className: isFavorited ? 'lywma-danbooru-favorite-button favorited' : 'lywma-danbooru-favorite-button',
                         onclick: async (e) => {
                             e.stopPropagation(); // 阻止事件冒泡，避免触发图片选择
 
@@ -9128,10 +9297,10 @@ app.registerExtension({
                     });
 
                     // 创建按钮容器
-                    const buttonsContainer = $el("div.danbooru-image-buttons");
+                    const buttonsContainer = $el("div.lywma-danbooru-image-buttons");
 
                     // 创建编辑模式按钮
-                    const editButton = $el("button.danbooru-edit-button", {
+                    const editButton = $el("button.lywma-danbooru-edit-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                             <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
@@ -9158,7 +9327,7 @@ app.registerExtension({
                     // 大图（查看原图）入口已移除：缩略图固定 200px，不再开新页看大图
 
                     // 打开图片源地址（Danbooru / Gelbooru 帖子页）
-                    const sourceButton = $el("button.danbooru-source-button", {
+                    const sourceButton = $el("button.lywma-danbooru-source-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
                             <polyline points="15 3 21 3 21 9"></polyline>
@@ -9197,7 +9366,7 @@ app.registerExtension({
                         }
                         return String(post.tag_string_artist || "").split(/\s+/).filter(Boolean)[0] || "";
                     };
-                    const cardAuthorButton = $el("button.danbooru-author-button", {
+                    const cardAuthorButton = $el("button.lywma-danbooru-author-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                                 <circle cx="12" cy="7" r="4"></circle>
@@ -9235,13 +9404,13 @@ app.registerExtension({
                     }
 
                     /* ♥ 收藏按钮单独放图片左上角：已收藏常驻，未收藏仍悬停才显形 */
-                    const leftButtonsContainer = $el("div.danbooru-image-left-buttons");
+                    const leftButtonsContainer = $el("div.lywma-danbooru-image-left-buttons");
                     leftButtonsContainer.appendChild(favoriteButton);
 
                     // 编辑标签按钮是 D/G 的 tag 体系，C站 / P站不适用，隐藏
                     if (post.source_site !== "civitai" && post.source_site !== "pixiv") buttonsContainer.appendChild(editButton);
                     // 放大镜（查看大图）：所有站源通用，按设置里的分辨率拉图并弹浮层显示（默认 2048px）
-                    const bigImageButton = $el("button.danbooru-big-button", {
+                    const bigImageButton = $el("button.lywma-danbooru-big-button", {
                         innerHTML: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="11" cy="11" r="7"></circle>
                             <line x1="16.5" y1="16.5" x2="21" y2="21"></line>
@@ -9275,7 +9444,7 @@ app.registerExtension({
                     buttonsContainer.appendChild(sourceButton);
 
                     /* 工作流按钮图标（C站 / P站共用）：上下两个实心圆点的简化工作流图形，
-                       CSS 里 .danbooru-civ-wf-btn 负责常驻显示、居中和颜色 */
+                       CSS 里 .lywma-danbooru-civ-wf-btn 负责常驻显示、居中和颜色 */
                     const WF_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><circle cx="8" cy="4.1" r="2.5"/><circle cx="8" cy="11.9" r="2.5"/></svg>';
                     /* 判断一个对象是不是 ComfyUI 的 API 格式工作流（{节点id: {class_type, inputs}}） */
                     const isComfyApiPrompt = (obj) => {
@@ -9361,7 +9530,7 @@ app.registerExtension({
                         const civItem = post._civItem;
                         const civMeta = civItem.meta || {};
                         const mkCivBtn = (svg, title, onClick) => {
-                            const b = $el("button.danbooru-civ-btn", { title });
+                            const b = $el("button.lywma-danbooru-civ-btn", { title });
                             b.innerHTML = svg;
                             b.addEventListener("click", (ev) => {
                                 ev.stopPropagation();
@@ -9389,7 +9558,7 @@ app.registerExtension({
                             const prefetchCivResources = () => {
                                 if (civPrefetched) return;
                                 civPrefetched = true;
-                                fetch("/super_civitai_gallery/get_resource_info", {
+                                maFetch("/malora_civitai/get_resource_info", {
                                     method: "POST",
                                     headers: { "Content-Type": "application/json" },
                                     body: JSON.stringify({ resources: civResources, image_id: (civItem.id || String(post.id || "").replace(/^civ_/, "")) || "" }),
@@ -9421,7 +9590,7 @@ app.registerExtension({
                             });
                             /* 工作流图标常驻：放到左上角收藏星标的右边（左容器不随悬停隐藏，只让该按钮自己常显），
                                右上角容器的其它按钮（下载/作者/外链/模型）保持原来的悬停显隐行为 */
-                            wfBtn.classList.add("danbooru-civ-wf-btn");
+                            wfBtn.classList.add("lywma-danbooru-civ-wf-btn");
                             leftButtonsContainer.appendChild(wfBtn);
                         }
                         /* 有工作流但没有模型资源（没有钻石「查找模型」按钮）的 C站卡片：
@@ -9436,7 +9605,7 @@ app.registerExtension({
                                         showToast("打开 MA加载器解析 失败: " + (e?.message || e), "error");
                                     }
                                 });
-                                civMaBtn.classList.add("danbooru-px-ma-btn");
+                                civMaBtn.classList.add("lywma-danbooru-px-ma-btn");
                                 civMaBtn.textContent = "M";
                                 buttonsContainer.appendChild(civMaBtn);
                             }
@@ -9453,7 +9622,7 @@ app.registerExtension({
                            若详情接口已确认该作品没有真实工作流（has_workflow === false），就不再显示。 */
                         const pxHasWf = post.has_workflow === true || (post.has_workflow !== false && pxAiType === "comfyui");
                         if (pxHasWf) {
-                            const wfBtn = $el("button.danbooru-civ-btn", { title: "在新工作流中打开 ComfyUI 工作流" });
+                            const wfBtn = $el("button.lywma-danbooru-civ-btn", { title: "在新工作流中打开 ComfyUI 工作流" });
                             wfBtn.innerHTML = WF_SVG;
                             wfBtn.addEventListener("click", async (ev) => {
                                 ev.stopPropagation();
@@ -9508,7 +9677,7 @@ app.registerExtension({
                                     showToast("载入工作流失败: " + (e?.message || e), "error");
                                 }
                             });
-                            wfBtn.classList.add("danbooru-civ-wf-btn");
+                            wfBtn.classList.add("lywma-danbooru-civ-wf-btn");
                             leftButtonsContainer.appendChild(wfBtn);
                         }
 
@@ -9611,7 +9780,7 @@ app.registerExtension({
                             let pxMaBtn = null;
                             const ensurePxMaBtn = () => {
                                 if (pxMaBtn) return;
-                                pxMaBtn = $el("button.danbooru-civ-btn.danbooru-px-ma-btn", {
+                                pxMaBtn = $el("button.lywma-danbooru-civ-btn.lywma-danbooru-px-ma-btn", {
                                     textContent: "M",
                                     title: "MA加载器解析：把作品的工作流（和左上角工作流按钮同一份）交给 lyw-MA-Loader 自动解析 LoRA",
                                 });
@@ -9774,7 +9943,7 @@ app.registerExtension({
                     entry.post.error_count = entry.count;
                     if (!entry.element) return;
                     entry.element.dataset.errorCount = String(entry.count);
-                    const badge = entry.element.querySelector(".danbooru-error-merge-badge");
+                    const badge = entry.element.querySelector(".lywma-danbooru-error-merge-badge");
                     if (badge) {
                         badge.textContent = `同类错误已合并 x${entry.count}`;
                         badge.style.display = entry.count > 1 ? "block" : "none";
@@ -9922,7 +10091,7 @@ app.registerExtension({
                     updateRankingButtonState();
                     updateFavoritesButtonState();
 
-                    const clearButton = searchContainer.querySelector('.danbooru-clear-search-button');
+                    const clearButton = searchContainer.querySelector('.lywma-danbooru-clear-search-button');
                     if (clearButton) {
                         clearButton.style.display = currentValue ? 'block' : 'none';
                     }
@@ -9933,7 +10102,7 @@ app.registerExtension({
                 // 收藏夹按钮点击事件
                 favoritesButton.addEventListener("click", async () => {
                     if (currentSource() === "civitai") {
-                        // C站收藏夹：切换收藏视图（走 /super_civitai_gallery/get_favorites_images）
+                        // C站收藏夹：切换收藏视图（走 /malora_civitai/get_favorites_images）
                         civFavoritesMode = !civFavoritesMode;
                         // 互斥：选中「收藏夹」时取消「工作流」和「历史」
                         if (civFavoritesMode) {
@@ -9944,7 +10113,7 @@ app.registerExtension({
                         return;
                     }
                     if (currentSource() === "pixiv") {
-                        // P站收藏夹：切换收藏视图（走 /danbooru_gallery/pixiv/get_favorites_images）
+                        // P站收藏夹：切换收藏视图（走 /malora_gallery/pixiv/get_favorites_images）
                         pixivFavoritesMode = !pixivFavoritesMode;
                         if (pixivFavoritesMode) {
                             try { if (typeof exclusivePick === "function") exclusivePick("fav"); } catch (e) { /* 忽略 */ }
@@ -9998,7 +10167,7 @@ app.registerExtension({
 
                 /* ===== 作者查找控件（逻辑对齐 C 站） ===== */
                 const authorInput = SG_UI.el("input", {
-                    className: "danbooru-author-input sg-input sg-input--grow",
+                    className: "lywma-danbooru-author-input sg-input sg-input--grow",
                     type: "text",
                     placeholder: "作者名",
                     title: "按作者筛选：填 Danbooru / Gelbooru 的作者 tag 名",
@@ -10115,7 +10284,7 @@ app.registerExtension({
                     if (authorInput.value.trim()) exclusivePick("author");
                     setAuthorName(authorInput.value);
                     const tagNow = activeAuthorTag();
-                    document.querySelectorAll('.danbooru-author-button[data-artist]').forEach((btn) => {
+                    document.querySelectorAll('.lywma-danbooru-author-button[data-artist]').forEach((btn) => {
                         btn.classList.toggle('active', Boolean(tagNow) && btn.dataset.artist === tagNow);
                     });
                     fetchAndRender(true);
@@ -10172,10 +10341,10 @@ app.registerExtension({
                     ["month", "最近一月"],
                     ["year", "最近一年"]
                 ];
-                const sortSelect = $el("select.danbooru-sort-select.sg-select", {
+                const sortSelect = $el("select.lywma-danbooru-sort-select.sg-select", {
                     title: "排序：按热度 / 收藏数 / 最新等重排（站点相关语法，不写进搜索框）"
                 });
-                const periodSelect = $el("select.danbooru-period-select.sg-select", {
+                const periodSelect = $el("select.lywma-danbooru-period-select.sg-select", {
                     title: "时间：只看最近一段时间（等价于在筛选里设定起始时间）"
                 });
                 function rebuildSortOptions() {
@@ -10288,8 +10457,8 @@ app.registerExtension({
                     fetchAndRender(true, currentVisiblePage, { fresh: true });
                 });
 
-                const searchContainer = $el("div.danbooru-search-container");
-                const clearButton = $el("button.danbooru-clear-search-button", {
+                const searchContainer = $el("div.lywma-danbooru-search-container");
+                const clearButton = $el("button.lywma-danbooru-clear-search-button", {
                     innerHTML: '×',
                     title: t('clearSearch'),
                     style: {
@@ -10308,12 +10477,12 @@ app.registerExtension({
                 searchContainer.appendChild(clearButton);
 
                 // 选中计数徽章（多选模式时显示，置于底部状态栏）
-                const selectionCountBadge = $el("span.danbooru-selection-count.sg-badge.sg-badge--strong", {
+                const selectionCountBadge = $el("span.lywma-danbooru-selection-count.sg-badge.sg-badge--strong", {
                     style: { display: 'none' }
                 });
 
                 // 清除全选按钮（多选模式时显示）
-                const clearSelectionButton = $el("button.danbooru-clear-selection.sg-btn.sg-btn--sm", {
+                const clearSelectionButton = $el("button.lywma-danbooru-clear-selection.sg-btn.sg-btn--sm", {
                     textContent: t('clearAllSelection'),
                     title: t('clearAllSelection'),
                     hidden: !uiSettings.multi_select_enabled,
@@ -10337,9 +10506,9 @@ app.registerExtension({
                 const CIV_PROMPT_FILTER = [["仅看提示词", "prompt"], ["不过滤提示词", "all"]];
 
                 /* C站选项属于「节点自己」：读节点级 properties.sg_ui_state.civ。
-                   新节点（还没有节点级状态）一律用默认值 —— 不用全局 localStorage，
+                   新节点（还没有节点级状态）一律用默认值 —— 不用全局 maStore，
                    否则别的节点用过的筛选（标签/工作流/时间）会污染到新节点，出现"搜不到结果"。
-                   localStorage 只在用户主动改动时同步一份，作为该站源的通用记忆，不参与初始化。 */
+                   maStore 只在用户主动改动时同步一份，作为该站源的通用记忆，不参与初始化。 */
                 const civNodeState = () => {
                     const st = readNodeUiState();
                     return (st && st.civ && typeof st.civ === "object") ? st.civ : null;
@@ -10377,12 +10546,12 @@ app.registerExtension({
                 const civPromptSel = mkCivSelect("civ-prompt-select", CIV_PROMPT_FILTER, "civPromptFilter", "prompt", "promptFilter");
                 civPromptSel.title = "提示词过滤：仅看提示词 / 不过滤提示词";
 
-                /* C站搜索框：走 Civitai 官方全文搜索（后端 /super_civitai_gallery/images?search=...）。
-                   输入即存（节点级 + localStorage），回车/失焦触发防抖重载（避免连改竞态）。
+                /* C站搜索框：走 Civitai 官方全文搜索（后端 /malora_civitai/images?search=...）。
+                   输入即存（节点级 + maStore），回车/失焦触发防抖重载（避免连改竞态）。
                    × 清空按钮嵌在输入框内右侧（与 D/G 搜索框同款结构）。 */
-                const civSearchInput = $el("input.civ-search-input.danbooru-search-input.sg-input", { type: "text", placeholder: "搜索 Civitai 图片，如 1girl, landscape" });
+                const civSearchInput = $el("input.civ-search-input.lywma-danbooru-search-input.sg-input", { type: "text", placeholder: "搜索 Civitai 图片，如 1girl, landscape" });
                 /* C站搜索词的恢复规则与 D/G 一致：
-                   存在浏览器 localStorage（不随工作流保存/分享），
+                   存在浏览器 maStore（不随工作流保存/分享），
                    但用户主动清空过就不再自动回填（避免"重启后冒出旧搜索"）。 */
                 {
                     const cleared = Boolean(loadFromLocalStorage("civSearchCleared", false));
@@ -10400,7 +10569,7 @@ app.registerExtension({
                     saveToLocalStorage("civSearchValue", civSearchInput.value.trim());
                     scheduleCivReload();
                 };
-                const civSearchClear = $el("button.danbooru-clear-search-button", {
+                const civSearchClear = $el("button.lywma-danbooru-clear-search-button", {
                     innerHTML: "×",
                     title: "清空搜索",
                     style: { display: civSearchInput.value.trim() ? "flex" : "none" },
@@ -10424,7 +10593,7 @@ app.registerExtension({
                     if (e.key === "Enter") { e.preventDefault(); runCivSearch(); }
                 });
                 civSearchInput.addEventListener("change", () => runCivSearch());
-                const civSearchWrap = $el("div.danbooru-search-container.civ-search-container", [civSearchInput, civSearchClear]);
+                const civSearchWrap = $el("div.lywma-danbooru-search-container.civ-search-container", [civSearchInput, civSearchClear]);
                 const civSearchField = SG_UI.field("", civSearchWrap, { grow: true });
 
                 // C站工作流开关（只显示带可加载 ComfyUI 工作流的图；服务端筛选）
@@ -10453,7 +10622,7 @@ app.registerExtension({
                    布局：搜索框在最左（站源左边）→ 站源 → 对应站源的控件组 → 刷新。
                    控件不再均分整行（sg-field 默认 flex:0 1 auto、sg-select 自动宽），避免选项之间出现空白。 */
                 const dgSearchField = SG_UI.field('', searchContainer, { grow: true });
-                const dgControls = $el("div.danbooru-dg-controls", {
+                const dgControls = $el("div.lywma-danbooru-dg-controls", {
                     style: { display: "flex", alignItems: "center", gap: "8px", flex: "0 1 auto", minWidth: "0" }
                 }, [
                     sortSelect,
@@ -10462,7 +10631,7 @@ app.registerExtension({
                     categoryDropdown,
                     SG_UI.field("格式", dgFormatSel, {}),
                 ]);
-                const civControls = $el("div.danbooru-civ-controls", {
+                const civControls = $el("div.lywma-danbooru-civ-controls", {
                     style: { display: "flex", alignItems: "center", gap: "8px", flex: "0 1 auto", minWidth: "0" }
                 }, [
                     SG_UI.field("", civNsfwSel, {}),
@@ -10478,7 +10647,7 @@ app.registerExtension({
                    第二行控件组：排序（最新发布 / 月榜排行）+ 时间范围。
                    - 最新：全部 / 今年 / 本季度 / 更早（aitag 搜索接口只认 all / yYYYY / qYYYYQn / older）
                    - 月榜：本月排行 / 历史月份（取自 aitag /api/config 的 available_months）/ 更早月份
-                   与 C站一致：节点级 properties.sg_ui_state.pixiv 优先，新节点用默认值，localStorage 仅作兜底记忆。 */
+                   与 C站一致：节点级 properties.sg_ui_state.pixiv 优先，新节点用默认值，maStore 仅作兜底记忆。 */
                 const pixivNodeState = () => {
                     const st = readNodeUiState();
                     return (st && st.pixiv && typeof st.pixiv === "object") ? st.pixiv : null;
@@ -10629,13 +10798,13 @@ app.registerExtension({
                 const ensurePixivConfig = () => {
                     if (pixivConfigLoaded) return;
                     pixivConfigLoaded = true;
-                    fetch("/danbooru_gallery/pixiv/config", { cache: "no-store" })
+                    maFetch("/malora_gallery/pixiv/config", { cache: "no-store" })
                         .then((r) => (r && r.ok ? r.json() : null))
                         .then((d) => {
                             const cfg = d && d.config ? d.config : null;
                             if (cfg && Array.isArray(cfg.available_months)) {
                                 pixivMonths = cfg.available_months.map((m) => String(m)).filter((m) => /^\d{4}-\d{2}$/.test(m));
-                                if (cfg.asset_base_url) window.__pixivAssetBase = String(cfg.asset_base_url);
+                                if (cfg.asset_base_url) maSpace.__pixivAssetBase = String(cfg.asset_base_url);
                                 if (pixivSortSel.value === "monthly") {
                                     fillPixivPeriodOptions("monthly", pixivPeriodSel.value);
                                 }
@@ -10645,7 +10814,7 @@ app.registerExtension({
                 };
 
                 /* P站搜索框：走 aitag.win /api/ai_works_search 的 q 参数（标签 / 标题 / 作者名通搜） */
-                const pixivSearchInput = $el("input.pixiv-search-input.danbooru-search-input.sg-input", { type: "text", placeholder: "搜索 P站作品：标签 / 标题 / 作者，如 崩坏星穹铁道 或 CreamChoco" });
+                const pixivSearchInput = $el("input.pixiv-search-input.lywma-danbooru-search-input.sg-input", { type: "text", placeholder: "搜索 P站作品：标签 / 标题 / 作者，如 崩坏星穹铁道 或 CreamChoco" });
                 {
                     const cleared = Boolean(loadFromLocalStorage("pixivSearchCleared", false));
                     if (cleared) {
@@ -10655,7 +10824,7 @@ app.registerExtension({
                         pixivSearchInput.value = loadFromLocalStorage("pixivSearchValue", "") || "";
                     }
                 }
-                const pixivSearchClear = $el("button.danbooru-clear-search-button", {
+                const pixivSearchClear = $el("button.lywma-danbooru-clear-search-button", {
                     innerHTML: "×",
                     title: "清空搜索",
                     style: { display: pixivSearchInput.value.trim() ? "flex" : "none" },
@@ -10687,9 +10856,9 @@ app.registerExtension({
                     if (e.key === "Enter") { e.preventDefault(); runPixivSearch(); }
                 });
                 pixivSearchInput.addEventListener("change", () => runPixivSearch());
-                const pixivSearchWrap = $el("div.danbooru-search-container.pixiv-search-container", [pixivSearchInput, pixivSearchClear]);
+                const pixivSearchWrap = $el("div.lywma-danbooru-search-container.pixiv-search-container", [pixivSearchInput, pixivSearchClear]);
                 const pixivSearchField = SG_UI.field("", pixivSearchWrap, { grow: true });
-                const pixivControls = $el("div.danbooru-pixiv-controls", {
+                const pixivControls = $el("div.lywma-danbooru-pixiv-controls", {
                     style: { display: "flex", alignItems: "center", gap: "8px", flex: "0 1 auto", minWidth: "0" }
                 }, [
                     SG_UI.field("", pixivSortSel, {}),
@@ -10699,7 +10868,7 @@ app.registerExtension({
                     SG_UI.field("格式", pixivFormatSel, {}),
                 ]);
 
-                const authorField = SG_UI.field('', authorWrap, { className: "danbooru-author-field", title: "按作者筛选：填 Danbooru / Gelbooru 的作者 tag 名" });
+                const authorField = SG_UI.field('', authorWrap, { className: "lywma-danbooru-author-field", title: "按作者筛选：填 Danbooru / Gelbooru 的作者 tag 名" });
                 const modeRow = SG_UI.row([
                     /* 「排行榜」按钮已撤掉：排序下拉里的「排行榜 order:rank」就是同一件事 */
                     favoritesButton,
@@ -10714,7 +10883,7 @@ app.registerExtension({
                     nsfwBlurButton,
                     settingsButton
                 ]);
-                container.appendChild($el("div.danbooru-controls.sg-panel", [
+                container.appendChild($el("div.lywma-danbooru-controls.sg-panel", [
                     SG_UI.row([sourceSelect, dgSearchField, civSearchField, pixivSearchField, dgControls, civControls, pixivControls, SG_UI.spacer(), refreshButton]),
                     modeRow
                 ]));
@@ -10743,7 +10912,7 @@ app.registerExtension({
                         /* NSFW 模糊：启动窗口内由「默认首次模糊」统一强制开启；
                            其余时候（切换工作流 / 新建节点）按节点自己保存的开关恢复。 */
                         const nsfwDefaultFirstNow = Boolean(loadFromLocalStorage(NSFW_BLUR_UNIFY_ON_RELOAD_KEY, true));
-                        const nsfwBootForcing = nsfwDefaultFirstNow && Date.now() < (window.__sgNsfwBlurBootForceUntil || 0);
+                        const nsfwBootForcing = nsfwDefaultFirstNow && Date.now() < (maSpace.__sgNsfwBlurBootForceUntil || 0);
                         if (nsfwBootForcing) {
                             setNsfwBlurEnabled(true, false);
                         } else if (typeof st.nsfw_blur === "boolean") {
@@ -10861,7 +11030,7 @@ app.registerExtension({
                    再点一下退出回普通模式。不是浮层，不另起网格，卡片/按钮/缓存全部复用。 */
                 const historyButton = SG_UI.btn({
                     text: "历史",
-                    className: "danbooru-history-button",
+                    className: "lywma-danbooru-history-button",
                     title: `历史：这个节点跑工作流时加载过的图（最多 ${Math.min(Math.max(parseInt(uiSettings.cache_history_count, 10) || 100, 10), 5000)} 条）`,
                     small: true,
                 });
@@ -10894,7 +11063,7 @@ app.registerExtension({
                     language: globalMultiLanguageManager.getLanguage(),
                     source: (uiSettings.source_site === "civitai" || uiSettings.source_site === "pixiv") ? "danbooru" : (uiSettings.source_site || "danbooru"),
                     maxSuggestions: uiSettings.autocomplete_max_results || 20,
-                    customClass: 'danbooru-gallery-autocomplete',
+                    customClass: 'lywma-danbooru-gallery-autocomplete',
                     formatTag: (tag) => {
                         // 应用格式化设置
                         let processedTag = tag;
@@ -10917,7 +11086,7 @@ app.registerExtension({
                 container.appendChild(imageGrid);
 
                 // 创建底部状态栏容器
-                const bottomStatusBar = $el("div.danbooru-bottom-status", {
+                const bottomStatusBar = $el("div.lywma-danbooru-bottom-status", {
                     style: {
                         position: 'absolute',
                         bottom: '10px',
@@ -10932,18 +11101,18 @@ app.registerExtension({
                 });
 
                 // 页码指示器与快捷跳页控件
-                const pageIndicator = $el("div.danbooru-page-indicator.sg-badge", {
+                const pageIndicator = $el("div.lywma-danbooru-page-indicator.sg-badge", {
                     textContent: `${t('currentPage')}: 1`,
                     ariaLive: "polite"
                 });
-                const previousPageButton = $el("button.danbooru-page-button.sg-btn.sg-btn--icon.sg-btn--sm", {
+                const previousPageButton = $el("button.lywma-danbooru-page-button.sg-btn.sg-btn--icon.sg-btn--sm", {
                     type: "button",
                     textContent: "‹",
                     title: t('previousPage'),
                     ariaLabel: t('previousPage'),
                     onclick: () => jumpToPage(currentVisiblePage - 1)
                 });
-                const pageJumpInput = $el("input.danbooru-page-input.sg-input.sg-input--page", {
+                const pageJumpInput = $el("input.lywma-danbooru-page-input.sg-input.sg-input--page", {
                     type: "number",
                     min: "1",
                     step: "1",
@@ -10957,27 +11126,27 @@ app.registerExtension({
                         }
                     }
                 });
-                const jumpPageButton = $el("button.danbooru-page-jump-button.sg-btn.sg-btn--sm", {
+                const jumpPageButton = $el("button.lywma-danbooru-page-jump-button.sg-btn.sg-btn--sm", {
                     type: "button",
                     textContent: t('jumpToPage'),
                     title: t('jumpToPage'),
                     onclick: () => jumpToPage(pageJumpInput.value)
                 });
-                const nextPageButton = $el("button.danbooru-page-button.sg-btn.sg-btn--icon.sg-btn--sm", {
+                const nextPageButton = $el("button.lywma-danbooru-page-button.sg-btn.sg-btn--icon.sg-btn--sm", {
                     type: "button",
                     textContent: "›",
                     title: t('nextPage'),
                     ariaLabel: t('nextPage'),
                     onclick: () => jumpToPage(currentVisiblePage + 1)
                 });
-                const paginationControls = $el("div.danbooru-pagination-controls.sg-status", {
+                const paginationControls = $el("div.lywma-danbooru-pagination-controls.sg-status", {
                     role: "group",
                     ariaLabel: t('pagination')
                 }, [previousPageButton, pageIndicator, pageJumpInput, jumpPageButton, nextPageButton]);
 
                 /* 「选中缩略图」按钮：hover 显示当前选中卡片的小图预览，点击跳到该卡片。
                    网格是绝对定位（left/top），所以按卡片的 top 偏移滚动定位。 */
-                const selectionPreviewBtn = $el("button.danbooru-selection-preview-btn.sg-btn.sg-btn--icon.sg-btn--sm", {
+                const selectionPreviewBtn = $el("button.lywma-danbooru-selection-preview-btn.sg-btn.sg-btn--icon.sg-btn--sm", {
                     type: "button",
                     textContent: "🖼",
                     title: "显示当前选中的图片（点击跳转）",
@@ -10985,7 +11154,7 @@ app.registerExtension({
                     disabled: true,
                     style: { opacity: ".42" },
                 });
-                const selectionPreviewPop = $el("div.danbooru-selection-preview-pop", {
+                const selectionPreviewPop = $el("div.lywma-danbooru-selection-preview-pop", {
                     style: {
                         position: 'fixed',
                         display: 'none',
@@ -11007,7 +11176,7 @@ app.registerExtension({
 
                 /* 找当前选中的卡片（多选时取最后一个，即最新选中的） */
                 const findSelectedWrapper = () => {
-                    const sel = imageGrid.querySelectorAll('.danbooru-image-wrapper.selected');
+                    const sel = imageGrid.querySelectorAll('.lywma-danbooru-image-wrapper.selected');
                     return sel.length ? sel[sel.length - 1] : null;
                 };
                 /* 预览图 URL：优先用 <img> 已加载的 src；图片还没加载完时，
@@ -11021,8 +11190,8 @@ app.registerExtension({
                     const url = post && (post.preview_file_url || post.file_url);
                     if (!url) return '';
                     return post.source_site === "civitai"
-                        ? `/super_civitai_gallery/image_proxy?url=${encodeURIComponent(url)}`
-                        : `/danbooru_gallery/image_proxy?url=${encodeURIComponent(url)}`;
+                        ? `/malora_civitai/image_proxy?url=${encodeURIComponent(url)}`
+                        : `/malora_gallery/image_proxy?url=${encodeURIComponent(url)}`;
                 };
                 const showSelectionPreview = () => {
                     const wrapper = findSelectedWrapper();
@@ -11113,11 +11282,11 @@ app.registerExtension({
                         }
                     }
 
-                    const indicator = wrapperElement.querySelector('.danbooru-edited-indicator');
+                    const indicator = wrapperElement.querySelector('.lywma-danbooru-edited-indicator');
 
                     if (isTrulyEdited) {
                         if (!indicator) {
-                            const newIndicator = $el("div.danbooru-edited-indicator", { textContent: t('edited') });
+                            const newIndicator = $el("div.lywma-danbooru-edited-indicator", { textContent: t('edited') });
                             wrapperElement.appendChild(newIndicator);
                         }
                     } else {
@@ -11165,15 +11334,15 @@ app.registerExtension({
                         // 收藏夹走上游接口，实测单次 ~2s，绝不能挡在首屏前面：
                         // 后台拉，回来再刷按钮；60s 内不重复拉。
                         if (networkConnected && hasFavoriteAuth()) {
-                            const favAge = Date.now() - (window.__sgFavAt || 0);
+                            const favAge = Date.now() - (maSpace.__sgFavAt || 0);
                             if (favAge > 60000) {
                                 loadFavorites()
-                                    .then(() => { window.__sgFavAt = Date.now(); updateFavoritesButtonState(); })
+                                    .then(() => { maSpace.__sgFavAt = Date.now(); updateFavoritesButtonState(); })
                                     .catch(() => { /* 忽略 */ });
                             }
                         }
 
-                        // 加载UI设置：节点级状态（properties 随工作流保存）优先于全局 localStorage 默认值
+                        // 加载UI设置：节点级状态（properties 随工作流保存）优先于全局 maStore 默认值
                         const nodeStateApplied = applyNodeUiState();
                         const savedSourceSite = loadFromLocalStorage('sourceSite', null);
                         if (!nodeStateApplied && savedSourceSite && SOURCE_SITES.some(site => site.value === savedSourceSite)) {
@@ -11193,7 +11362,7 @@ app.registerExtension({
                         /* 搜索词恢复：只在用户「没有主动清空过」时才恢复。
                            用户清空过搜索框（× 或手动删空）→ 记 searchCleared 标记，
                            之后即使浏览器里还留着旧词也不回填，避免"重启后莫名又冒出旧搜索"。
-                           搜索词本身存在浏览器 localStorage（不随工作流保存/分享）。 */
+                           搜索词本身存在浏览器 maStore（不随工作流保存/分享）。 */
                         if (!loadFromLocalStorage('searchCleared', false)) {
                             const savedSearch = loadFromLocalStorage('searchValue', null);
                             if (savedSearch !== null && savedSearch !== "") {
@@ -11215,7 +11384,7 @@ app.registerExtension({
                         if (savedCategories) {
                             uiSettings.selected_categories = savedCategories;
                         }
-                        const categoryCheckboxes = categoryDropdown.querySelectorAll('.danbooru-category-checkbox');
+                        const categoryCheckboxes = categoryDropdown.querySelectorAll('.lywma-danbooru-category-checkbox');
                         categoryCheckboxes.forEach(checkbox => {
                             checkbox.checked = uiSettings.selected_categories.includes(checkbox.name);
                         });
@@ -11427,7 +11596,7 @@ app.registerExtension({
                     imageGrid.style.width = "100%";
                     imageGrid.style.boxSizing = "border-box";
 
-                    const controlsHeight = container.querySelector('.danbooru-controls')?.offsetHeight || 0;
+                    const controlsHeight = container.querySelector('.lywma-danbooru-controls')?.offsetHeight || 0;
                     if (controlsHeight > 0) {
                         const availHeight = floatVisible
                             ? ((floatBody.clientHeight || height) / floatZoom)
@@ -11469,7 +11638,7 @@ app.registerExtension({
                 } catch (e) { /* 忽略 */ }
                 // 移除所有可能由该节点创建的全局UI元素
                 const elementsToRemove = document.querySelectorAll(
-                    ".danbooru-settings-dialog, .danbooru-edit-panel, .danbooru-tag-tooltip, .danbooru-tag-context-menu, .danbooru-toast, .danbooru-selection-preview-pop"
+                    ".lywma-danbooru-settings-dialog, .lywma-danbooru-edit-panel, .lywma-danbooru-tag-tooltip, .lywma-danbooru-tag-context-menu, .lywma-danbooru-toast, .lywma-danbooru-selection-preview-pop"
                 );
                 elementsToRemove.forEach(el => el.remove());
 
@@ -11483,19 +11652,19 @@ app.registerExtension({
 $el("style", {
     textContent: `
     /* 搜索区：容器只负责定位（补全面板 / 清空按钮），外观由 .sg-input 决定 */
-    .danbooru-search-container {
+    .lywma-danbooru-search-container {
         position: relative;
         flex: 1 1 auto;
         min-width: 150px;
         display: flex;
         align-items: center;
     }
-    .danbooru-search-input {
+    .lywma-danbooru-search-input {
         flex: 1 1 auto;
         min-width: 0;
         padding-right: 30px !important;
     }
-    .danbooru-clear-search-button {
+    .lywma-danbooru-clear-search-button {
         position: absolute;
         right: 4px;
         top: 50%;
@@ -11515,14 +11684,14 @@ $el("style", {
         cursor: pointer;
         transition: background .12s ease, color .12s ease;
     }
-    .danbooru-clear-search-button:hover {
+    .lywma-danbooru-clear-search-button:hover {
         background-color: rgba(255, 255, 255, 0.12);
         color: #fff;
     }
 
     /* 自动补全建议面板（搜索框的下挂浮层，跟面板同一套深灰/胶囊语言） */
-    .danbooru-suggestions-panel,
-    .danbooru-chinese-suggestions-panel {
+    .lywma-danbooru-suggestions-panel,
+    .lywma-danbooru-chinese-suggestions-panel {
         display: none;
         position: absolute;
         top: calc(100% + 6px);
@@ -11543,10 +11712,10 @@ $el("style", {
         color: #fff;
         font-size: 12px;
     }
-    .danbooru-chinese-suggestions-panel { z-index: 1003; max-height: 280px; }
+    .lywma-danbooru-chinese-suggestions-panel { z-index: 1003; max-height: 280px; }
 
-    .danbooru-suggestion-item,
-    .danbooru-chinese-suggestion-item {
+    .lywma-danbooru-suggestion-item,
+    .lywma-danbooru-chinese-suggestion-item {
         padding: 6px 8px;
         border-radius: 7px;
         cursor: pointer;
@@ -11557,15 +11726,15 @@ $el("style", {
         min-width: fit-content;
         transition: background-color .12s ease;
     }
-    .danbooru-suggestion-item:hover,
-    .danbooru-suggestion-item.selected,
-    .danbooru-chinese-suggestion-item:hover,
-    .danbooru-chinese-suggestion-item.selected {
+    .lywma-danbooru-suggestion-item:hover,
+    .lywma-danbooru-suggestion-item.selected,
+    .lywma-danbooru-chinese-suggestion-item:hover,
+    .lywma-danbooru-chinese-suggestion-item.selected {
         background-color: rgba(255, 255, 255, 0.09);
     }
 
-    .danbooru-suggestion-name,
-    .danbooru-suggestion-chinese {
+    .lywma-danbooru-suggestion-name,
+    .lywma-danbooru-suggestion-chinese {
         color: #fff;
         font-weight: 500;
         flex: 1;
@@ -11573,10 +11742,10 @@ $el("style", {
         overflow: hidden;
         margin-right: 8px;
     }
-    .danbooru-suggestion-chinese { font-weight: 600; }
+    .lywma-danbooru-suggestion-chinese { font-weight: 600; }
 
-    .danbooru-suggestion-count,
-    .danbooru-suggestion-english {
+    .lywma-danbooru-suggestion-count,
+    .lywma-danbooru-suggestion-english {
         color: rgba(255, 255, 255, 0.5);
         font-size: 11px;
         flex-shrink: 0;
@@ -11584,23 +11753,23 @@ $el("style", {
     /* ===== 面板之外，画廊自身还需要的一点结构样式 =====
        面板本体（行 / 字段 / 按钮 / 开关胶囊 / 下拉菜单 / 状态条）全部由
        js/theme/sg_ui.js 提供；这里只留网格与动画，不再有第二套控件皮肤。 */
-    .danbooru-gallery { width: 100%; display: flex; flex-direction: column; min-height: 200px; position: relative; }
-    .danbooru-controls { margin: 0 0 6px; }
-    .danbooru-source-select { max-width: 132px; }
-    .danbooru-image-wrapper.new-item { animation: fadeInUp 0.5s ease-out; }
+    .lywma-danbooru-gallery { width: 100%; display: flex; flex-direction: column; min-height: 200px; position: relative; }
+    .lywma-danbooru-controls { margin: 0 0 6px; }
+    .lywma-danbooru-source-select { max-width: 132px; }
+    .lywma-danbooru-image-wrapper.new-item { animation: fadeInUp 0.5s ease-out; }
     @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
     /* 刷新中：只补旋转动画，按钮外观仍归 .sg-btn */
-    .danbooru-refresh-button.loading .icon { animation: spin 1s linear infinite; }
+    .lywma-danbooru-refresh-button.loading .icon { animation: spin 1s linear infinite; }
     @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     .spinner { width: 10px; height: 10px; border: 1px solid currentColor; border-top: 1px solid transparent; border-radius: 50%; animation: spin 1s linear infinite; }
     /* 底部状态条里的页码（宽度由 .sg-input--page 统一） */
-    .danbooru-page-indicator { min-width: 74px; text-align: center; }
+    .lywma-danbooru-page-indicator { min-width: 74px; text-align: center; }
     /* 网格本体（列宽 / 缝隙 / 换行）由 js/theme/sg_grid.js 统一提供，这里只留滚动外壳 */
-    .danbooru-image-grid { grid-gap: 5px; overflow-y: auto; background: transparent; padding: 5px; border-radius: 4px; flex-grow: 1; height: 0; }
+    .lywma-danbooru-image-grid { grid-gap: 5px; overflow-y: auto; background: transparent; padding: 5px; border-radius: 4px; flex-grow: 1; height: 0; }
     /* 双类选择器提高优先级：sg_grid.js 的 .sg-gallery-grid > * 用 !important
        把圆角钉在 10px，必须盖过它。外缘 13px - 边框 3px = 内缘 10px，
        正好等于图片圆角，选中描边才贴合。 */
-    .sg-gallery-grid .danbooru-image-wrapper, .danbooru-image-wrapper {
+    .sg-gallery-grid .lywma-danbooru-image-wrapper, .lywma-danbooru-image-wrapper {
         grid-row-start: auto;
         border: 3px solid transparent;
         transition: border-color 0.2s, transform 0.2s ease-out, box-shadow 0.2s ease-out;
@@ -11609,21 +11778,21 @@ $el("style", {
         position: relative !important; /* Add relative positioning */
         display: block !important;
     }
-    .danbooru-image-wrapper:hover {
+    .lywma-danbooru-image-wrapper:hover {
         transform: scale(1.05);
         box-shadow: 0 0 15px rgba(88, 101, 242, 0.7); /* 泛光效果 */
         z-index: 10;
         position: relative;
     }
     /* 选中态：与 C 站一致——青绿描边（#00FFC9）、无遮罩无勾选角标 */
-    .danbooru-image-wrapper.selected {
+    .lywma-danbooru-image-wrapper.selected {
         border-color: #00FFC9;
         box-shadow: 0 0 14px rgba(0, 255, 201, 0.55);
         z-index: 11;
     }
     
     /* 按钮容器，位于右上角 */
-    .danbooru-image-buttons {
+    .lywma-danbooru-image-buttons {
         position: absolute;
         top: 3px;
         right: 3px;
@@ -11635,14 +11804,14 @@ $el("style", {
         z-index: 15;
     }
     
-    .danbooru-image-wrapper:hover .danbooru-image-buttons {
+    .lywma-danbooru-image-wrapper:hover .lywma-danbooru-image-buttons {
         opacity: 1;
         transform: scale(1);
     }
 
     /* 带可加载工作流的 C站卡片：工作流按钮放在左上角收藏星标右边并常驻显示
        （与「已收藏的星标常驻」同一套机制，不影响右上角其它按钮的悬停显隐） */
-    .danbooru-image-left-buttons .danbooru-civ-wf-btn {
+    .lywma-danbooru-image-left-buttons .lywma-danbooru-civ-wf-btn {
         opacity: 1;
         transform: scale(1);
         color: #a5deff !important;   /* 图标圆点用浅蓝（SVG fill=currentColor） */
@@ -11653,7 +11822,7 @@ $el("style", {
         position: relative !important;
     }
     /* 蓝色图标：绝对定位到圆的正中心（不受 flex 基线/行高影响），加一层黑色阴影增加立体感和辨识度 */
-    .danbooru-image-left-buttons .danbooru-civ-wf-btn > svg {
+    .lywma-danbooru-image-left-buttons .lywma-danbooru-civ-wf-btn > svg {
         position: absolute !important;
         left: 50% !important;
         top: 50% !important;
@@ -11665,7 +11834,7 @@ $el("style", {
     }
 
     /* P站卡片右上角的「M」按钮（MA加载器解析）：纯字母标志，加粗居中 */
-    .danbooru-image-buttons .danbooru-px-ma-btn {
+    .lywma-danbooru-image-buttons .lywma-danbooru-px-ma-btn {
         font-weight: 400 !important;
         font-size: 11px !important;
         line-height: 1 !important;
@@ -11680,7 +11849,7 @@ $el("style", {
 
     /* ♥ 收藏按钮单独放左上角：容器常驻，按钮自己控制显隐——
        已收藏的常驻显示，未收藏的仍跟右上角按钮一样悬停才出现 */
-    .danbooru-image-left-buttons {
+    .lywma-danbooru-image-left-buttons {
         position: absolute;
         top: 3px;
         left: 3px;
@@ -11730,21 +11899,21 @@ $el("style", {
         background: rgba(0, 0, 0, 0.84);
     }
 
-    .danbooru-favorite-button {
+    .lywma-danbooru-favorite-button {
         opacity: 0;
         transform: scale(0.9);
         transition: all 0.2s ease !important;
     }
 
-    .danbooru-image-wrapper:hover .danbooru-favorite-button,
-    .danbooru-favorite-button.favorited {
+    .lywma-danbooru-image-wrapper:hover .lywma-danbooru-favorite-button,
+    .lywma-danbooru-favorite-button.favorited {
         opacity: 1;
         transform: scale(1);
     }
 
     /* 通用按钮样式（底色与 C 站卡片按钮统一：rgba(0,0,0,.5)，只留一层薄薄的黑纱 */
-    .danbooru-image-buttons button,
-    .danbooru-image-left-buttons button {
+    .lywma-danbooru-image-buttons button,
+    .lywma-danbooru-image-left-buttons button {
         background-color: rgba(0, 0, 0, 0.58) !important;
         color: white !important;
         border: none !important;
@@ -11760,64 +11929,64 @@ $el("style", {
         margin: 0 !important;
     }
 
-    .danbooru-image-buttons button:hover,
-    .danbooru-image-left-buttons button:hover {
+    .lywma-danbooru-image-buttons button:hover,
+    .lywma-danbooru-image-left-buttons button:hover {
         transform: scale(1.1) !important;
         background-color: rgba(123, 104, 238, 0.9) !important; /* 统一使用紫色悬浮效果 */
     }
 
     /* 收藏按钮特定样式：收藏态用深色底 + 红色心形（底色不要跟着变红，否则红心压在红底上糊成一团） */
-    .danbooru-favorite-button.favorited {
+    .lywma-danbooru-favorite-button.favorited {
         background-color: rgba(0, 0, 0, 0.5) !important;
         color: #fff !important;
     }
 
-    .danbooru-favorite-button.favorited:hover {
+    .lywma-danbooru-favorite-button.favorited:hover {
         background-color: rgba(123, 104, 238, 0.9) !important; /* 统一使用紫色悬浮效果 */
     }
 
     /* 作者按钮：当前正在按该作者筛选时保持高亮 */
-    .danbooru-author-button.active {
+    .lywma-danbooru-author-button.active {
         background-color: rgba(46, 111, 230, 0.9) !important;
     }
 
     /* 面板「作者」输入：右侧给清空 × 留位（.sg-input 的 padding 带 !important，需在此覆盖） */
-    .danbooru-author-input {
+    .lywma-danbooru-author-input {
         padding-right: 20px !important;
     }
 
     /* 统一所有按钮的悬浮样式 */
-    .danbooru-download-button:hover,
-    .danbooru-edit-button:hover {
+    .lywma-danbooru-download-button:hover,
+    .lywma-danbooru-edit-button:hover {
         background-color: rgba(123, 104, 238, 0.9) !important; /* 统一使用紫色悬浮效果 */
     }
 
     /* 可点击的tag样式 */
-    .danbooru-clickable-tag {
+    .lywma-danbooru-clickable-tag {
         cursor: pointer !important;
         transition: transform 0.1s, filter 0.1s !important;
     }
-    .danbooru-clickable-tag:hover {
+    .lywma-danbooru-clickable-tag:hover {
         transform: scale(1.05) !important;
         filter: brightness(1.2) !important;
     }
 
     /* 旧的、独立的按钮样式将被上面的新规则取代或覆盖，为了清晰起见，我将删除它们 */
     /* 收藏按钮样式 - 位于右上角最右侧 (旧) */
-    .danbooru-gallery .danbooru-image-grid .danbooru-image-wrapper .danbooru-favorite-button-old {
+    .lywma-danbooru-gallery .lywma-danbooru-image-grid .lywma-danbooru-image-wrapper .lywma-danbooru-favorite-button-old {
         position: absolute !important;
         top: 3px !important;
         right: 3px !important;
         bottom: auto !important;
         left: auto !important;
         border: none !important;
-        /* Keep this empty or remove it. The styles are now in .danbooru-image-buttons button */
+        /* Keep this empty or remove it. The styles are now in .lywma-danbooru-image-buttons button */
     }
     
-    /* All button styles are now handled by .danbooru-image-buttons and its children. */
+    /* All button styles are now handled by .lywma-danbooru-image-buttons and its children. */
     /* The individual hover/visibility rules are replaced by the container's hover effect. */
     
-    .danbooru-image-grid img {
+    .lywma-danbooru-image-grid img {
         width: 100%;
         height: auto;
         cursor: pointer;
@@ -11826,13 +11995,13 @@ $el("style", {
     /* NSFW 模糊：开启时把非普通 / 非全年龄 / 非安全分级的缩略图打码，按钮与点击不受影响。
                    注意：D/G 站的「敏感(sensitive)」不算 NSFW，不参与模糊。
        模糊只在卡片内裁切（wrapper 默认 overflow:visible，不能改全局），避免外溢/错位压到隔壁卡片。 */
-    .danbooru-image-wrapper.sg-nsfw-blur-item {
+    .lywma-danbooru-image-wrapper.sg-nsfw-blur-item {
         overflow: hidden !important;
     }
     /* NSFW 模糊卡片：用加载时生成的小尺寸模糊底图盖在原图上，原图隐藏。
        不再给成百上千张原图套 CSS blur 滤镜，移动画布时不会因为大量滤镜层掉帧。
        底图从 24px 放大显示，本身已无细节；关闭模糊时隐藏底图并恢复原图。 */
-    .danbooru-image-wrapper > .sg-nsfw-blur-thumb {
+    .lywma-danbooru-image-wrapper > .sg-nsfw-blur-thumb {
         position: absolute !important;
         left: 0 !important;
         top: 0 !important;
@@ -11850,33 +12019,33 @@ $el("style", {
     }
     /* 网格模式有更高优先级的 img { height:auto !important }，会把缩略图按自身
        5px 宽高比撑高，底部短一截露出原图/背景，表现为圆角错位。这里用更高优先级钉满。 */
-    .danbooru-gallery .sg-gallery-grid .danbooru-image-wrapper > .sg-nsfw-blur-thumb {
+    .lywma-danbooru-gallery .sg-gallery-grid .lywma-danbooru-image-wrapper > .sg-nsfw-blur-thumb {
         width: 100% !important;
         height: 100% !important;
     }
-    .danbooru-gallery:not(.sg-nsfw-blur-off) .danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-has-thumb > img:not(.sg-nsfw-blur-thumb) {
+    .lywma-danbooru-gallery:not(.sg-nsfw-blur-off) .lywma-danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-has-thumb > img:not(.sg-nsfw-blur-thumb) {
         visibility: hidden !important;
     }
-    .danbooru-gallery:not(.sg-nsfw-blur-off) .danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-has-thumb > .sg-nsfw-blur-thumb {
+    .lywma-danbooru-gallery:not(.sg-nsfw-blur-off) .lywma-danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-has-thumb > .sg-nsfw-blur-thumb {
         display: block !important;
     }
     /* 只有极少数 canvas 无法生成底图时，才退回 CSS 模糊 */
-    .danbooru-gallery:not(.sg-nsfw-blur-off) .danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-blur-fallback:not(.sg-nsfw-has-thumb) > img:not(.sg-nsfw-blur-thumb) {
+    .lywma-danbooru-gallery:not(.sg-nsfw-blur-off) .lywma-danbooru-image-wrapper.sg-nsfw-blur-item.sg-nsfw-blur-fallback:not(.sg-nsfw-has-thumb) > img:not(.sg-nsfw-blur-thumb) {
         filter: blur(30px) brightness(0.72) saturate(0.82) !important;
         transform: scale(1.18);
         transform-origin: center center;
     }
     /* 状态条（加载中 / 没结果 / 出错）的皮肤由 js/theme/sg_state.js 统一提供 */
-    .danbooru-status.error { color: #ff8a8a; }
+    .lywma-danbooru-status.error { color: #ff8a8a; }
 
     /* 作者名输入框：宽度与 C 站保持一致（96px），不再自己撑宽 */
-    .danbooru-author-field {
+    .lywma-danbooru-author-field {
         flex: 0 1 96px;
         min-width: 72px;
         max-width: 96px;
     }
-    .danbooru-author-field .sg-input,
-    .danbooru-author-field .danbooru-author-input {
+    .lywma-danbooru-author-field .sg-input,
+    .lywma-danbooru-author-field .lywma-danbooru-author-input {
         width: 100% !important;
         flex: 1 1 auto !important;
     }
@@ -11884,48 +12053,48 @@ $el("style", {
     /* 收藏夹模式下灰掉、点不动的三项：排序 / 时间 / 分级。
        三个控件底色本来就是同一个 var(--sg-ctl)，所以这里只降透明度，
        千万别改背景色，否则分级会比另外两个明显偏黑。 */
-    .danbooru-sort-select.sg-select--locked,
-    .danbooru-period-select.sg-select--locked,
-    .danbooru-rating-select.sg-select--locked {
+    .lywma-danbooru-sort-select.sg-select--locked,
+    .lywma-danbooru-period-select.sg-select--locked,
+    .lywma-danbooru-rating-select.sg-select--locked {
         opacity: 0.42;
         cursor: not-allowed;
         pointer-events: none;
     }
     
         /* New Tooltip Styles */
-        @keyframes danbooru-tooltip-fade-in {
+        @keyframes lywma-danbooru-tooltip-fade-in {
             from { opacity: 0; transform: scale(0.95); }
             to { opacity: 1; transform: scale(1); }
         }
     
-        .danbooru-tag-tooltip {
+        .lywma-danbooru-tag-tooltip {
             background-color: #1c1d1f;
             border: 1px solid rgba(255, 255, 255, 0.14);
             border-radius: 6px;
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.7);
             padding: 8px;
             max-width: 600px;
-            animation: danbooru-tooltip-fade-in 0.15s ease-out;
+            animation: lywma-danbooru-tooltip-fade-in 0.15s ease-out;
             transition: opacity 0.15s, transform 0.15s;
             pointer-events: auto; /* 右键面板需可交互（复制按钮、移开关闭） */
         }
 
-        .danbooru-tooltip-copybar {
+        .lywma-danbooru-tooltip-copybar {
             display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 6px;
         }
-        .danbooru-tooltip-copy {
+        .lywma-danbooru-tooltip-copy {
             font-size: 11px; padding: 3px 10px; border-radius: 12px;
             border: 1px solid rgba(255, 255, 255, 0.18);
             background: rgba(255, 255, 255, 0.08); color: #e6e6e6; cursor: pointer;
         }
-        .danbooru-tooltip-copy:hover { background: rgba(255, 255, 255, 0.16); }
+        .lywma-danbooru-tooltip-copy:hover { background: rgba(255, 255, 255, 0.16); }
         /* P站：右键详情里的提示词区 + 复制提示词按钮 */
-        .danbooru-tooltip-copy-prompt {
+        .lywma-danbooru-tooltip-copy-prompt {
             border-color: rgba(123, 104, 238, 0.55);
             background: rgba(123, 104, 238, 0.18);
         }
-        .danbooru-tooltip-copy-prompt:hover { background: rgba(123, 104, 238, 0.32); }
-        .danbooru-tooltip-prompt-text {
+        .lywma-danbooru-tooltip-copy-prompt:hover { background: rgba(123, 104, 238, 0.32); }
+        .lywma-danbooru-tooltip-prompt-text {
             white-space: pre-wrap;
             word-break: break-word;
             user-select: text;
@@ -11939,46 +12108,46 @@ $el("style", {
             border-radius: 6px;
             padding: 6px 8px;
         }
-        .danbooru-tooltip-prompt-empty {
+        .lywma-danbooru-tooltip-prompt-empty {
             font-size: 0.8em;
             color: #8d9199;
         }
         /* P站搜索框 / 工具栏控件（与 C站搜索框同款，宽度自适应） */
         .pixiv-search-container { flex: 1 1 200px; min-width: 160px; }
-        .danbooru-pixiv-controls .sg-select { min-width: 96px; }
-        .danbooru-pixiv-controls .pixiv-format-select { width: 136px; }
+        .lywma-danbooru-pixiv-controls .sg-select { min-width: 96px; }
+        .lywma-danbooru-pixiv-controls .pixiv-format-select { width: 136px; }
 
-        .danbooru-tooltip-tags {
+        .lywma-danbooru-tooltip-tags {
             display: flex;
             flex-direction: column;
             gap: 8px; /* Space between sections */
         }
 
-        .danbooru-tooltip-section {
+        .lywma-danbooru-tooltip-section {
             display: flex;
             flex-direction: column;
         }
 
-        .danbooru-tooltip-upload-date {
+        .lywma-danbooru-tooltip-upload-date {
             color: #a0a3a8;
             font-size: 0.8em;
             margin-top: 2px;
         }
 
-        .danbooru-tooltip-category-header {
+        .lywma-danbooru-tooltip-category-header {
             font-size: 0.85em;
             font-weight: 600;
             color: #b0b3b8;
             margin-bottom: 4px;
         }
 
-        .danbooru-tooltip-tags-wrapper {
+        .lywma-danbooru-tooltip-tags-wrapper {
             display: flex;
             flex-wrap: wrap;
             gap: 4px;
         }
     
-        .danbooru-tooltip-tag {
+        .lywma-danbooru-tooltip-tag {
             font-size: 0.8em;
             font-weight: 500;
             color: white;
@@ -11988,16 +12157,16 @@ $el("style", {
             transition: none; /* Remove transitions */
         }
     
-        .danbooru-tooltip-tag:hover {
+        .lywma-danbooru-tooltip-tag:hover {
             transform: none; /* Remove hover effect */
             filter: none; /* Remove hover effect */
         }
     
-        .danbooru-tooltip-tag.copied {
-            animation: danbooru-tag-copied-animation 0.6s ease-out;
+        .lywma-danbooru-tooltip-tag.copied {
+            animation: lywma-danbooru-tag-copied-animation 0.6s ease-out;
         }
     
-        @keyframes danbooru-tag-copied-animation {
+        @keyframes lywma-danbooru-tag-copied-animation {
             0% { transform: scale(1); }
             50% { transform: scale(1.1); background-color: #ffffff; color: #000000; }
             100% { transform: scale(1); }
@@ -12005,22 +12174,22 @@ $el("style", {
         
         /* Tag Colors */
         /* Tag Colors based on new categories */
-        .danbooru-tooltip-tag.tag-category-artist { background-color: #FFF3CD; color: #664D03; } /* Artist: Light Yellow */
-        .danbooru-tooltip-tag.tag-category-copyright { background-color: #F8D7DA; color: #58151D; } /* Copyright: Light Pink */
-        .danbooru-tooltip-tag.tag-category-character { background-color: #D4EDDA; color: #155724; } /* Character: Light Green */
-        .danbooru-tooltip-tag.tag-category-general { background-color: #D1ECF1; color: #0C5460; } /* General: Light Blue */
-        .danbooru-tooltip-tag.tag-category-meta { background-color: #F8F9FA; color: #383D41; border: 1px solid #DFE2E5; } /* Meta: Light Grey */
+        .lywma-danbooru-tooltip-tag.tag-category-artist { background-color: #FFF3CD; color: #664D03; } /* Artist: Light Yellow */
+        .lywma-danbooru-tooltip-tag.tag-category-copyright { background-color: #F8D7DA; color: #58151D; } /* Copyright: Light Pink */
+        .lywma-danbooru-tooltip-tag.tag-category-character { background-color: #D4EDDA; color: #155724; } /* Character: Light Green */
+        .lywma-danbooru-tooltip-tag.tag-category-general { background-color: #D1ECF1; color: #0C5460; } /* General: Light Blue */
+        .lywma-danbooru-tooltip-tag.tag-category-meta { background-color: #F8F9FA; color: #383D41; border: 1px solid #DFE2E5; } /* Meta: Light Grey */
 
-        .danbooru-layered-error {
+        .lywma-danbooru-layered-error {
             width: 100%;
             color: #ffd8d8;
             line-height: 1.45;
             font-size: 12px;
         }
-        .danbooru-error-wrapper {
+        .lywma-danbooru-error-wrapper {
             position: relative;
         }
-        .danbooru-error-merge-badge {
+        .lywma-danbooru-error-merge-badge {
             position: absolute;
             top: 6px;
             right: 6px;
@@ -12033,45 +12202,45 @@ $el("style", {
             font-weight: 700;
             z-index: 1;
         }
-        .danbooru-layered-error-title {
+        .lywma-danbooru-layered-error-title {
             color: #ffb3b3;
             font-size: 13px;
             font-weight: 700;
             margin-bottom: 6px;
         }
-        .danbooru-layered-error-summary {
+        .lywma-danbooru-layered-error-summary {
             color: #ffffff;
             font-weight: 600;
             margin-bottom: 8px;
         }
-        .danbooru-layered-error-section {
+        .lywma-danbooru-layered-error-section {
             margin-top: 8px;
         }
-        .danbooru-layered-error-label {
+        .lywma-danbooru-layered-error-label {
             color: #ffb3b3;
             font-weight: 700;
             margin-bottom: 3px;
         }
-        .danbooru-layered-error-list {
+        .lywma-danbooru-layered-error-list {
             margin: 0;
             padding-left: 16px;
         }
-        .danbooru-layered-error-list li {
+        .lywma-danbooru-layered-error-list li {
             margin: 2px 0;
         }
-        .danbooru-layered-error-details {
+        .lywma-danbooru-layered-error-details {
             margin-top: 10px;
             padding: 6px 8px;
             border: 1px solid rgba(255, 107, 107, 0.45);
             border-radius: 6px;
             background: rgba(0, 0, 0, 0.22);
         }
-        .danbooru-layered-error-details summary {
+        .lywma-danbooru-layered-error-details summary {
             cursor: pointer;
             color: #ffd0d0;
             font-weight: 600;
         }
-        .danbooru-layered-error-details pre {
+        .lywma-danbooru-layered-error-details pre {
             margin: 8px 0 0;
             max-height: 180px;
             overflow: auto;
@@ -12080,19 +12249,19 @@ $el("style", {
             color: #f5f5f5;
             font-size: 11px;
         }
-        .danbooru-layered-error-tip {
+        .lywma-danbooru-layered-error-tip {
             margin-top: 8px;
             color: #ffe7a3;
             font-size: 11px;
         }
         
         /* 黑名单对话框样式 */
-        .danbooru-blacklist-dialog * { box-sizing: border-box; }
-        .danbooru-blacklist-dialog textarea:focus { outline: 2px solid #7B68EE; }
-        .danbooru-blacklist-dialog button:hover { opacity: 0.9; }
+        .lywma-danbooru-blacklist-dialog * { box-sizing: border-box; }
+        .lywma-danbooru-blacklist-dialog textarea:focus { outline: 2px solid #7B68EE; }
+        .lywma-danbooru-blacklist-dialog button:hover { opacity: 0.9; }
         
         /* 语言切换按钮样式 */
-        .danbooru-language-button {
+        .lywma-danbooru-language-button {
             flex-grow: 0;
             width: auto;
             aspect-ratio: 1;
@@ -12103,15 +12272,15 @@ $el("style", {
             cursor: pointer;
             transition: background-color 0.2s, transform 0.2s;
         }
-        .danbooru-language-button:hover {
+        .lywma-danbooru-language-button:hover {
             background-color: var(--comfy-menu-bg);
             transform: scale(1.1);
         }
-        .danbooru-language-button .icon {
+        .lywma-danbooru-language-button .icon {
             width: 16px;
             height: 16px;
         }
-        .danbooru-language-select-button {
+        .lywma-danbooru-language-select-button {
             padding: 8px 16px;
             border: 2px solid var(--input-border-color);
             border-radius: 6px;
@@ -12122,27 +12291,27 @@ $el("style", {
             font-weight: normal;
             transition: all 0.2s ease;
         }
-        .danbooru-language-select-button.active {
+        .lywma-danbooru-language-select-button.active {
             border-color: #7B68EE;
             background-color: #7B68EE;
             color: white;
             font-weight: 600;
         }
-        .danbooru-language-select-button:hover:not(.active) {
+        .lywma-danbooru-language-select-button:hover:not(.active) {
             border-color: #9a8ee8;
             background-color: rgba(123, 104, 238, 0.1);
         }
         /* 设置对话框样式 */
-        .danbooru-settings-dialog * {
+        .lywma-danbooru-settings-dialog * {
             box-sizing: border-box;
         }
         
-        .danbooru-settings-dialog {
+        .lywma-danbooru-settings-dialog {
             /* backdrop-filter: blur(3px); */
             /* -webkit-backdrop-filter: blur(3px); */
         }
         
-        .danbooru-settings-dialog-content {
+        .lywma-danbooru-settings-dialog-content {
             animation: fadeInScale 0.3s ease-out;
         }
         
@@ -12157,37 +12326,37 @@ $el("style", {
             }
         }
         
-        .danbooru-settings-dialog-content h2 {
+        .lywma-danbooru-settings-dialog-content h2 {
             padding: 0 10px 12px 10px !important;
         }
 
-        .danbooru-settings-section {
+        .lywma-danbooru-settings-section {
             transition: all 0.2s ease;
             box-shadow: 0 1px 3px rgba(0,0,0,0.1);
             margin-bottom: 24px !important;
         }
         
-        .danbooru-settings-section:hover {
+        .lywma-danbooru-settings-section:hover {
             transform: translateY(-2px);
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
         }
         
-        .danbooru-settings-dialog button:hover {
+        .lywma-danbooru-settings-dialog button:hover {
             opacity: 0.9;
             transform: translateY(-1px);
         }
         
-        .danbooru-settings-dialog button:focus {
+        .lywma-danbooru-settings-dialog button:focus {
             outline: 2px solid #7B68EE;
             outline-offset: 2px;
         }
         
-        .danbooru-settings-dialog textarea:focus {
+        .lywma-danbooru-settings-dialog textarea:focus {
             outline: 2px solid #7B68EE;
             outline-offset: 1px;
         }
         
-        .danbooru-settings-sidebar {
+        .lywma-danbooru-settings-sidebar {
             display: flex;
             flex-direction: column;
             gap: 5px;
@@ -12245,37 +12414,37 @@ $el("style", {
         }
 
         /* 设置对话框滚动容器样式 */
-        .danbooru-settings-scroll-container {
+        .lywma-danbooru-settings-scroll-container {
             scrollbar-width: thin;
             scrollbar-color: rgba(123, 104, 238, 0.6) transparent;
         }
         
-        .danbooru-settings-scroll-container::-webkit-scrollbar {
+        .lywma-danbooru-settings-scroll-container::-webkit-scrollbar {
             width: 8px;
         }
         
-        .danbooru-settings-scroll-container::-webkit-scrollbar-track {
+        .lywma-danbooru-settings-scroll-container::-webkit-scrollbar-track {
             background: transparent;
             border-radius: 4px;
         }
         
-        .danbooru-settings-scroll-container::-webkit-scrollbar-thumb {
+        .lywma-danbooru-settings-scroll-container::-webkit-scrollbar-thumb {
             background: rgba(123, 104, 238, 0.6);
             border-radius: 4px;
             transition: background 0.2s ease;
         }
         
-        .danbooru-settings-scroll-container::-webkit-scrollbar-thumb:hover {
+        .lywma-danbooru-settings-scroll-container::-webkit-scrollbar-thumb:hover {
             background: rgba(123, 104, 238, 0.8);
         }
         
-        .danbooru-settings-dialog button svg {
+        .lywma-danbooru-settings-dialog button svg {
             flex-shrink: 0;
             transition: transform 0.2s ease;
         }
 
         /* Toast提示样式 */
-        #danbooru-gallery-toast-container {
+        #lywma-danbooru-gallery-toast-container {
             position: fixed;
             top: 20px;
             right: 20px;
@@ -12285,7 +12454,7 @@ $el("style", {
             gap: 8px;
             align-items: flex-end;
         }
-        .danbooru-toast {
+        .lywma-danbooru-toast {
             padding: 12px 20px;
             border-radius: 6px;
             color: white;
@@ -12298,22 +12467,22 @@ $el("style", {
             transform: translateX(100%);
             transition: opacity 0.3s ease-out, transform 0.3s ease-out;
         }
-        .danbooru-toast.show {
+        .lywma-danbooru-toast.show {
             opacity: 1;
             transform: translateX(0);
         }
 
-        .danbooru-toast-success {
+        .lywma-danbooru-toast-success {
             background-color: #28a745;
             border-left: 4px solid #1e7e34;
         }
 
-        .danbooru-toast-error {
+        .lywma-danbooru-toast-error {
             background-color: #dc3545;
             border-left: 4px solid #bd2130;
         }
 
-        .danbooru-toast-info {
+        .lywma-danbooru-toast-info {
             background-color: #17a2b8;
             border-left: 4px solid #117a8b;
         }
@@ -12329,7 +12498,7 @@ $el("style", {
             }
         }
 
-        .danbooru-toast.fade-out {
+        .lywma-danbooru-toast.fade-out {
             animation: toastFadeOut 0.3s ease-out forwards;
         }
 
@@ -12345,7 +12514,7 @@ $el("style", {
         }
 
         /* C站卡片「查找模型」结果弹窗 */
-        .danbooru-civ-res-overlay {
+        .lywma-danbooru-civ-res-overlay {
             position: fixed;
             inset: 0;
             z-index: 100000;
@@ -12354,7 +12523,7 @@ $el("style", {
             align-items: center;
             justify-content: center;
         }
-        .danbooru-civ-res-box {
+        .lywma-danbooru-civ-res-box {
             width: min(560px, 94vw);
             max-height: 74vh;
             display: flex;
@@ -12367,7 +12536,7 @@ $el("style", {
             font-size: 13px;
             overflow: hidden;
         }
-        .danbooru-civ-res-head {
+        .lywma-danbooru-civ-res-head {
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -12376,7 +12545,7 @@ $el("style", {
             font-weight: 600;
             font-size: 14px;
         }
-        .danbooru-civ-res-close {
+        .lywma-danbooru-civ-res-close {
             background: transparent;
             border: none;
             color: rgba(255, 255, 255, 0.7);
@@ -12386,20 +12555,20 @@ $el("style", {
             padding: 0 4px;
             border-radius: 6px;
         }
-        .danbooru-civ-res-close:hover {
+        .lywma-danbooru-civ-res-close:hover {
             color: #fff;
             background: rgba(255, 255, 255, 0.1);
         }
-        .danbooru-civ-res-list {
+        .lywma-danbooru-civ-res-list {
             padding: 4px 14px 12px;
             overflow-y: auto;
         }
-        .danbooru-civ-res-tip {
+        .lywma-danbooru-civ-res-tip {
             padding: 14px 6px;
             color: rgba(255, 255, 255, 0.65);
         }
         /* 分类标题：基础模型 / LoRA 模型 / 其他资源 */
-        .danbooru-civ-res-sec {
+        .lywma-danbooru-civ-res-sec {
             display: flex;
             align-items: center;
             gap: 6px;
@@ -12409,7 +12578,7 @@ $el("style", {
             letter-spacing: 0.4px;
             color: rgba(255, 255, 255, 0.55);
         }
-        .danbooru-civ-res-seccnt {
+        .lywma-danbooru-civ-res-seccnt {
             padding: 0 6px;
             border-radius: 999px;
             background: rgba(255, 255, 255, 0.1);
@@ -12418,7 +12587,7 @@ $el("style", {
             font-weight: 600;
             line-height: 16px;
         }
-        .danbooru-civ-res-item {
+        .lywma-danbooru-civ-res-item {
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -12426,16 +12595,16 @@ $el("style", {
             padding: 8px 4px;
             border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         }
-        .danbooru-civ-res-item:last-child {
+        .lywma-danbooru-civ-res-item:last-child {
             border-bottom: none;
         }
-        .danbooru-civ-res-info {
+        .lywma-danbooru-civ-res-info {
             min-width: 0;
             display: flex;
             flex-direction: column;
             gap: 2px;
         }
-        .danbooru-civ-res-name {
+        .lywma-danbooru-civ-res-name {
             font-weight: 600;
             font-size: 13.5px;
             color: #eef2fb;
@@ -12444,32 +12613,32 @@ $el("style", {
             text-decoration-color: rgba(238, 242, 251, 0.45);
             text-underline-offset: 3px;
         }
-        .danbooru-civ-res-sub {
+        .lywma-danbooru-civ-res-sub {
             font-size: 11.5px;
             color: rgba(255, 255, 255, 0.55);
             word-break: break-all;
         }
-        .danbooru-civ-res-state {
+        .lywma-danbooru-civ-res-state {
             flex: 0 0 auto;
             padding: 3px 9px;
             border-radius: 999px;
             font-size: 11px;
             white-space: nowrap;
         }
-        .danbooru-civ-res-state.exists {
+        .lywma-danbooru-civ-res-state.exists {
             background: rgba(56, 160, 90, 0.25);
             color: #7ee2a0;
         }
-        .danbooru-civ-res-state.missing {
+        .lywma-danbooru-civ-res-state.missing {
             background: rgba(160, 160, 160, 0.18);
             color: #b9b9b9;
         }
-        .danbooru-civ-res-headbtns {
+        .lywma-danbooru-civ-res-headbtns {
             display: flex;
             align-items: center;
             gap: 8px;
         }
-        .danbooru-civ-res-mabtn {
+        .lywma-danbooru-civ-res-mabtn {
             padding: 3px 10px;
             border-radius: 999px;
             border: 1px solid rgba(108, 140, 255, 0.55);
@@ -12480,19 +12649,19 @@ $el("style", {
             cursor: pointer;
             white-space: nowrap;
         }
-        .danbooru-civ-res-mabtn:hover {
+        .lywma-danbooru-civ-res-mabtn:hover {
             background: rgba(108, 140, 255, 0.32);
             color: #fff;
         }
-        .danbooru-civ-res-mabtn.disabled,
-        .danbooru-civ-res-mabtn:disabled {
+        .lywma-danbooru-civ-res-mabtn.disabled,
+        .lywma-danbooru-civ-res-mabtn:disabled {
             opacity: 0.45;
             cursor: not-allowed;
         }
         /* 右侧列用 grid 固定列宽：[操作位 58px] [类型胶囊 60px] [权重 28px]，列间隙 8px。
            这样基础模型行（CHECKPOINT 胶囊横跨 类型+权重 两列）和 LoRA 行（胶囊+权重框）的
            下载钮/已安装位置、类型胶囊左缘、权重框右缘全部上下对齐 */
-        .danbooru-civ-res-ctrl {
+        .lywma-danbooru-civ-res-ctrl {
             flex: 0 0 auto;
             display: grid;
             grid-template-columns: 58px 60px 28px;
@@ -12500,10 +12669,10 @@ $el("style", {
             align-items: center;
         }
         /* 下载中/失败重试时操作位内容变宽（进度条+取消 / 错误+重试），临时让操作位列自适应宽度 */
-        .danbooru-civ-res-ctrl.danbooru-civ-res-ctrl-busy {
+        .lywma-danbooru-civ-res-ctrl.lywma-danbooru-civ-res-ctrl-busy {
             grid-template-columns: auto 60px 28px;
         }
-        .danbooru-civ-res-slot {
+        .lywma-danbooru-civ-res-slot {
             display: flex;
             align-items: center;
             justify-content: flex-end;
@@ -12511,7 +12680,7 @@ $el("style", {
             min-width: 0;
         }
         /* 圆形下载按钮（参考 C站资源列表的蓝色圆钮） */
-        .danbooru-civ-res-dlbtn {
+        .lywma-danbooru-civ-res-dlbtn {
             width: 26px;
             height: 26px;
             padding: 0;
@@ -12525,12 +12694,12 @@ $el("style", {
             cursor: pointer;
             flex: 0 0 auto;
         }
-        .danbooru-civ-res-dlbtn:hover {
+        .lywma-danbooru-civ-res-dlbtn:hover {
             background: #5b94ff;
         }
         /* 类型标签：参考用户 P 图比例——CHECKPOINT 胶囊保持宽（106px），LORA 胶囊加宽到 60px（原来约 46px），
            每行整体靠右对齐，权重框贴最右，视觉上与 CHECKPOINT 胶囊右缘对齐 */
-        .danbooru-civ-res-type {
+        .lywma-danbooru-civ-res-type {
             flex: 0 0 auto;
             width: 60px;
             padding: 3px 0;
@@ -12545,14 +12714,14 @@ $el("style", {
             white-space: nowrap;
             text-transform: uppercase;
         }
-        .danbooru-civ-res-type.ckpt {
+        .lywma-danbooru-civ-res-type.ckpt {
             grid-column: 2 / span 2;
             justify-self: stretch;
             width: auto;
             font-size: 10.5px;
         }
         /* 权重方块（LoRA 行右侧，参考 C站 的权重框） */
-        .danbooru-civ-res-weight {
+        .lywma-danbooru-civ-res-weight {
             flex: 0 0 auto;
             width: 28px;
             padding: 3px 0;
@@ -12565,7 +12734,7 @@ $el("style", {
             text-align: center;
             white-space: nowrap;
         }
-        .danbooru-civ-res-btn {
+        .lywma-danbooru-civ-res-btn {
             flex: 0 0 auto;
             padding: 3px 10px;
             border-radius: 7px;
@@ -12577,39 +12746,39 @@ $el("style", {
             cursor: pointer;
             white-space: nowrap;
         }
-        .danbooru-civ-res-btn:hover {
+        .lywma-danbooru-civ-res-btn:hover {
             background: #4569ad;
             border-color: #7ea6f0;
         }
-        .danbooru-civ-res-cancel {
+        .lywma-danbooru-civ-res-cancel {
             border-color: #6b4a4a;
             background: #4a2f2f;
             color: #ffd9d9;
         }
-        .danbooru-civ-res-cancel:hover {
+        .lywma-danbooru-civ-res-cancel:hover {
             background: #633d3d;
             border-color: #a86a6a;
         }
-        .danbooru-civ-res-prog {
+        .lywma-danbooru-civ-res-prog {
             display: flex;
             align-items: center;
             gap: 6px;
         }
-        .danbooru-civ-res-progtrack {
+        .lywma-danbooru-civ-res-progtrack {
             width: 70px;
             height: 6px;
             border-radius: 3px;
             background: rgba(255, 255, 255, 0.12);
             overflow: hidden;
         }
-        .danbooru-civ-res-progfill {
+        .lywma-danbooru-civ-res-progfill {
             width: 0%;
             height: 100%;
             border-radius: 3px;
             background: #6c8cff;
             transition: width 0.25s linear;
         }
-        .danbooru-civ-res-progtxt {
+        .lywma-danbooru-civ-res-progtxt {
             font-size: 11px;
             color: rgba(255, 255, 255, 0.65);
             white-space: nowrap;
@@ -12622,10 +12791,10 @@ $el("style", {
 $el("style", {
     textContent: `
     /* 编辑面板样式 */
-    .danbooru-edit-panel-content {
+    .lywma-danbooru-edit-panel-content {
         position: relative;
     }
-    .danbooru-edit-panel-close-button {
+    .lywma-danbooru-edit-panel-close-button {
         background: transparent;
         border: none;
         color: var(--comfy-input-text);
@@ -12637,40 +12806,40 @@ $el("style", {
         justify-content: center;
         transition: background-color 0.2s, transform 0.2s;
     }
-    .danbooru-edit-panel-close-button:hover {
+    .lywma-danbooru-edit-panel-close-button:hover {
         background-color: rgba(255, 255, 255, 0.15);
         transform: rotate(90deg);
     }
     /* Styles for the new copy and reset buttons */
-    .danbooru-edit-panel-content button {
+    .lywma-danbooru-edit-panel-content button {
         transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
     }
-    .danbooru-edit-panel-content button:hover {
+    .lywma-danbooru-edit-panel-content button:hover {
         background-color: rgba(123, 104, 238, 0.2); /* 统一紫色悬浮效果，增强视觉强度 */
         border-color: #7B68EE;
         color: white; /* 悬浮时文字改为白色，提高对比度 */
         transform: translateY(-2px);
     }
-    .danbooru-edit-panel-content button:active {
+    .lywma-danbooru-edit-panel-content button:active {
         background-color: rgba(123, 104, 238, 0.3); /* 点击时进一步加深 */
         transform: translateY(0);
     }
-    .danbooru-edit-tags-container {
+    .lywma-danbooru-edit-tags-container {
         scrollbar-width: thin;
         scrollbar-color: #555 #333;
     }
-    .danbooru-edit-tags-container::-webkit-scrollbar {
+    .lywma-danbooru-edit-tags-container::-webkit-scrollbar {
         width: 6px;
     }
-    .danbooru-edit-tags-container::-webkit-scrollbar-track {
+    .lywma-danbooru-edit-tags-container::-webkit-scrollbar-track {
         background: #333;
         border-radius: 3px;
     }
-    .danbooru-edit-tags-container::-webkit-scrollbar-thumb {
+    .lywma-danbooru-edit-tags-container::-webkit-scrollbar-thumb {
         background: #555;
         border-radius: 3px;
     }
-    .danbooru-edit-tags-container::-webkit-scrollbar-thumb:hover {
+    .lywma-danbooru-edit-tags-container::-webkit-scrollbar-thumb:hover {
         background: #777;
     }
     `,
@@ -12679,20 +12848,20 @@ $el("style", {
 
 $el("style", {
     textContent: `
-    .danbooru-tag-context-menu {
+    .lywma-danbooru-tag-context-menu {
         /* Styles are set in JS, but we can add basics here */
     }
-    .danbooru-context-menu-item {
+    .lywma-danbooru-context-menu-item {
         padding: 8px 12px;
         cursor: pointer;
         font-size: 14px;
         border-radius: 4px;
         transition: background-color 0.2s;
     }
-    .danbooru-context-menu-item:hover {
+    .lywma-danbooru-context-menu-item:hover {
         background-color: rgba(123, 104, 238, 0.3);
     }
-    .danbooru-add-tag-button {
+    .lywma-danbooru-add-tag-button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -12707,13 +12876,13 @@ $el("style", {
         margin-left: 5px;
         transition: all 0.2s;
     }
-    .danbooru-add-tag-button:hover {
+    .lywma-danbooru-add-tag-button:hover {
         background-color: rgba(123, 104, 238, 0.3);
         color: white;
         border-style: solid;
         border-color: #7B68EE;
     }
-    .danbooru-add-tag-input {
+    .lywma-danbooru-add-tag-input {
         background-color: var(--comfy-input-bg);
         border: 1px solid #7B68EE;
         color: var(--comfy-input-text);
@@ -12723,7 +12892,7 @@ $el("style", {
         margin-left: 5px;
         outline: none;
     }
-    .danbooru-reset-tags-button {
+    .lywma-danbooru-reset-tags-button {
         padding: 8px 15px;
         border: 1px solid #7B68EE;
         border-radius: 6px;
@@ -12737,17 +12906,17 @@ $el("style", {
         align-items: center;
         gap: 8px;
     }
-    .danbooru-reset-tags-button:hover {
+    .lywma-danbooru-reset-tags-button:hover {
         background-color: rgba(123, 104, 238, 0.2);
         border-color: #7B68EE;
         color: white;
         transform: translateY(-2px);
     }
-    .danbooru-add-tag-container {
+    .lywma-danbooru-add-tag-container {
         position: relative;
         display: inline-block;
     }
-    .danbooru-add-tag-input {
+    .lywma-danbooru-add-tag-input {
         background-color: var(--comfy-input-bg);
         border: 1px solid #7B68EE;
         color: var(--comfy-input-text);
@@ -12758,10 +12927,10 @@ $el("style", {
         width: 120px;
     }
     /* These panels are now attached to body, so they need absolute positioning relative to viewport */
-    .danbooru-add-tag-container .danbooru-suggestions-panel,
-    .danbooru-add-tag-container .danbooru-chinese-suggestions-panel,
-    .danbooru-suggestions-panel, /* Add rule for when it's a direct child of body */
-    .danbooru-chinese-suggestions-panel {
+    .lywma-danbooru-add-tag-container .lywma-danbooru-suggestions-panel,
+    .lywma-danbooru-add-tag-container .lywma-danbooru-chinese-suggestions-panel,
+    .lywma-danbooru-suggestions-panel, /* Add rule for when it's a direct child of body */
+    .lywma-danbooru-chinese-suggestions-panel {
         position: absolute; /* Changed from relative to absolute */
         z-index: 10003; /* Ensure it's on top of the edit panel */
         width: auto;
@@ -12776,14 +12945,14 @@ $el("style", {
 
 $el("style", {
     textContent: `
-    .danbooru-settings-section {
+    .lywma-danbooru-settings-section {
         padding: 16px;
         border: 1px solid var(--input-border-color);
         border-radius: 8px;
         background-color: var(--comfy-input-bg);
     }
-    .danbooru-settings-dialog input[type="datetime-local"],
-    .danbooru-settings-dialog input[type="number"] {
+    .lywma-danbooru-settings-dialog input[type="datetime-local"],
+    .lywma-danbooru-settings-dialog input[type="number"] {
         background-color: var(--comfy-menu-bg);
         color: var(--comfy-input-text);
         border: 1px solid var(--input-border-color);
@@ -12791,7 +12960,7 @@ $el("style", {
         padding: 8px;
         user-select: none;
     }
-    .danbooru-primary-button {
+    .lywma-danbooru-primary-button {
         padding: 10px 20px;
         border: 2px solid #7B68EE;
         border-radius: 6px;
@@ -12802,18 +12971,18 @@ $el("style", {
         font-weight: 600;
         transition: all 0.2s ease;
     }
-    .danbooru-radio-group {
+    .lywma-danbooru-radio-group {
         display: flex;
         justify-content: center;
         align-items: center;
         gap: 20px;
         margin: 10px 0;
     }
-    .danbooru-radio-button-wrapper {
+    .lywma-danbooru-radio-button-wrapper {
         flex: 0 0 auto;
         min-width: 140px;
     }
-    .danbooru-radio-label {
+    .lywma-danbooru-radio-label {
         padding: 12px 20px;
         cursor: pointer;
         transition: all 0.3s ease;
@@ -12832,14 +13001,14 @@ $el("style", {
         position: relative;
         overflow: hidden;
     }
-    .danbooru-radio-label:hover {
+    .lywma-danbooru-radio-label:hover {
         background-color: rgba(123, 104, 238, 0.1);
         border-color: #7B68EE;
         color: #7B68EE;
         transform: translateY(-2px);
         box-shadow: 0 4px 12px rgba(123, 104, 238, 0.3);
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked {
         background-color: transparent;
         color: white;
         border-color: #7B68EE;
@@ -12847,7 +13016,7 @@ $el("style", {
         transform: translateY(-1px);
         font-weight: 600;
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked::before {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked::before {
         content: "";
         position: absolute;
         top: 0;
@@ -12860,7 +13029,7 @@ $el("style", {
         transform: scaleX(1);
         transform-origin: left;
     }
-    .danbooru-radio-label::before {
+    .lywma-danbooru-radio-label::before {
         content: "";
         position: absolute;
         top: 0;
@@ -12873,24 +13042,24 @@ $el("style", {
         transform: scaleX(0);
         transform-origin: right;
     }
-    .danbooru-radio-label:hover::before {
+    .lywma-danbooru-radio-label:hover::before {
         transform: scaleX(1);
         transform-origin: left;
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked:hover::before {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked:hover::before {
         transform: scaleX(1);
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked:hover {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked:hover {
         background-color: transparent;
         color: white;
         border-color: #9a8ee8;
         transform: translateY(-3px);
         box-shadow: 0 6px 16px rgba(123, 104, 238, 0.5);
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked:hover::before {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked:hover::before {
         background-color: #9a8ee8;
     }
-    .danbooru-radio-indicator {
+    .lywma-danbooru-radio-indicator {
         display: inline-block;
         width: 14px;
         height: 14px;
@@ -12902,15 +13071,15 @@ $el("style", {
         z-index: 1;
         position: relative;
     }
-    .danbooru-radio-label:hover .danbooru-radio-indicator {
+    .lywma-danbooru-radio-label:hover .lywma-danbooru-radio-indicator {
         border-color: #7B68EE;
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked .danbooru-radio-indicator {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked .lywma-danbooru-radio-indicator {
         background-color: #7B68EE;
         border-color: #7B68EE;
         position: relative;
     }
-    .danbooru-settings-dialog .danbooru-radio-label.checked .danbooru-radio-indicator::before {
+    .lywma-danbooru-settings-dialog .lywma-danbooru-radio-label.checked .lywma-danbooru-radio-indicator::before {
         content: "";
         position: absolute;
         top: 50%;
@@ -12922,7 +13091,7 @@ $el("style", {
         transform: translate(-50%, -50%);
         z-index: 1;
     }
-   .danbooru-input-row {
+   .lywma-danbooru-input-row {
        display: flex;
        justify-content: space-between;
        align-items: center;
@@ -12933,13 +13102,13 @@ $el("style", {
        cursor: pointer;
        user-select: none;
    }
-   .danbooru-input-row:hover {
+   .lywma-danbooru-input-row:hover {
        background-color: rgba(255, 255, 255, 0.1);
    }
-   .danbooru-input-row input {
+   .lywma-danbooru-input-row input {
        cursor: pointer;
    }
-    .danbooru-dialog-button--secondary {
+    .lywma-danbooru-dialog-button--secondary {
        padding: 8px 16px;
        border: 1px solid var(--input-border-color);
        border-radius: 6px;
@@ -12948,14 +13117,14 @@ $el("style", {
        cursor: pointer;
        transition: all 0.2s ease;
    }
-   .danbooru-dialog-button--secondary:hover {
+   .lywma-danbooru-dialog-button--secondary:hover {
        background-color: var(--comfy-menu-bg);
        border-color: #999;
        transform: translateY(-2px);
        box-shadow: 0 2px 4px rgba(0,0,0,0.2);
    }
 
-   .danbooru-dialog-button--primary {
+   .lywma-danbooru-dialog-button--primary {
        padding: 8px 16px;
        border: 1px solid #7B68EE;
        border-radius: 6px;
@@ -12965,7 +13134,7 @@ $el("style", {
        font-weight: 600;
        transition: all 0.2s ease;
    }
-   .danbooru-dialog-button--primary:hover {
+   .lywma-danbooru-dialog-button--primary:hover {
        background-color: #9a8ee8;
        border-color: #9a8ee8;
        transform: translateY(-2px);
@@ -12979,7 +13148,7 @@ $el("style", {
 $el("style", {
     textContent: `
     /* "已编辑" 提示样式 */
-    .danbooru-edited-indicator {
+    .lywma-danbooru-edited-indicator {
         position: absolute;
         top: 5px;
         left: 5px;

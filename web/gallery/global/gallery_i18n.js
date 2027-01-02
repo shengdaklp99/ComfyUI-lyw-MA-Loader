@@ -1,3 +1,4 @@
+import { maStore } from "../theme/sg_state.js";
 /**
  * Gallery i18n (default English, follows ComfyUI Locale, MPL_LANG override).
  * Translates gallery UI chrome only; artwork titles/tags/prompts are data and are never touched.
@@ -649,16 +650,16 @@ export const GALLERY_I18N_EN = {
 const CJK_RE = /[\u4e00-\u9fff]/;
 const LEGACY_LANG_KEYS = ["MPL_LANG", "SG_LANG"];
 const SKIP_SELECTOR = [
-  ".danbooru-tooltip-prompt-text",
-  ".danbooru-tooltip-prompt-section",
-  ".danbooru-tooltip-tags",
-  ".danbooru-tooltip-tags-wrapper",
-  ".danbooru-tooltip-tag",
-  ".danbooru-clickable-tag",
-  ".danbooru-tag-hint-display",
-  ".danbooru-tag-tooltip",
-  ".danbooru-layered-error-details",
-  ".danbooru-author-input",
+  ".lywma-danbooru-tooltip-prompt-text",
+  ".lywma-danbooru-tooltip-prompt-section",
+  ".lywma-danbooru-tooltip-tags",
+  ".lywma-danbooru-tooltip-tags-wrapper",
+  ".lywma-danbooru-tooltip-tag",
+  ".lywma-danbooru-clickable-tag",
+  ".lywma-danbooru-tag-hint-display",
+  ".lywma-danbooru-tag-tooltip",
+  ".lywma-danbooru-layered-error-details",
+  ".lywma-danbooru-author-input",
   ".notranslate",
   "[translate=\"no\"]",
   "[data-no-i18n]",
@@ -669,13 +670,13 @@ const SKIP_SELECTOR = [
   "pre"
 ].join(",");
 const ROOT_SELECTOR = [
-  ".danbooru-gallery",
-  ".civitai-gallery",
-  "#mce-toast-container",
-  "[class^=\"danbooru-\"]",
-  "[class*=\" danbooru-\"]",
-  "[class^=\"civitai-\"]",
-  "[class*=\" civitai-\"]"
+  ".lywma-danbooru-gallery",
+  ".lywma-civitai-gallery",
+  "#lywma-mce-toast-container",
+  "[class^=\"lywma-danbooru-\"]",
+  "[class*=\" lywma-danbooru-\"]",
+  "[class^=\"lywma-civitai-\"]",
+  "[class*=\" lywma-civitai-\"]"
 ].join(",");
 const ATTRS = ["title", "placeholder", "aria-label"];
 const PATTERNS = [
@@ -717,7 +718,7 @@ function normalizeLang(v) {
 export function galleryResolveLanguage() {
   // 当前语言只跟随 ComfyUI 的 Comfy.Locale；清掉旧版遗留的独立语言覆盖，避免和 ComfyUI 设置不一致
   for (const k of LEGACY_LANG_KEYS) {
-    try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
+    try { maStore.removeItem(k); } catch (e) { /* ignore */ }
   }
   try {
     let locale = "";
@@ -727,7 +728,7 @@ export function galleryResolveLanguage() {
       locale = settings.getSettingValue("Comfy.Locale") || "";
     }
     if (!locale) {
-      try { locale = localStorage.getItem("Comfy.Locale") || ""; } catch (e) { /* ignore */ }
+      try { locale = maStore.getItem("Comfy.Locale") || ""; } catch (e) { /* ignore */ }
     }
     const l = normalizeLang(locale);
     if (l) return l;
@@ -860,27 +861,18 @@ export function gallerySetLanguage(lang) {
   }
   currentLang = l;
   galleryRefreshI18n();
-  document.dispatchEvent(new CustomEvent("gallery-language-changed", { detail: { language: l } }));
+  document.dispatchEvent(new CustomEvent("lywma-gallery-language-changed", { detail: { language: l } }));
 }
 
 export function installGalleryI18n() {
   if (installed) return;
   installed = true;
   for (const k of LEGACY_LANG_KEYS) {
-    try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
+    try { maStore.removeItem(k); } catch (e) { /* ignore */ }
   }
   currentLang = galleryResolveLanguage();
 
-  // Native dialogs (alert/confirm/prompt) — translate only the message argument.
-  try {
-    const _alert = window.alert.bind(window);
-    window.alert = (msg) => _alert(galleryTranslateText(String(msg)));
-    const _confirm = window.confirm.bind(window);
-    window.confirm = (msg) => _confirm(galleryTranslateText(String(msg)));
-    const _prompt = window.prompt.bind(window);
-    window.prompt = (msg, def) => _prompt(galleryTranslateText(String(msg)), def);
-  } catch (e) { /* ignore */ }
-
+  // 本地对话框使用画廊翻译，不修改 window 原生对话框。
   observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
       if (m.type === "childList") {
@@ -910,7 +902,7 @@ export function installGalleryI18n() {
     attributeFilter: ATTRS
   });
 
-  document.addEventListener("gallery-language-changed", () => galleryRefreshI18n());
+  document.addEventListener("lywma-gallery-language-changed", () => galleryRefreshI18n());
   // MA-Loader「其他设置 → 界面语言」是统一入口：切换后同步刷新画廊界面语言
   try {
     window.addEventListener("mpl-language-changed", (ev) => {

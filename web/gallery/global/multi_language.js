@@ -1,3 +1,4 @@
+import { maStore } from "../theme/sg_state.js";
 /**
  * 全局多语言系统
  * 支持多节点注册自己的翻译字典
@@ -56,7 +57,7 @@ class GlobalMultiLanguageManager {
     loadLanguageFromStorage() {
         // 语言只跟随 ComfyUI 的 Comfy.Locale，不再读取独立保存的全局语言，避免残留值覆盖 ComfyUI 设置
         try {
-            localStorage.removeItem(this.storageKey);
+            maStore.removeItem(this.storageKey);
         } catch (error) { /* ignore */ }
         try {
             let locale = "";
@@ -65,7 +66,7 @@ class GlobalMultiLanguageManager {
                 locale = settings.getSettingValue("Comfy.Locale") || "";
             }
             if (!locale) {
-                try { locale = localStorage.getItem("Comfy.Locale") || ""; } catch (error) { /* ignore */ }
+                try { locale = maStore.getItem("Comfy.Locale") || ""; } catch (error) { /* ignore */ }
             }
             const s = String(locale || "").trim().toLowerCase();
             if (s) this.currentLanguage = s.startsWith("zh") ? "zh" : "en";
@@ -80,7 +81,7 @@ class GlobalMultiLanguageManager {
      */
     saveLanguageToStorage() {
         try {
-            localStorage.removeItem(this.storageKey);
+            maStore.removeItem(this.storageKey);
         } catch (error) { /* ignore */ }
     }
 

@@ -46,6 +46,33 @@
 
 ---
 
+## 1.0.40（未发布）：M1K2 画廊隔离同步、槽位解析修订与画廊过滤摘要化
+
+> 待发布到 Comfy Registry。
+
+### 变更
+- **同步 M1K2 分享版画廊隔离**：
+  - 后端画廊接口改为独立路由 `/malora_gallery/*`、`/malora_civitai/*`；前端画廊样式类名和运行命名空间改为 `lywma-*`、`maSpace` / `maStore` / `maFetch`
+  - Danbooru / Gelbooru 账号信息单独保存到 `USER_DIR/gallery_auth.json`，认证接口不再返回明文 Key，也不再把登录参数拼进 URL；读取时无新文件则回退旧设置文件
+  - `utils.py` 读取 C 站 API Key 时优先使用用户目录设置，再回退画廊配置
+  - 保留本地「收藏夹 / 工作流 / 历史 / 作者」模式返回恢复选中卡片、页码、滚动位置的功能，并适配新的 `lywma-*` 类名
+- **槽位与工作流解析修订（`web/ma_power_lora.js`）**：
+  - 新增 `mplSavedMAStack`：已保存的 MA 节点在 `widgets_values` 只有占位 `[]` 时，优先读取显式非空执行栈或 `properties.lora_data_state`
+  - 兼容旧式子图节点定义和对象式连线（`origin_id` / `target_id`）；子图只遍历实际启用且接入工作流的节点
+  - 外部资源清单 LoRA 按文件名去重，并同步避免重复并入已有分组；仅单分支工作流才把外部资源并入该分组
+- **画廊过滤摘要化（`web/gallery/civitai_gallery/civitai_gallery.js`）**：
+  - 原先直接写在代码里的被过滤提示词样本改为「长度 + 候选索引 + SHA-256」规则；正负提示词继续按原来的小写子串规则在本地同步匹配，不请求外部服务
+- **中文词表去重（`gallery/danbooru_gallery/zh_cn/danbooru.csv`）**：
+  - 去掉与主词表 `all_tags_cn.json` 重复的 10,573 行，只保留 100 行补充映射；合并 `all_tags_cn.json` 后中英映射与原来逐项一致
+
+### 验证
+- 全部 `web/**/*.js` 通过 `node --check`；改动过的 Python 文件通过 `python -m py_compile`
+- 过滤摘要匹配用原规则样本对照测试 31 组，拦截结果全部一致
+- 精简前后词表合并结果比对一致（英译中 10,807 项、中译英 9,512 项）
+- 在运行中的 ComfyUI 页面验证：`/malora_gallery/user_auth`、`/malora_gallery/check_network` 返回 200，刷新后画廊节点 DOM 与控件正常生成
+
+---
+
 ## 1.0.39（已发布）：画布外浮窗、画廊原图下载修复与 Apple HIG 界面优化
 
 > 提交 `2c1d88c`，已发布到 Comfy Registry。

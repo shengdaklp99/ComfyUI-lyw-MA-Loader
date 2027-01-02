@@ -1,3 +1,6 @@
+import { galleryTranslateText as maDialogText } from "../global/gallery_i18n.js";
+const alert = msg => window.alert(maDialogText(String(msg)));
+import { maSpace, maFetch, maStore } from "../theme/sg_state.js";
 import "../theme/super_skin.js";
 import { installGalleryI18n } from "../global/gallery_i18n.js";
 import { app } from "/scripts/app.js";
@@ -8,6 +11,104 @@ installGalleryI18n();
 installZoomHide();
 /* 卡片按钮图标：统一换成圆润的白色线性 SVG（currentColor 继承按钮的 #fff）。
    三个常量集中放在这里，便于以后整体替换（图片卡、视频卡共用）。 */
+// M1K2 · 画廊内容过滤。分享版不附被屏蔽的提示词原文。
+// 规则仅含原长度、候选索引和 SHA-256。正负提示词都按原来的小写子串规则检查。
+// 全程同步、本地执行。原有 HTTP 局域网客户端也能工作，不提交用户提示词。
+const maGalleryBlocks = [
+    [
+        9,
+        551,
+        "473466a5d1390ec1ce9c78d74d9e9b1c8e22bdae6dfc25d2587eb221296da184"
+    ],
+    [
+        7,
+        3077,
+        "daff83a772d898879e4ae8fe8a2a213ea91b67c826f4a9806a46d82b5eb53cfb"
+    ],
+    [
+        6,
+        173,
+        "757231adbb2649ea3fc0891a1bc0be3a14932cbf12a2d7e8184ec2f94ebe42d7"
+    ],
+    [
+        45,
+        2019,
+        "1d77a61f4b1357171fb295eb5a51ca771bf1b83078c871c241cf476a50f10bc0"
+    ],
+    [
+        110,
+        2681,
+        "f9b28c662239c966f9d0a3aca1132a37f709f0a0956770ebecf46fd33b5b3944"
+    ]
+].map(([length, bucket, digest]) => {
+    let drop = 1;
+    for (let i = 0; i < length; i++) drop = Math.imul(drop, 131);
+    return {length, bucket, digest, drop};
+});
+
+const maGalleryK = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+]);
+
+// 规则均为短 ASCII 串。只对初筛候选计算完整摘要，非 ASCII 窗口不可能命中。
+function maGalleryDigest(text) {
+    const size = text.length;
+    const bytes = new Uint8Array(Math.ceil((size + 9) / 64) * 64);
+    for (let i = 0; i < size; i++) {
+        const code = text.charCodeAt(i);
+        if (code > 127) return null;
+        bytes[i] = code;
+    }
+    bytes[size] = 128;
+    const view = new DataView(bytes.buffer);
+    view.setUint32(bytes.length - 4, size * 8);
+    const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                               0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+    const w = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let offset = 0; offset < bytes.length; offset += 64) {
+        for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + 4*i);
+        for (let i = 16; i < 64; i++) {
+            const x = w[i-15], y = w[i-2];
+            const s0 = rotr(x,7) ^ rotr(x,18) ^ (x >>> 3);
+            const s1 = rotr(y,17) ^ rotr(y,19) ^ (y >>> 10);
+            w[i] = w[i-16] + s0 + w[i-7] + s1;
+        }
+        let [a,b,c,d,e,f,g,t] = h;
+        for (let i = 0; i < 64; i++) {
+            const u = t + (rotr(e,6) ^ rotr(e,11) ^ rotr(e,25)) + ((e & f) ^ (~e & g)) + maGalleryK[i] + w[i];
+            const v = (rotr(a,2) ^ rotr(a,13) ^ rotr(a,22)) + ((a & b) ^ (b & c) ^ (a & c));
+            t=g; g=f; f=e; e=(d+u)>>>0;
+            d=c; c=b; b=a; a=(u+v)>>>0;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d;
+        h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=t;
+    }
+    return Array.from(h, n => n.toString(16).padStart(8, '0')).join('');
+}
+
+function maGalleryBlocked(text) {
+    for (const {length, bucket, digest, drop} of maGalleryBlocks) {
+        if (text.length < length) continue;
+        let h = 0;
+        for (let i = 0; i < text.length; i++) {
+            h = (Math.imul(h, 131) + text.charCodeAt(i)) | 0;
+            if (i >= length) h = (h - Math.imul(text.charCodeAt(i-length), drop)) | 0;
+            if (i+1 < length || (h & 4095) !== bucket) continue;
+            if (maGalleryDigest(text.slice(i+1-length, i+1)) === digest) return true;
+        }
+    }
+    return false;
+}
+
+
 const GEM_ICON = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 3.2h6.8l2.3 3.1L8 13.2 2.3 6.3z"/><path d="M2.3 6.3h11.4M4.6 3.2 6 6.3 8 13.2 10 6.3 11.4 3.2"/></svg>';
 const LINK_ICON = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="5" width="7.4" height="6" rx="3"/><rect x="6.4" y="5" width="7.4" height="6" rx="3"/></svg>';
 /* 工作流按钮图标：图2的节点连接样式（三个圆角方块用曲线相连，白色圆润描边）。 */
@@ -19,8 +120,8 @@ let activeResourceDownloads = {};
 let modalHandlersBound = false;
 let pendingDownloadAfterKey = null;   // 因为没填 Key 而没下成的任务，保存 Key 后自动重试
 let isPromptEditorPinned = false;
-if (typeof window.checkOnLayout === "undefined") {
-  window.checkOnLayout = false;
+if (typeof maSpace.checkOnLayout === "undefined") {
+  maSpace.checkOnLayout = false;
 }
 const githubPath = new Path2D(
   "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297 24 5.67 18.627.297 12 .297z",
@@ -97,8 +198,8 @@ function addGitHubIcon(nodeClass, repoUrl) {
   };
 }
 function setupGlobalUI() {
-  if (!document.getElementById("global-civitai-lightbox")) {
-    const lightboxId = "global-civitai-lightbox";
+  if (!document.getElementById("lywma-global-civitai-lightbox")) {
+    const lightboxId = "lywma-global-civitai-lightbox";
     const lightboxHtml =
       '\n            <div id="' +
       lightboxId +
@@ -136,30 +237,30 @@ function setupGlobalUI() {
     lightboxStyleEl.textContent = lightboxCss;
     document.head.appendChild(lightboxStyleEl);
   }
-  if (!document.getElementById("global-civitai-resources-modal")) {
-    const resourcesModalId = "global-civitai-resources-modal";
+  if (!document.getElementById("lywma-global-civitai-resources-modal")) {
+    const resourcesModalId = "lywma-global-civitai-resources-modal";
     const resourcesModalHtml =
       '\n            <div id="' +
       resourcesModalId +
-      '" class="civitai-modal-overlay">\n                <div class="civitai-modal-content">\n                    <button class="civitai-modal-close">&times;</button>\n                    <h3>Resources Used</h3>\n                    <div class="civitai-resources-list"></div>\n                </div>\n            </div>';
+      '" class="lywma-civitai-modal-overlay">\n                <div class="lywma-civitai-modal-content">\n                    <button class="lywma-civitai-modal-close">&times;</button>\n                    <h3>Resources Used</h3>\n                    <div class="lywma-civitai-resources-list"></div>\n                </div>\n            </div>';
     document.body.insertAdjacentHTML("beforeend", resourcesModalHtml);
   }
-  if (!document.getElementById("global-civitai-apikey-modal")) {
-    const apiKeyModalId = "global-civitai-apikey-modal";
+  if (!document.getElementById("lywma-global-civitai-apikey-modal")) {
+    const apiKeyModalId = "lywma-global-civitai-apikey-modal";
     const apiKeyModalHtml =
       '\n            <div id="' +
       apiKeyModalId +
-      '" class="civitai-modal-overlay">\n                <div class="civitai-modal-content">\n                    <button class="civitai-modal-close">&times;</button>\n                    <h3>Enter Civitai API Key</h3>\n                    <p style="font-size: 0.9em; color: #ccc;">A Civitai API Key is required for downloading. You can get one from your Civitai account settings page.</p>\n                    <input type="text" id="civitai-apikey-input" placeholder="Paste your API key here..." style="width: 95%; padding: 8px; margin-top: 10px; background-color: #1a1a1a; border: 1px solid #555; color: #fff;">\n                    <button id="civitai-apikey-save-btn" style="margin-top: 15px; padding: 8px 15px; background-color: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer;">Save and Retry Download</button>\n                </div>\n            </div>';
+      '" class="lywma-civitai-modal-overlay">\n                <div class="lywma-civitai-modal-content">\n                    <button class="lywma-civitai-modal-close">&times;</button>\n                    <h3>Enter Civitai API Key</h3>\n                    <p style="font-size: 0.9em; color: #ccc;">A Civitai API Key is required for downloading. You can get one from your Civitai account settings page.</p>\n                    <input type="text" id="lywma-civitai-apikey-input" placeholder="Paste your API key here..." style="width: 95%; padding: 8px; margin-top: 10px; background-color: #1a1a1a; border: 1px solid #555; color: #fff;">\n                    <button id="lywma-civitai-apikey-save-btn" style="margin-top: 15px; padding: 8px 15px; background-color: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer;">Save and Retry Download</button>\n                </div>\n            </div>';
     document.body.insertAdjacentHTML("beforeend", apiKeyModalHtml);
   }
   const modalCss =
-    "\n        .civitai-modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.7); display: none; align-items: center; justify-content: center; z-index: 10001; }\n        #global-civitai-apikey-modal { z-index: 10010; }\n        .civitai-modal-content { background-color: #2c2c2c; color: #fff; padding: 20px; border-radius: 10px; width: 90%; max-width: 600px; box-shadow: 0 5px 15px rgba(0,0,0,0.5); position: relative; }\n        .civitai-modal-close { position: absolute; top: 10px; right: 15px; background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; }\n        .civitai-resources-list { max-height: 400px; overflow-y: auto; margin-top: 15px; }\n        .civitai-resource-item { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-bottom: 1px solid #444; }\n        .civitai-resource-item:last-child { border-bottom: none; }\n        .civitai-resource-info { display: flex; flex-direction: column; }\n        .civitai-resource-name { font-weight: bold; word-break: break-all; }\n        .civitai-resource-type { font-size: 0.8em; color: #aaa; text-transform: capitalize; }\n        .civitai-resource-download-btn { background-color: #4CAF50; color: white; border: none; padding: 5px 10px; border-radius: 5px; cursor: pointer; transition: background-color 0.2s; flex-shrink: 0; margin-left: 10px; }\n        .civitai-resource-download-btn:hover { background-color: #45a049; }\n        .civitai-resource-download-btn:disabled { background-color: #555; cursor: not-allowed; }\n        .civitai-resource-item .progress-container { display: none; flex-direction: column; flex-grow: 1; margin: 0 10px; }\n        .civitai-resource-item .progress-bar-bg { width: 100%; height: 10px; background-color: #333; border-radius: 5px; overflow: hidden; margin-bottom: 2px;}\n        .civitai-resource-item .progress-bar { width: 0%; height: 100%; background-color: #4CAF50; transition: width 0.2s linear; }\n        .civitai-resource-item .progress-text { font-size: 0.75em; color: #ccc; text-align: center; }\n        .civitai-resource-cancel-btn { background-color: #d9534f !important; display: none; }\n    ";
+    "\n        .lywma-civitai-modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.7); display: none; align-items: center; justify-content: center; z-index: 10001; }\n        #lywma-global-civitai-apikey-modal { z-index: 10010; }\n        .lywma-civitai-modal-content { background-color: #2c2c2c; color: #fff; padding: 20px; border-radius: 10px; width: 90%; max-width: 600px; box-shadow: 0 5px 15px rgba(0,0,0,0.5); position: relative; }\n        .lywma-civitai-modal-close { position: absolute; top: 10px; right: 15px; background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; }\n        .lywma-civitai-resources-list { max-height: 400px; overflow-y: auto; margin-top: 15px; }\n        .lywma-civitai-resource-item { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-bottom: 1px solid #444; }\n        .lywma-civitai-resource-item:last-child { border-bottom: none; }\n        .lywma-civitai-resource-info { display: flex; flex-direction: column; }\n        .lywma-civitai-resource-name { font-weight: bold; word-break: break-all; }\n        .lywma-civitai-resource-type { font-size: 0.8em; color: #aaa; text-transform: capitalize; }\n        .lywma-civitai-resource-download-btn { background-color: #4CAF50; color: white; border: none; padding: 5px 10px; border-radius: 5px; cursor: pointer; transition: background-color 0.2s; flex-shrink: 0; margin-left: 10px; }\n        .lywma-civitai-resource-download-btn:hover { background-color: #45a049; }\n        .lywma-civitai-resource-download-btn:disabled { background-color: #555; cursor: not-allowed; }\n        .lywma-civitai-resource-item .progress-container { display: none; flex-direction: column; flex-grow: 1; margin: 0 10px; }\n        .lywma-civitai-resource-item .progress-bar-bg { width: 100%; height: 10px; background-color: #333; border-radius: 5px; overflow: hidden; margin-bottom: 2px;}\n        .lywma-civitai-resource-item .progress-bar { width: 0%; height: 100%; background-color: #4CAF50; transition: width 0.2s linear; }\n        .lywma-civitai-resource-item .progress-text { font-size: 0.75em; color: #ccc; text-align: center; }\n        .lywma-civitai-resource-cancel-btn { background-color: #d9534f !important; display: none; }\n    ";
   const modalStyleEl = document.createElement("style");
   modalStyleEl.textContent = modalCss;
   document.head.appendChild(modalStyleEl);
-  document.querySelectorAll(".civitai-modal-overlay").forEach((overlayEl) => {
+  document.querySelectorAll(".lywma-civitai-modal-overlay").forEach((overlayEl) => {
     overlayEl
-      .querySelector(".civitai-modal-close")
+      .querySelector(".lywma-civitai-modal-close")
       .addEventListener("click", () => (overlayEl.style.display = "none"));
     overlayEl.addEventListener("click", (overlayEvt) => {
       if (overlayEvt.target === overlayEl) {
@@ -167,22 +268,22 @@ function setupGlobalUI() {
       }
     });
   });
-  if (!document.getElementById("civitai-prompt-editor-panel")) {
+  if (!document.getElementById("lywma-civitai-prompt-editor-panel")) {
     const promptEditorHtml =
-      '\n            <div id="civitai-prompt-editor-panel" style="display: none;">\n                <div class="prompt-editor-header">\n                    <span>Prompt Editor</span>\n                    <div class="prompt-editor-buttons">\n                        <button class="prompt-editor-pin" title="Pin panel position">📌</button>\n                        <button class="prompt-editor-close" title="Close">&times;</button>\n                    </div>\n                </div>\n                <div class="prompt-editor-content">\n                    <label>Positive Prompt</label>\n                    <textarea id="civitai-prompt-editor-positive"></textarea>\n                    <label>Negative Prompt</label>\n                    <textarea id="civitai-prompt-editor-negative"></textarea>\n                </div>\n\n                <div id="civitai-prompt-editor-history-container" class="prompt-editor-history-section">\n                    </div>                \n                <div class="prompt-editor-replace-section">\n                    <input type="text" id="civitai-prompt-editor-find" placeholder="Find...">\n                    <input type="text" id="civitai-prompt-editor-replace" placeholder="Replace with...">\n                    <div class="prompt-editor-button-group">\n                        <button id="civitai-prompt-editor-replace-btn">Replace all</button>\n                        <button id="civitai-prompt-editor-clear-history">Clear History</button> \n                    </div>\n                    </div>\n                <div class="prompt-editor-footer">\n                    <button id="civitai-prompt-editor-save">Save Prompt</button>\n                    <button id="civitai-prompt-editor-reset" disabled>Reset Prompt</button>\n                </div>\n            </div>\n        ';
+      '\n            <div id="lywma-civitai-prompt-editor-panel" style="display: none;">\n                <div class="prompt-editor-header">\n                    <span>Prompt Editor</span>\n                    <div class="prompt-editor-buttons">\n                        <button class="prompt-editor-pin" title="Pin panel position">📌</button>\n                        <button class="prompt-editor-close" title="Close">&times;</button>\n                    </div>\n                </div>\n                <div class="prompt-editor-content">\n                    <label>Positive Prompt</label>\n                    <textarea id="lywma-civitai-prompt-editor-positive"></textarea>\n                    <label>Negative Prompt</label>\n                    <textarea id="lywma-civitai-prompt-editor-negative"></textarea>\n                </div>\n\n                <div id="lywma-civitai-prompt-editor-history-container" class="prompt-editor-history-section">\n                    </div>                \n                <div class="prompt-editor-replace-section">\n                    <input type="text" id="lywma-civitai-prompt-editor-find" placeholder="Find...">\n                    <input type="text" id="lywma-civitai-prompt-editor-replace" placeholder="Replace with...">\n                    <div class="prompt-editor-button-group">\n                        <button id="lywma-civitai-prompt-editor-replace-btn">Replace all</button>\n                        <button id="lywma-civitai-prompt-editor-clear-history">Clear History</button> \n                    </div>\n                    </div>\n                <div class="prompt-editor-footer">\n                    <button id="lywma-civitai-prompt-editor-save">Save Prompt</button>\n                    <button id="lywma-civitai-prompt-editor-reset" disabled>Reset Prompt</button>\n                </div>\n            </div>\n        ';
     document.body.insertAdjacentHTML("beforeend", promptEditorHtml);
     const promptEditorCss =
-      "\n            #civitai-prompt-editor-panel {\n                position: absolute; width: 300px; background-color: var(--comfy-menu-secondary-bg); border-radius: 8px; z-index: 10000;\n                color: var(--node-text-color); font-family: sans-serif; box-shadow: 0 5px 15px rgba(0,0,0,0.5); display: flex; flex-direction: column;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-header { \n                padding: 8px 12px; background-color: var(--comfy-input-bg); border-radius: 8px 8px 0 0; cursor: move; display: flex; justify-content: space-between; align-items: center; \n            }\n            #civitai-prompt-editor-panel .prompt-editor-buttons {\n                display: flex;\n                align-items: center;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-pin {\n                background: none; border: none; color: #ccc; font-size: 16px; cursor: pointer; opacity: 0.5; padding: 0 5px;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-pin.pinned {\n                opacity: 1;\n                color: #FFD700;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-close { \n                background: none; border: none; color: var(--node-text-color); font-size: 20px; cursor: pointer; padding: 0 5px;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-header span { font-weight: bold; }\n            #civitai-prompt-editor-panel .prompt-editor-content { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex-grow: 1; }\n            #civitai-prompt-editor-panel label { font-size: 12px; font-weight: bold; }\n            #civitai-prompt-editor-panel textarea { width: 100%; height: 150px; background-color: #1a1a1a; color: #ccc; border: none; border-radius: 4px; padding: 5px; box-sizing: border-box; resize: vertical; }\n            #civitai-prompt-editor-panel .prompt-editor-footer { padding: 8px 12px; background-color: var(--comfy-input-bg); border-radius: 0 0 8px 8px; display: flex; justify-content: flex-end; gap: 8px; }\n            #civitai-prompt-editor-panel .prompt-editor-footer button { padding: 5px 15px; border-radius: 4px; border: none; cursor: pointer; }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-save { background-color: #3b82f6; color: white; }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-save.saved { background-color: #4CAF50; }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-save:disabled { background-color: #555; color: #888; cursor: not-allowed; }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-reset:not([disabled]) { background-color: #FFD700; color: #000; }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-reset:disabled { background-color: #555; color: #888; cursor: not-allowed; }\n            #civitai-prompt-editor-panel .prompt-editor-replace-section {\n                padding: 0 12px 12px 12px;\n                display: flex;\n                flex-direction: column;\n                gap: 8px;\n                border-bottom: 1px solid var(--comfy-input-bg);\n                margin-bottom: 8px;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-replace-section input {\n                width: 100%;\n                background-color: #1a1a1a;\n                color: #ccc;\n                border: 1px solid #555;\n                border-radius: 4px;\n                padding: 6px;\n                box-sizing: border-box;\n                font-size: 13px;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-button-group {\n                display: flex;\n                gap: 8px;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-button-group button {\n                flex: 1;\n                padding: 6px 10px;\n                border-radius: 4px;\n                border: none;\n                cursor: pointer;\n                font-weight: bold;\n            }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-replace-btn {\n                background-color: #3b82f6;\n                color: white;\n            }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-clear-history {\n                background-color: #555;\n                color: #eee;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-replace-section button:hover {\n                background-color: #2563eb;\n            }\n            #civitai-prompt-editor-panel .prompt-editor-history-section {\n                padding: 0 12px;\n                margin-bottom: 12px;\n                max-height: 120px;\n                overflow-y: auto;\n            }\n            #civitai-prompt-editor-panel .history-entry {\n                display: flex;\n                align-items: center;\n                margin-bottom: 5px;\n            }\n            #civitai-prompt-editor-panel .history-item-text {\n                flex-grow: 1;\n                background-color: #2a2a2a;\n                color: #ccc;\n                border: 1px solid #444;\n                border-radius: 4px;\n                padding: 5px 8px;\n                font-size: 12px;\n                cursor: pointer;\n                text-align: left;\n                overflow: hidden;\n                white-space: nowrap;\n                text-overflow: ellipsis;\n            }\n            #civitai-prompt-editor-panel .history-item-swap {\n                background: none;\n                border: none;\n                color: #aaa;\n                font-size: 16px;\n                cursor: pointer;\n                padding: 0 8px;\n            }\n            #civitai-prompt-editor-panel #civitai-prompt-editor-clear-history {\n                background-color: #555;\n                color: #eee;\n            }\n            /* 美化滚动条 */\n            #civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar { width: 6px; }\n            #civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar-track { background: #2c2c2c; }\n            #civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar-thumb { background-color: #555; border-radius: 3px; }\n        ";
+      "\n            #lywma-civitai-prompt-editor-panel {\n                position: absolute; width: 300px; background-color: var(--comfy-menu-secondary-bg); border-radius: 8px; z-index: 10000;\n                color: var(--node-text-color); font-family: sans-serif; box-shadow: 0 5px 15px rgba(0,0,0,0.5); display: flex; flex-direction: column;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-header { \n                padding: 8px 12px; background-color: var(--comfy-input-bg); border-radius: 8px 8px 0 0; cursor: move; display: flex; justify-content: space-between; align-items: center; \n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-buttons {\n                display: flex;\n                align-items: center;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-pin {\n                background: none; border: none; color: #ccc; font-size: 16px; cursor: pointer; opacity: 0.5; padding: 0 5px;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-pin.pinned {\n                opacity: 1;\n                color: #FFD700;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-close { \n                background: none; border: none; color: var(--node-text-color); font-size: 20px; cursor: pointer; padding: 0 5px;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-header span { font-weight: bold; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-content { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex-grow: 1; }\n            #lywma-civitai-prompt-editor-panel label { font-size: 12px; font-weight: bold; }\n            #lywma-civitai-prompt-editor-panel textarea { width: 100%; height: 150px; background-color: #1a1a1a; color: #ccc; border: none; border-radius: 4px; padding: 5px; box-sizing: border-box; resize: vertical; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-footer { padding: 8px 12px; background-color: var(--comfy-input-bg); border-radius: 0 0 8px 8px; display: flex; justify-content: flex-end; gap: 8px; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-footer button { padding: 5px 15px; border-radius: 4px; border: none; cursor: pointer; }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-save { background-color: #3b82f6; color: white; }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-save.saved { background-color: #4CAF50; }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-save:disabled { background-color: #555; color: #888; cursor: not-allowed; }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-reset:not([disabled]) { background-color: #FFD700; color: #000; }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-reset:disabled { background-color: #555; color: #888; cursor: not-allowed; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-replace-section {\n                padding: 0 12px 12px 12px;\n                display: flex;\n                flex-direction: column;\n                gap: 8px;\n                border-bottom: 1px solid var(--comfy-input-bg);\n                margin-bottom: 8px;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-replace-section input {\n                width: 100%;\n                background-color: #1a1a1a;\n                color: #ccc;\n                border: 1px solid #555;\n                border-radius: 4px;\n                padding: 6px;\n                box-sizing: border-box;\n                font-size: 13px;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-button-group {\n                display: flex;\n                gap: 8px;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-button-group button {\n                flex: 1;\n                padding: 6px 10px;\n                border-radius: 4px;\n                border: none;\n                cursor: pointer;\n                font-weight: bold;\n            }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-replace-btn {\n                background-color: #3b82f6;\n                color: white;\n            }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-clear-history {\n                background-color: #555;\n                color: #eee;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-replace-section button:hover {\n                background-color: #2563eb;\n            }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-history-section {\n                padding: 0 12px;\n                margin-bottom: 12px;\n                max-height: 120px;\n                overflow-y: auto;\n            }\n            #lywma-civitai-prompt-editor-panel .history-entry {\n                display: flex;\n                align-items: center;\n                margin-bottom: 5px;\n            }\n            #lywma-civitai-prompt-editor-panel .history-item-text {\n                flex-grow: 1;\n                background-color: #2a2a2a;\n                color: #ccc;\n                border: 1px solid #444;\n                border-radius: 4px;\n                padding: 5px 8px;\n                font-size: 12px;\n                cursor: pointer;\n                text-align: left;\n                overflow: hidden;\n                white-space: nowrap;\n                text-overflow: ellipsis;\n            }\n            #lywma-civitai-prompt-editor-panel .history-item-swap {\n                background: none;\n                border: none;\n                color: #aaa;\n                font-size: 16px;\n                cursor: pointer;\n                padding: 0 8px;\n            }\n            #lywma-civitai-prompt-editor-panel #lywma-civitai-prompt-editor-clear-history {\n                background-color: #555;\n                color: #eee;\n            }\n            /* 美化滚动条 */\n            #lywma-civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar { width: 6px; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar-track { background: #2c2c2c; }\n            #lywma-civitai-prompt-editor-panel .prompt-editor-history-section::-webkit-scrollbar-thumb { background-color: #555; border-radius: 3px; }\n        ";
     const promptEditorStyleEl = document.createElement("style");
     promptEditorStyleEl.textContent = promptEditorCss;
     document.head.appendChild(promptEditorStyleEl);
-    const promptEditorEl = document.getElementById("civitai-prompt-editor-panel");
+    const promptEditorEl = document.getElementById("lywma-civitai-prompt-editor-panel");
     promptEditorEl
       .querySelector(".prompt-editor-close")
       .addEventListener("click", () => {
         promptEditorEl.style.display = "none";
         document.body.dispatchEvent(
-          new CustomEvent("civitai-prompt-editor-closed"),
+          new CustomEvent("lywma-civitai-prompt-editor-closed"),
         );
       });
     const pinBtn = promptEditorEl.querySelector(".prompt-editor-pin");
@@ -201,8 +302,8 @@ function setupGlobalUI() {
       dragEvt.preventDefault();
       dragLastX = dragEvt.clientX;
       dragLastY = dragEvt.clientY;
-      document.onmouseup = stopDrag;
-      document.onmousemove = onDrag;
+      document.addEventListener("mouseup", stopDrag);
+      document.addEventListener("mousemove", onDrag);
     };
     editorHeader.addEventListener("mousedown", onDragStart);
     function onDrag(dragMoveEvt) {
@@ -216,8 +317,8 @@ function setupGlobalUI() {
       promptEditorEl.style.left = promptEditorEl.offsetLeft - dragDx + "px";
     }
     function stopDrag() {
-      document.onmouseup = null;
-      document.onmousemove = null;
+      document.removeEventListener("mouseup", stopDrag);
+      document.removeEventListener("mousemove", onDrag);
     }
   }
 }
@@ -423,7 +524,7 @@ const baseModelMapping = {
 import { civFavSync } from "./civitai_sync.js?v=20261213d";
 
 app.registerExtension({
-  name: "Super.Comfy.CivitaiGallery",
+  name: "LYW.MA.Super.Comfy.CivitaiGallery",
   async beforeRegisterNodeDef(nodeType, nodeData, comfyApp) {
     if (nodeData.name === "SuperCivitaiGalleryNode") {
       const origOnNodeCreated = nodeType.prototype.onNodeCreated;
@@ -434,7 +535,7 @@ app.registerExtension({
             this.properties = {};
           }
           this.properties.civitai_gallery_unique_id =
-            "civitai-gallery-" + Math.random().toString(36).substring(2, 9);
+            "lywma-civitai-gallery-" + Math.random().toString(36).substring(2, 9);
         }
         const self = this;
         const galleryIdWidget = this.addWidget(
@@ -471,7 +572,7 @@ app.registerExtension({
         /* sg-dom-panel：低缩放时被 zoom_hide.js 整块 display:none 的标记 */
         rootEl.className = "sg-dom-panel";
         const scopeId =
-          "civitai-gallery-" + Math.random().toString(36).substring(2, 9);
+          "lywma-civitai-gallery-" + Math.random().toString(36).substring(2, 9);
         rootEl.id = scopeId;
         rootEl.style.width = "100%";
         rootEl.style.height = "100%";
@@ -486,119 +587,119 @@ app.registerExtension({
           scopeId +
           " { width: 100%; height: 100%; overflow: hidden; box-sizing: border-box; }\n                        #" +
           scopeId +
-          " .civitai-gallery-container-wrapper { width: 100%; font-family: sans-serif; color: var(--node-text-color); box-sizing: border-box; display: flex; flex-direction: column; height: 100%; overflow: hidden; }\n                        #" +
+          " .lywma-civitai-gallery-container-wrapper { width: 100%; font-family: sans-serif; color: var(--node-text-color); box-sizing: border-box; display: flex; flex-direction: column; height: 100%; overflow: hidden; }\n                        #" +
           scopeId +
-          " .civitai-gallery-controls, #" +
+          " .lywma-civitai-gallery-controls, #" +
           scopeId +
-          " .civitai-favorites-controls-wrapper { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; flex-shrink: 0; }\n                        #" +
+          " .lywma-civitai-favorites-controls-wrapper { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; flex-shrink: 0; }\n                        #" +
           scopeId +
-          " .civitai-gallery-controls label, #" +
+          " .lywma-civitai-gallery-controls label, #" +
           scopeId +
-          " .civitai-favorites-controls-wrapper label { margin-left: 5px; font-size: 12px; }\n                        #" +
+          " .lywma-civitai-favorites-controls-wrapper label { margin-left: 5px; font-size: 12px; }\n                        #" +
           scopeId +
-          " .civitai-gallery-controls select, #" +
+          " .lywma-civitai-gallery-controls select, #" +
           scopeId +
-          " .civitai-gallery-controls input, #" +
+          " .lywma-civitai-gallery-controls input, #" +
           scopeId +
-          " .civitai-gallery-controls button, #" +
+          " .lywma-civitai-gallery-controls button, #" +
           scopeId +
-          " .civitai-favorites-controls-wrapper input, #" +
+          " .lywma-civitai-favorites-controls-wrapper input, #" +
           scopeId +
-          " .civitai-favorites-controls-wrapper button { background-color: #333; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 4px; font-size: 12px; }\n                        #" +
+          " .lywma-civitai-favorites-controls-wrapper button { background-color: #333; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 4px; font-size: 12px; }\n                        #" +
           scopeId +
-          " .civitai-gallery-controls button { cursor: pointer; }\n                        #" +
+          " .lywma-civitai-gallery-controls button { cursor: pointer; }\n                        #" +
           scopeId +
-          " .civitai-gallery-controls button:hover { background-color: #444; }\n                        #" +
+          " .lywma-civitai-gallery-controls button:hover { background-color: #444; }\n                        #" +
           scopeId +
-          " .civitai-cardholder { position: relative; overflow-y: auto; overflow-x: hidden; background: #222; padding: 0 5px; border-radius: 5px; flex-grow: 1; min-height: 0; max-height: 100%; width: 100%; height: 0; box-sizing: border-box; }\n                        #" +
+          " .lywma-civitai-cardholder { position: relative; overflow-y: auto; overflow-x: hidden; background: #222; padding: 0 5px; border-radius: 5px; flex-grow: 1; min-height: 0; max-height: 100%; width: 100%; height: 0; box-sizing: border-box; }\n                        #" +
           scopeId +
-          " .civitai-card { position: absolute; border: 3px solid transparent; border-radius: 8px; box-sizing: border-box; transition: all 0.2s ease-in-out; background-color: var(--comfy-menu-secondary-bg); overflow: hidden; }\n                        #" +
+          " .lywma-civitai-card { position: absolute; border: 3px solid transparent; border-radius: 8px; box-sizing: border-box; transition: all 0.2s ease-in-out; background-color: var(--comfy-menu-secondary-bg); overflow: hidden; }\n                        #" +
           scopeId +
-          " .civitai-card.selected { border-color: #00FFC9; }\n                        #" +
+          " .lywma-civitai-card.selected { border-color: #00FFC9; }\n                        #" +
           scopeId +
-          " .civitai-card.edit-selected { border-color: #FFD700; box-shadow: 0 0 10px #FFD700; }\n                        #" +
+          " .lywma-civitai-card.edit-selected { border-color: #FFD700; box-shadow: 0 0 10px #FFD700; }\n                        #" +
           scopeId +
-          " .civitai-card img, #" +
+          " .lywma-civitai-card img, #" +
           scopeId +
-          " .civitai-card video { width: 100%; height: auto; cursor: pointer; border-radius: 5px 5px 0 0; display: block; object-fit: cover; }\n                        #" +
+          " .lywma-civitai-card video { width: 100%; height: auto; cursor: pointer; border-radius: 5px 5px 0 0; display: block; object-fit: cover; }\n                        #" +
           scopeId +
-          " .civitai-card:hover { transform: translateY(-2px); box-shadow: 0 4px 8px rgba(0,255,201,0.2); }\n                        #" +
+          " .lywma-civitai-card:hover { transform: translateY(-2px); box-shadow: 0 4px 8px rgba(0,255,201,0.2); }\n                        #" +
           scopeId +
-          " .civitai-cardholder::-webkit-scrollbar { width: 8px; }\n                        #" +
+          " .lywma-civitai-cardholder::-webkit-scrollbar { width: 8px; }\n                        #" +
           scopeId +
-          " .civitai-cardholder::-webkit-scrollbar-track { background: #2a2a2a; border-radius: 4px; }\n                        #" +
+          " .lywma-civitai-cardholder::-webkit-scrollbar-track { background: #2a2a2a; border-radius: 4px; }\n                        #" +
           scopeId +
-          " .civitai-cardholder::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; }\n                        #" +
+          " .lywma-civitai-cardholder::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; }\n                        #" +
           scopeId +
-          " .civitai-card-actions { position: absolute; top: 5px; left: 5px; right: 5px; display: flex; gap: 5px; transition: opacity 0.2s; justify-content: space-between;}\n                        #" +
+          " .lywma-civitai-card-actions { position: absolute; top: 5px; left: 5px; right: 5px; display: flex; gap: 5px; transition: opacity 0.2s; justify-content: space-between;}\n                        #" +
           scopeId +
-          " .civitai-card-actions > .civitai-card-left-actions { opacity: 0; transition: opacity 0.2s; }\n                        #" +
+          " .lywma-civitai-card-actions > .lywma-civitai-card-left-actions { opacity: 0; transition: opacity 0.2s; }\n                        #" +
           scopeId +
-          " .civitai-card:hover .civitai-card-actions > .civitai-card-left-actions { opacity: 1; }\n                        #" +
+          " .lywma-civitai-card:hover .lywma-civitai-card-actions > .lywma-civitai-card-left-actions { opacity: 1; }\n                        #" +
           scopeId +
-          " .civitai-card-btn { width: 22px; height: 22px; background-color: rgba(0,0,0,0.5); color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; cursor: pointer; transition: all 0.2s; border: none; padding: 0; }\n                        #" +
+          " .lywma-civitai-card-btn { width: 22px; height: 22px; background-color: rgba(0,0,0,0.5); color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; cursor: pointer; transition: all 0.2s; border: none; padding: 0; }\n                        #" +
           scopeId +
-          " .civitai-card-btn:hover { background-color: rgba(0,0,0,0.8); transform: scale(1.1); }\n                        #" +
+          " .lywma-civitai-card-btn:hover { background-color: rgba(0,0,0,0.8); transform: scale(1.1); }\n                        #" +
           scopeId +
-          " .civitai-card-btn.favorited { color: #FFD700; background-color: rgba(0,0,0,0.5); }\n                        #" +
+          " .lywma-civitai-card-btn.favorited { color: #FFD700; background-color: rgba(0,0,0,0.5); }\n                        #" +
           scopeId +
-          " .civitai-card-fav-tags { padding: 4px; background: var(--comfy-menu-secondary-bg); border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }\n                        #" +
+          " .lywma-civitai-card-fav-tags { padding: 4px; background: var(--comfy-menu-secondary-bg); border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }\n                        #" +
           scopeId +
-          " .civitai-fav-tag-list { display: flex; flex-wrap: wrap; gap: 3px; }\n                        #" +
+          " .lywma-civitai-fav-tag-list { display: flex; flex-wrap: wrap; gap: 3px; }\n                        #" +
           scopeId +
-          " .civitai-fav-tag { background-color: #006699; color: #fff; padding: 1px 4px; font-size: 10px; border-radius: 3px; cursor: pointer; display: inline-block; margin: 1px; }\n                        #" +
+          " .lywma-civitai-fav-tag { background-color: #006699; color: #fff; padding: 1px 4px; font-size: 10px; border-radius: 3px; cursor: pointer; display: inline-block; margin: 1px; }\n                        #" +
           scopeId +
-          " .civitai-fav-tag:hover { background-color: #0088CC; }\n                        #" +
+          " .lywma-civitai-fav-tag:hover { background-color: #0088CC; }\n                        #" +
           scopeId +
-          " .civitai-fav-tag-editor { display: none; padding: 5px; background-color: var(--comfy-menu-secondary-bg); border-radius: 4px; margin-top: 0px;}\n                        #" +
+          " .lywma-civitai-fav-tag-editor { display: none; padding: 5px; background-color: var(--comfy-menu-secondary-bg); border-radius: 4px; margin-top: 0px;}\n                        #" +
           scopeId +
-          " .civitai-fav-tag-editor.visible { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }\n                        #" +
+          " .lywma-civitai-fav-tag-editor.visible { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }\n                        #" +
           scopeId +
-          " .civitai-fav-tag-editor .remove-tag { margin-left: 4px; color: #fdd; cursor: pointer; font-weight: bold; }\n                        #" +
+          " .lywma-civitai-fav-tag-editor .remove-tag { margin-left: 4px; color: #fdd; cursor: pointer; font-weight: bold; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-tag { position: relative; flex-grow: 1; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-tag { position: relative; flex-grow: 1; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-tag-display { background-color: #333; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 4px; font-size: 10px; height: 23px; cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; overflow: hidden; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-tag-display { background-color: #333; color: #ccc; border: 1px solid #555; border-radius: 4px; padding: 4px; font-size: 10px; height: 23px; cursor: pointer; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; overflow: hidden; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-arrow { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); transition: transform 0.2s ease-in-out; font-size: 10px; pointer-events: none; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-arrow { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); transition: transform 0.2s ease-in-out; font-size: 10px; pointer-events: none; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-arrow.open { transform: translateY(-50%) rotate(180deg); }\n                        #" +
+          " .lywma-civitai-fav-multiselect-arrow.open { transform: translateY(-50%) rotate(180deg); }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-tag-dropdown { display: none; position: absolute; top: 100%; left: 0; right: 0; background-color: #222; border: 1px solid #555; border-top: none; max-height: 200px; overflow-y: auto; z-index: 10; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-tag-dropdown { display: none; position: absolute; top: 100%; left: 0; right: 0; background-color: #222; border: 1px solid #555; border-top: none; max-height: 200px; overflow-y: auto; z-index: 10; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-tag-dropdown label { display: block; padding: 2px 5px; cursor: pointer; font-size: 12px; color: #ccc; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-tag-dropdown label { display: block; padding: 2px 5px; cursor: pointer; font-size: 12px; color: #ccc; }\n                        #" +
           scopeId +
-          " .civitai-fav-multiselect-tag-dropdown label:hover { background-color: #444; }\n                        #" +
+          " .lywma-civitai-fav-multiselect-tag-dropdown label:hover { background-color: #444; }\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw.civitai-has-mosaic img:not(.civitai-nsfw-mosaic) {\n                            visibility: hidden;\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-has-mosaic img:not(.lywma-civitai-nsfw-mosaic) {\n                            visibility: hidden;\n                        }\n                        #" +
           scopeId +
-          " .civitai-card > .civitai-nsfw-mosaic {\n                            position: absolute;\n                            left: 0;\n                            top: 0;\n                            width: 100%;\n                            height: auto;\n                            display: none;\n                            border-radius: 5px 5px 0 0;\n                            image-rendering: auto;\n                            pointer-events: none;\n                        }\n                        #" +
+          " .lywma-civitai-card > .lywma-civitai-nsfw-mosaic {\n                            position: absolute;\n                            left: 0;\n                            top: 0;\n                            width: 100%;\n                            height: auto;\n                            display: none;\n                            border-radius: 5px 5px 0 0;\n                            image-rendering: auto;\n                            pointer-events: none;\n                        }\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw.civitai-has-mosaic > .civitai-nsfw-mosaic {\n                            display: block;\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-has-mosaic > .lywma-civitai-nsfw-mosaic {\n                            display: block;\n                        }\n                        #" +
           scopeId +
-          " .civitai-cardholder.show-nsfw .civitai-card.civitai-card-nsfw.civitai-has-mosaic img:not(.civitai-nsfw-mosaic),\n                        #" +
+          " .lywma-civitai-cardholder.show-nsfw .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-has-mosaic img:not(.lywma-civitai-nsfw-mosaic),\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw.civitai-has-mosaic:hover img:not(.civitai-nsfw-mosaic) {\n                            visibility: visible;\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-has-mosaic:hover img:not(.lywma-civitai-nsfw-mosaic) {\n                            visibility: visible;\n                        }\n                        #" +
           scopeId +
-          " .civitai-cardholder.show-nsfw .civitai-card.civitai-card-nsfw > .civitai-nsfw-mosaic,\n                        #" +
+          " .lywma-civitai-cardholder.show-nsfw .lywma-civitai-card.lywma-civitai-card-nsfw > .lywma-civitai-nsfw-mosaic,\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw:hover > .civitai-nsfw-mosaic {\n                            display: none;\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw:hover > .lywma-civitai-nsfw-mosaic {\n                            display: none;\n                        }\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw video,\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw video,\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw.civitai-nsfw-fallback img {\n                            filter: blur(24px);\n                            transition: filter 0.2s ease;\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-nsfw-fallback img {\n                            filter: blur(24px);\n                            transition: filter 0.2s ease;\n                        }\n                        #" +
           scopeId +
-          " .civitai-cardholder.show-nsfw .civitai-card.civitai-card-nsfw video,\n                        #" +
+          " .lywma-civitai-cardholder.show-nsfw .lywma-civitai-card.lywma-civitai-card-nsfw video,\n                        #" +
           scopeId +
-          " .civitai-cardholder.show-nsfw .civitai-card.civitai-card-nsfw.civitai-nsfw-fallback img {\n                            filter: blur(0px);\n                        }\n                        #" +
+          " .lywma-civitai-cardholder.show-nsfw .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-nsfw-fallback img {\n                            filter: blur(0px);\n                        }\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw:hover video,\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw:hover video,\n                        #" +
           scopeId +
-          " .civitai-card.civitai-card-nsfw.civitai-nsfw-fallback:hover img {\n                            filter: blur(0px);\n                        }\n                        #" +
+          " .lywma-civitai-card.lywma-civitai-card-nsfw.lywma-civitai-nsfw-fallback:hover img {\n                            filter: blur(0px);\n                        }\n                        #" +
           scopeId +
-          " .civitai-nsfw-toggle-btn {\n                            margin-left: 5px;\n                            font-size: 16px;\n                            padding: 2px 6px;\n                            line-height: 1;\n                            background-color: #555;\n                            color: #fff;\n                            cursor: pointer;\n                        }\n                        #" +
+          " .lywma-civitai-nsfw-toggle-btn {\n                            margin-left: 5px;\n                            font-size: 16px;\n                            padding: 2px 6px;\n                            line-height: 1;\n                            background-color: #555;\n                            color: #fff;\n                            cursor: pointer;\n                        }\n                        #" +
           scopeId +
-          ' .civitai-nsfw-toggle-btn.active {\n                            background-color: #3b82f6;\n                            box-shadow: 0 0 5px #3b82f6;\n                        }\n                    </style>\n                    <div class="civitai-gallery-container-wrapper">\n                        <div class="civitai-gallery-controls">\n                            <label>NSFW:</label><select class="civitai-filter" data-filter-key="nsfw">' +
+          ' .lywma-civitai-nsfw-toggle-btn.active {\n                            background-color: #3b82f6;\n                            box-shadow: 0 0 5px #3b82f6;\n                        }\n                    </style>\n                    <div class="lywma-civitai-gallery-container-wrapper">\n                        <div class="lywma-civitai-gallery-controls">\n                            <label>NSFW:</label><select class="lywma-civitai-filter" data-filter-key="nsfw">' +
           Object.keys(nsfwMapping)
             .map(
               (nsfwKey) =>
@@ -611,7 +712,7 @@ app.registerExtension({
                 "</option>",
             )
             .join("") +
-          '</select>\n                            <label>Sort:</label><select class="civitai-filter" data-filter-key="sort">' +
+          '</select>\n                            <label>Sort:</label><select class="lywma-civitai-filter" data-filter-key="sort">' +
           Object.keys(sortMapping)
             .map(
               (sortKey) =>
@@ -622,7 +723,7 @@ app.registerExtension({
                 "</option>",
             )
             .join("") +
-          '</select>\n                            <label>Period:</label><select class="civitai-filter" data-filter-key="period">' +
+          '</select>\n                            <label>Period:</label><select class="lywma-civitai-filter" data-filter-key="period">' +
           Object.keys(periodMapping)
             .map(
               (periodKey) =>
@@ -633,7 +734,7 @@ app.registerExtension({
                 "</option>",
             )
             .join("") +
-          '</select>\n                            <label>Base Model:</label><select class="civitai-filter" data-filter-key="baseModels">' +
+          '</select>\n                            <label>Base Model:</label><select class="lywma-civitai-filter" data-filter-key="baseModels">' +
           Object.keys(baseModelMapping)
             .map(
               (baseModelKey) =>
@@ -644,7 +745,7 @@ app.registerExtension({
                 "</option>",
             )
             .join("") +
-          '</select>\n                            <label>Tags:</label><select class="civitai-filter" data-filter-key="tags">' +
+          '</select>\n                            <label>Tags:</label><select class="lywma-civitai-filter" data-filter-key="tags">' +
           Object.keys(tagMapping)
             .map(
               (tagKey) =>
@@ -655,7 +756,7 @@ app.registerExtension({
                 "</option>",
             )
             .join("") +
-          '</select>\n                            <input type="text" class="civitai-filter" data-filter-key="username" placeholder="Username">\n                            <label>No Prompt:</label><input class="civitai-filter" data-filter-key="showNoPrompt" type="checkbox">\n                            <label>Show Video:</label><input class="civitai-filter" data-filter-key="showVideo" type="checkbox">\n                            <label>Favorites ★:</label><input class="civitai-filter" data-filter-key="showFavorites" type="checkbox">\n                            <button>🔄 Refresh</button>\n                            <label style="margin-left: 10px; user-select: none;">Edit Prompt:</label><input type="checkbox" class="civitai-edit-prompt-toggle" style="cursor: pointer;">\n                            <button class="civitai-nsfw-toggle-btn active" title="Show/Hide NSFW Preview" style="display: none;">👁️</button>\n                        </div>\n                        <div class="civitai-favorites-controls-wrapper" style="display: none;">\n                             <label>Filter Favs:</label>\n                             <button class="civitai-fav-tag-filter-mode-btn">OR</button>\n                             <input type="text" class="civitai-filter" data-filter-key="fav_tags" placeholder="Filter by tags..." style="display:none;">\n                             <div class="civitai-fav-multiselect-tag">\n                                <div class="civitai-fav-multiselect-tag-display">Select Tags</div>\n                                <span class="civitai-fav-multiselect-arrow">▼</span>\n                                <div class="civitai-fav-multiselect-tag-dropdown"></div>\n                             </div>\n                             <button class="civitai-fav-clear-tags-btn" title="Clear Tag Filter">✖️</button>\n                             <div class="civitai-fav-tag-editor">\n                                <label>Edit Tags (<span class="civitai-fav-edit-count">0</span>):</label> \n                                <input type="text" class="civitai-fav-tag-editor-input" placeholder="Add tag and press Enter..." style="flex-grow:1;">\n                                <div class="civitai-fav-tag-editor-list"></div>\n                            </div>\n                        </div>\n                        <div class="civitai-cardholder show-nsfw"><p>Loading gallery...</p></div>\n                    </div>\n                ';
+          '</select>\n                            <input type="text" class="lywma-civitai-filter" data-filter-key="username" placeholder="Username">\n                            <label>No Prompt:</label><input class="lywma-civitai-filter" data-filter-key="showNoPrompt" type="checkbox">\n                            <label>Show Video:</label><input class="lywma-civitai-filter" data-filter-key="showVideo" type="checkbox">\n                            <label>Favorites ★:</label><input class="lywma-civitai-filter" data-filter-key="showFavorites" type="checkbox">\n                            <button>🔄 Refresh</button>\n                            <label style="margin-left: 10px; user-select: none;">Edit Prompt:</label><input type="checkbox" class="lywma-civitai-edit-prompt-toggle" style="cursor: pointer;">\n                            <button class="lywma-civitai-nsfw-toggle-btn active" title="Show/Hide NSFW Preview" style="display: none;">👁️</button>\n                        </div>\n                        <div class="lywma-civitai-favorites-controls-wrapper" style="display: none;">\n                             <label>Filter Favs:</label>\n                             <button class="lywma-civitai-fav-tag-filter-mode-btn">OR</button>\n                             <input type="text" class="lywma-civitai-filter" data-filter-key="fav_tags" placeholder="Filter by tags..." style="display:none;">\n                             <div class="lywma-civitai-fav-multiselect-tag">\n                                <div class="lywma-civitai-fav-multiselect-tag-display">Select Tags</div>\n                                <span class="lywma-civitai-fav-multiselect-arrow">▼</span>\n                                <div class="lywma-civitai-fav-multiselect-tag-dropdown"></div>\n                             </div>\n                             <button class="lywma-civitai-fav-clear-tags-btn" title="Clear Tag Filter">✖️</button>\n                             <div class="lywma-civitai-fav-tag-editor">\n                                <label>Edit Tags (<span class="lywma-civitai-fav-edit-count">0</span>):</label> \n                                <input type="text" class="lywma-civitai-fav-tag-editor-input" placeholder="Add tag and press Enter..." style="flex-grow:1;">\n                                <div class="lywma-civitai-fav-tag-editor-list"></div>\n                            </div>\n                        </div>\n                        <div class="lywma-civitai-cardholder show-nsfw"><p>Loading gallery...</p></div>\n                    </div>\n                ';
         this.addDOMWidget("civitai_gallery", "div", rootEl, {});
         this.size = [900, 670];
         this.onConnectionsChange = function (connectionType, slotIndex, isConnected, linkInfo) {
@@ -688,20 +789,20 @@ app.registerExtension({
             }
           }
         };
-        const cardholder = rootEl.querySelector(".civitai-cardholder");
-        const controls = rootEl.querySelector(".civitai-gallery-controls");
+        const cardholder = rootEl.querySelector(".lywma-civitai-cardholder");
+        const controls = rootEl.querySelector(".lywma-civitai-gallery-controls");
         const favControls = rootEl.querySelector(
-          ".civitai-favorites-controls-wrapper",
+          ".lywma-civitai-favorites-controls-wrapper",
         );
-        const tagEditor = favControls.querySelector(".civitai-fav-tag-editor");
-        const tagMultiselect = favControls.querySelector(".civitai-fav-multiselect-tag");
+        const tagEditor = favControls.querySelector(".lywma-civitai-fav-tag-editor");
+        const tagMultiselect = favControls.querySelector(".lywma-civitai-fav-multiselect-tag");
         const tagDisplay = tagMultiselect.querySelector(
-          ".civitai-fav-multiselect-tag-display",
+          ".lywma-civitai-fav-multiselect-tag-display",
         );
         const tagDropdown = tagMultiselect.querySelector(
-          ".civitai-fav-multiselect-tag-dropdown",
+          ".lywma-civitai-fav-multiselect-tag-dropdown",
         );
-        const clearTagsBtn = favControls.querySelector(".civitai-fav-clear-tags-btn");
+        const clearTagsBtn = favControls.querySelector(".lywma-civitai-fav-clear-tags-btn");
         const galleryNode = this;
         let isLoading = false;
         let nextPage = null;
@@ -711,15 +812,15 @@ app.registerExtension({
         let selectedCards = new Set();
         let linkedFilter = null;
         let linkedFilterBanner = null;
-        const promptEditorPanel = document.getElementById("civitai-prompt-editor-panel");
-        const editPromptToggle = rootEl.querySelector(".civitai-edit-prompt-toggle");
+        const promptEditorPanel = document.getElementById("lywma-civitai-prompt-editor-panel");
+        const editPromptToggle = rootEl.querySelector(".lywma-civitai-edit-prompt-toggle");
         let promptEditorCleanup = null;
         function openPromptEditor(editorNode, editorItem, editorSavedEntry) {
           if (promptEditorCleanup) {
             promptEditorCleanup();
           }
-          const historyKey = "civitai-prompt-editor-history";
-          const readHistory = () => JSON.parse(localStorage.getItem(historyKey) || "[]");
+          const historyKey = "lywma-civitai-prompt-editor-history";
+          const readHistory = () => JSON.parse(maStore.getItem(historyKey) || "[]");
           const addHistory = (historyFrom, historyTo) => {
             if (!historyFrom) {
               return;
@@ -733,28 +834,28 @@ app.registerExtension({
               to: historyTo,
             };
             history.unshift(historyRecord);
-            localStorage.setItem(historyKey, JSON.stringify(history.slice(0, 5)));
+            maStore.setItem(historyKey, JSON.stringify(history.slice(0, 5)));
           };
           const positiveInput = document.getElementById(
-            "civitai-prompt-editor-positive",
+            "lywma-civitai-prompt-editor-positive",
           );
           const negativeInput = document.getElementById(
-            "civitai-prompt-editor-negative",
+            "lywma-civitai-prompt-editor-negative",
           );
-          const resetBtn = document.getElementById("civitai-prompt-editor-reset");
-          const saveBtn = document.getElementById("civitai-prompt-editor-save");
-          const findInput = document.getElementById("civitai-prompt-editor-find");
+          const resetBtn = document.getElementById("lywma-civitai-prompt-editor-reset");
+          const saveBtn = document.getElementById("lywma-civitai-prompt-editor-save");
+          const findInput = document.getElementById("lywma-civitai-prompt-editor-find");
           const replaceInput = document.getElementById(
-            "civitai-prompt-editor-replace",
+            "lywma-civitai-prompt-editor-replace",
           );
           const replaceBtn = document.getElementById(
-            "civitai-prompt-editor-replace-btn",
+            "lywma-civitai-prompt-editor-replace-btn",
           );
           const historyContainer = document.getElementById(
-            "civitai-prompt-editor-history-container",
+            "lywma-civitai-prompt-editor-history-container",
           );
           const clearHistoryBtn = document.getElementById(
-            "civitai-prompt-editor-clear-history",
+            "lywma-civitai-prompt-editor-clear-history",
           );
           const wasSaved = editorSavedEntry && editorSavedEntry.meta?.prompt_saved;
           const initialPositive = wasSaved
@@ -858,22 +959,22 @@ app.registerExtension({
             const savePayload = {
               item: updatedItem,
             };
-            await api.fetchApi("/super_civitai_gallery/add_or_update_favorite", {
+            await maFetch("/malora_civitai/add_or_update_favorite", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
               },
               body: JSON.stringify(savePayload),
             });
-            window.SGFeed?.invalidateFavoritesVersion?.();
+            maSpace.SGFeed?.invalidateFavoritesVersion?.();
             favoriteIds.add(String(editorItem.id));
             favoritesById[editorItem.id] = updatedItem;
             const itemCard = Array.from(
-              cardholder.querySelectorAll(".civitai-card"),
+              cardholder.querySelectorAll(".lywma-civitai-card"),
             ).find((itemCard2) => itemCard2.civitaiItem.id === editorItem.id);
             if (itemCard) {
               const cardFavBtn = itemCard.querySelector(
-                '.civitai-card-btn[title="Toggle Favorite"]',
+                '.lywma-civitai-card-btn[title="Toggle Favorite"]',
               );
               if (cardFavBtn) {
                 cardFavBtn.classList.add("favorited");
@@ -918,7 +1019,7 @@ app.registerExtension({
           };
           replaceBtn.addEventListener("click", doReplace);
           const clearReplaceHistory = () => {
-            localStorage.removeItem(historyKey);
+            maStore.removeItem(historyKey);
             renderHistory();
           };
           clearHistoryBtn.addEventListener("click", clearReplaceHistory);
@@ -948,10 +1049,10 @@ app.registerExtension({
         const onPromptEditorClosed = () => {
           editPromptToggle.checked &&= false;
         };
-        document.body.addEventListener("civitai-prompt-editor-closed", onPromptEditorClosed);
+        document.body.addEventListener("lywma-civitai-prompt-editor-closed", onPromptEditorClosed);
         const saveUiState = async () => {
           const uiState = {};
-          controls.querySelectorAll(".civitai-filter").forEach((filterInput) => {
+          controls.querySelectorAll(".lywma-civitai-filter").forEach((filterInput) => {
             const filterKey = filterInput.dataset.filterKey;
             if (filterInput.type === "checkbox") {
               uiState[filterKey] = filterInput.checked;
@@ -963,7 +1064,7 @@ app.registerExtension({
             '[data-filter-key="fav_tags"]',
           ).value;
           uiState.fav_tag_mode = favControls.querySelector(
-            ".civitai-fav-tag-filter-mode-btn",
+            ".lywma-civitai-fav-tag-filter-mode-btn",
           ).textContent;
           uiState.linkedFilter = linkedFilter;
           uiState.lastSelectedItem = lastSelectedItem;
@@ -978,7 +1079,7 @@ app.registerExtension({
               gallery_id: galleryNode.properties.civitai_gallery_unique_id,
               state: uiState,
             };
-            await api.fetchApi("/super_civitai_gallery/set_ui_state", {
+            await maFetch("/malora_civitai/set_ui_state", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -1007,7 +1108,7 @@ app.registerExtension({
           const totalGapWidth = (columnCount - 1) * cardGap;
           const cardWidth = (holderWidth - totalGapWidth) / columnCount;
           const columnHeights = new Array(columnCount).fill(0);
-          const allCardEls = Array.from(cardholder.querySelectorAll(".civitai-card"));
+          const allCardEls = Array.from(cardholder.querySelectorAll(".lywma-civitai-card"));
           allCardEls.forEach((sizedCard) => {
             sizedCard.style.width = cardWidth + "px";
           });
@@ -1018,10 +1119,10 @@ app.registerExtension({
             placedCard.style.top = shortestHeight + "px";
             columnHeights[columnIndex] += placedCard.offsetHeight + cardGap;
           });
-          let holderSizer = cardholder.querySelector(".civitai-cardholder-sizer");
+          let holderSizer = cardholder.querySelector(".lywma-civitai-cardholder-sizer");
           if (!holderSizer) {
             holderSizer = document.createElement("div");
-            holderSizer.className = "civitai-cardholder-sizer";
+            holderSizer.className = "lywma-civitai-cardholder-sizer";
             holderSizer.style.position = "absolute";
             holderSizer.style.width = "1px";
             holderSizer.style.pointerEvents = "none";
@@ -1068,7 +1169,7 @@ app.registerExtension({
             ).checked,
             fav_tags: favControls.querySelector('[data-filter-key="fav_tags"]').value,
             fav_tag_mode: favControls.querySelector(
-              ".civitai-fav-tag-filter-mode-btn",
+              ".lywma-civitai-fav-tag-filter-mode-btn",
             ).textContent,
           };
         };
@@ -1120,10 +1221,10 @@ app.registerExtension({
             reloadFavoritesAndState();
           }
         };
-        document.addEventListener("civitai-link-gallery-update", onLinkGalleryUpdate);
+        document.addEventListener("lywma-civitai-link-gallery-update", onLinkGalleryUpdate);
         const origOnRemoved = this.onRemoved;
         this.onRemoved = function () {
-          const editorPanelEl = document.getElementById("civitai-prompt-editor-panel");
+          const editorPanelEl = document.getElementById("lywma-civitai-prompt-editor-panel");
           if (editorPanelEl) {
             editorPanelEl.style.display = "none";
           }
@@ -1132,21 +1233,21 @@ app.registerExtension({
             promptEditorCleanup = null;
           }
           document.body.removeEventListener(
-            "civitai-prompt-editor-closed",
+            "lywma-civitai-prompt-editor-closed",
             onPromptEditorClosed,
           );
-          document.removeEventListener("civitai-link-gallery-update", onLinkGalleryUpdate);
+          document.removeEventListener("lywma-civitai-link-gallery-update", onLinkGalleryUpdate);
           return origOnRemoved?.apply(this, arguments);
         };
         if (!modalHandlersBound) {
         modalHandlersBound = true;
         document
-          .getElementById("civitai-apikey-save-btn")
+          .getElementById("lywma-civitai-apikey-save-btn")
           .addEventListener("click", async () => {
             const apiKeyModal = document.getElementById(
-              "global-civitai-apikey-modal",
+              "lywma-global-civitai-apikey-modal",
             );
-            const apiKeyInput = document.getElementById("civitai-apikey-input");
+            const apiKeyInput = document.getElementById("lywma-civitai-apikey-input");
             const apiKeyValue = apiKeyInput.value.trim();
             if (!apiKeyValue) {
               alert("Please enter an API key.");
@@ -1156,7 +1257,7 @@ app.registerExtension({
               const apiKeyPayload = {
                 api_key: apiKeyValue,
               };
-              await api.fetchApi("/super_civitai_gallery/save_api_key", {
+              await maFetch("/malora_civitai/save_api_key", {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
@@ -1175,19 +1276,19 @@ app.registerExtension({
             }
           });
         document
-          .getElementById("global-civitai-resources-modal")
+          .getElementById("lywma-global-civitai-resources-modal")
           .addEventListener("click", async (resourcesModalEvt) => {
             if (
               resourcesModalEvt.target.classList.contains(
-                "civitai-resource-download-btn",
+                "lywma-civitai-resource-download-btn",
               ) &&
-              !resourcesModalEvt.target.classList.contains("civitai-resource-cancel-btn")
+              !resourcesModalEvt.target.classList.contains("lywma-civitai-resource-cancel-btn")
             ) {
               const downloadBtnEl = resourcesModalEvt.target;
               if (downloadBtnEl.disabled) {
                 return;
               }
-              const downloadItemEl = downloadBtnEl.closest(".civitai-resource-item");
+              const downloadItemEl = downloadBtnEl.closest(".lywma-civitai-resource-item");
               const downloadJob = {
                 versionId: downloadBtnEl.dataset.versionId,
                 type: downloadBtnEl.dataset.type,
@@ -1198,13 +1299,13 @@ app.registerExtension({
           });
         }
         const renderTagEditor = () => {
-          tagEditor.querySelector(".civitai-fav-edit-count").textContent =
+          tagEditor.querySelector(".lywma-civitai-fav-edit-count").textContent =
             selectedCards.size;
           if (selectedCards.size === 0) {
             tagEditor.classList.remove("visible");
             return;
           }
-          const tagEditorList = tagEditor.querySelector(".civitai-fav-tag-editor-list");
+          const tagEditorList = tagEditor.querySelector(".lywma-civitai-fav-tag-editor-list");
           tagEditorList.innerHTML = "";
           const cardTagLists = Array.from(selectedCards).map(
             (taggedCard) => taggedCard.civitaiItem.tags || [],
@@ -1214,7 +1315,7 @@ app.registerExtension({
           );
           commonTags.forEach((commonTag) => {
             const commonTagEl = document.createElement("span");
-            commonTagEl.className = "civitai-fav-tag";
+            commonTagEl.className = "lywma-civitai-fav-tag";
             commonTagEl.textContent = commonTag;
             const removeTagEl = document.createElement("span");
             removeTagEl.className = "remove-tag";
@@ -1229,8 +1330,8 @@ app.registerExtension({
                   id: editingCard.civitaiItem.id,
                   tags: editingCard.civitaiItem.tags,
                 };
-                await api.fetchApi(
-                  "/super_civitai_gallery/update_favorite_tags",
+                await maFetch(
+                  "/malora_civitai/update_favorite_tags",
                   {
                     method: "POST",
                     headers: {
@@ -1239,7 +1340,7 @@ app.registerExtension({
                     body: JSON.stringify(removeTagPayload),
                   },
                 );
-                window.SGFeed?.invalidateFavoritesVersion?.();
+                maSpace.SGFeed?.invalidateFavoritesVersion?.();
                 renderCardTags(editingCard);
               }
               galleryNode.setDirtyCanvas(true, true);
@@ -1253,14 +1354,14 @@ app.registerExtension({
           tagEditor.classList.add("visible");
         };
         const renderCardTags = (taggedCardEl) => {
-          const cardTagListEl = taggedCardEl.querySelector(".civitai-fav-tag-list");
+          const cardTagListEl = taggedCardEl.querySelector(".lywma-civitai-fav-tag-list");
           if (!cardTagListEl) {
             return;
           }
           cardTagListEl.innerHTML = "";
           (taggedCardEl.civitaiItem.tags || []).forEach((cardTag) => {
             const cardTagEl = document.createElement("span");
-            cardTagEl.className = "civitai-fav-tag";
+            cardTagEl.className = "lywma-civitai-fav-tag";
             cardTagEl.textContent = cardTag;
             cardTagEl.onclick = (cardTagEvt) => {
               cardTagEvt.stopPropagation();
@@ -1299,8 +1400,8 @@ app.registerExtension({
         };
         const loadFavoriteTags = async () => {
           try {
-            const tagsResponse = await api.fetchApi(
-              "/super_civitai_gallery/get_all_favorite_tags",
+            const tagsResponse = await maFetch(
+              "/malora_civitai/get_all_favorite_tags",
             );
             const tagsData = await tagsResponse.json();
             tagDropdown.innerHTML = "";
@@ -1328,7 +1429,7 @@ app.registerExtension({
           }
         };
         favControls
-          .querySelector(".civitai-fav-tag-editor-input")
+          .querySelector(".lywma-civitai-fav-tag-editor-input")
           .addEventListener("keydown", async (tagInputEvt) => {
             if (
               tagInputEvt.key === "Enter" &&
@@ -1346,8 +1447,8 @@ app.registerExtension({
                     id: taggedCard2.civitaiItem.id,
                     tags: taggedCard2.civitaiItem.tags,
                   };
-                  await api.fetchApi(
-                    "/super_civitai_gallery/update_favorite_tags",
+                  await maFetch(
+                    "/malora_civitai/update_favorite_tags",
                     {
                       method: "POST",
                       headers: {
@@ -1356,7 +1457,7 @@ app.registerExtension({
                       body: JSON.stringify(addTagPayload),
                     },
                   );
-                  window.SGFeed?.invalidateFavoritesVersion?.();
+                  maSpace.SGFeed?.invalidateFavoritesVersion?.();
                   renderCardTags(taggedCard2);
                 }
               }
@@ -1391,14 +1492,14 @@ app.registerExtension({
           /* 每批加载张数（首屏）：设置面板的预加载选项，默认 50（原后端写死值） */
           let civBatchLimit = 50;
           try {
-            const v = parseInt(localStorage.getItem("super_civ_preload_count"), 10);
+            const v = parseInt(maStore.getItem("super_civ_preload_count"), 10);
             if (Number.isFinite(v)) civBatchLimit = Math.min(60, Math.max(10, v));
           } catch (e) { /* 忽略 */ }
           /* 「工作流」模式：让后端只返回带 meta.comfy 的图（服务端过滤 + 多页凑满），
              而不是拉回一整页再靠 CSS 隐藏 —— 后者会在卡片区留下大片空白。 */
-          const workflowOnly = localStorage.getItem("super_civ_only_workflow") === "1";
+          const workflowOnly = maStore.getItem("super_civ_only_workflow") === "1";
           /* 「历史」模式：像收藏夹一样作为画廊数据源，图直接进主网格 */
-          const historyOnly = localStorage.getItem("super_civ_history_mode") === "1";
+          const historyOnly = maStore.getItem("super_civ_history_mode") === "1";
           let requestUrl;
           if (historyOnly) {
             /* 历史接口单独取数，走下面的专用解析分支 */
@@ -1416,7 +1517,7 @@ app.registerExtension({
             if (cursor) {
               queryParams.append("cursor", cursor);
             }
-            requestUrl = "/super_civitai_gallery/images?" + queryParams.toString();
+            requestUrl = "/malora_civitai/images?" + queryParams.toString();
           } else {
             if (linkedFilterBanner) {
               linkedFilterBanner.style.display = "none";
@@ -1428,7 +1529,7 @@ app.registerExtension({
               queryParams.append("page", typeof cursor === "number" && cursor > 0 ? cursor : 1);
               queryParams.append("limit", civBatchLimit);
               requestUrl =
-                "/super_civitai_gallery/get_favorites_images?" + queryParams.toString();
+                "/malora_civitai/get_favorites_images?" + queryParams.toString();
             } else {
               queryParams.append("nsfw", filters.nsfw);
               queryParams.append("sort", filters.sort);
@@ -1445,7 +1546,7 @@ app.registerExtension({
               if (cursor) {
                 queryParams.append("cursor", cursor);
               }
-              requestUrl = "/super_civitai_gallery/images?" + queryParams.toString();
+              requestUrl = "/malora_civitai/images?" + queryParams.toString();
             }
           }
           try {
@@ -1454,15 +1555,15 @@ app.registerExtension({
               /* 历史模式：取这个画廊跑工作流时真正加载过的图（最多 100 条，按画廊类型分桶，
                  不依赖节点 uid）。转成图片对象数组，走完全相同的 buildCard → appendChild 链路，
                  复用卡片按钮、图片缓存、网格布局。 */
-              /* 历史缓存张数跟统一设置走（localStorage 的 danbooru_gallery_cache_limits，各站独立，默认 100） */
+              /* 历史缓存张数跟统一设置走（maStore 的 danbooru_gallery_cache_limits，各站独立，默认 100） */
               let _histLimit = 100;
               try {
-                const _cl = JSON.parse(localStorage.getItem("danbooru_gallery_cache_limits") || "null");
+                const _cl = JSON.parse(maStore.getItem("danbooru_gallery_cache_limits") || "null");
                 const _n = Math.round(Number(_cl && _cl.history));
                 if (isFinite(_n) && _n > 0) _histLimit = Math.min(Math.max(_n, 10), 5000);
               } catch (e) { /* 忽略 */ }
-              const historyResponse = await fetch(
-                `/super_civitai_gallery/get_history?limit=${_histLimit}`,
+              const historyResponse = await maFetch(
+                `/malora_civitai/get_history?limit=${_histLimit}`,
                 { cache: "no-store" },
               );
               if (!historyResponse.ok) throw new Error("HTTP error! status: " + historyResponse.status);
@@ -1476,7 +1577,7 @@ app.registerExtension({
               /* forceNoCache：收藏/取消收藏后强制回源（cache:no-store），绕过收藏缓存。
                  平时收藏列表走 sg_feed 的"版本号缓存"：先查 /get_favorites_version，
                  版本没变才命本地缓存，变了自动失效重拉。 */
-              const response = await api.fetchApi(
+              const response = await maFetch(
                 requestUrl,
                 forceNoCache ? { cache: "no-store" } : undefined,
               );
@@ -1489,11 +1590,11 @@ app.registerExtension({
               }
             }
             const responseItems = responseData.items || [];
-            const CIV_NSFW_MOSAIC_CLASS = "civitai-nsfw-mosaic";
+            const CIV_NSFW_MOSAIC_CLASS = "lywma-civitai-nsfw-mosaic";
             /* 只取原图整体平均色生成简单双色渐变 SVG（彻底舍弃原图层次），替代实时 CSS blur。 */
             const attachCivitaiNsfwMosaic = (card, img) => {
               if (!card || !img || card.querySelector("." + CIV_NSFW_MOSAIC_CLASS)) return;
-              if (!card.classList.contains("civitai-card-nsfw")) return;
+              if (!card.classList.contains("lywma-civitai-card-nsfw")) return;
               const nw = img.naturalWidth || 0;
               const nh = img.naturalHeight || 0;
               if (!nw || !nh || !img.parentNode) return;
@@ -1527,8 +1628,8 @@ app.registerExtension({
                 thumb.draggable = false;
                 thumb.src = url;
                 img.after(thumb);
-                card.classList.add("civitai-has-mosaic");
-                card.classList.remove("civitai-nsfw-fallback");
+                card.classList.add("lywma-civitai-has-mosaic");
+                card.classList.remove("lywma-civitai-nsfw-fallback");
             };
             const buildCard = (cardItem, buildOpts) => {
               const currentFilters = readFilters();
@@ -1548,33 +1649,22 @@ app.registerExtension({
                 cardItem.meta.prompt.trim() !== "";
               /* 工作流模式（服务端已按 meta.comfy 筛过）：不让"无 prompt"过滤
                  再误杀只带 comfy、没 prompt 的图，保证筛出来的都能显示、铺满网格。 */
-              const wfMode = localStorage.getItem("super_civ_only_workflow") === "1";
+              const wfMode = maStore.getItem("super_civ_only_workflow") === "1";
               if (!skipFilter && !wfMode && !currentFilters.showNoPrompt && !hasPrompt && !currentFilters.showFavorites) {
                 return null;
               }
               if (cardItem.meta) {
                 const promptLower = (cardItem.meta.prompt || "").toLowerCase();
                 const negativeLower = (cardItem.meta.negativePrompt || "").toLowerCase();
-                if (
-                  [
-                    "xitheking",
-                    "jinping",
-                    "xjnpng",
-                    "xi <lora:xi_v2:0.9> covered in colorful paint",
-                    "crowded, blur, worried, long neck, nipples, blurry, red patch, sloppy, sketch, scribble, doodle, crooked teeth",
-                  ].some(
-                    (bannedText) =>
-                      promptLower.includes(bannedText) || negativeLower.includes(bannedText),
-                  )
-                ) {
+                if (maGalleryBlocked(promptLower) || maGalleryBlocked(negativeLower)) {
                   return null;
                 }
               }
               const card = document.createElement("div");
-              card.className = "civitai-card";
+              card.className = "lywma-civitai-card";
               card.civitaiItem = cardItem;
               if (cardItem.browsingLevel >= 4) {
-                card.classList.add("civitai-card-nsfw");
+                card.classList.add("lywma-civitai-card-nsfw");
               }
               let mediaEl;
               if (cardItem.type === "video" && cardItem.url) {
@@ -1664,13 +1754,13 @@ app.registerExtension({
                 attachCivitaiNsfwMosaic(card, mediaEl);
               }
               const cardActions = document.createElement("div");
-              cardActions.className = "civitai-card-actions";
+              cardActions.className = "lywma-civitai-card-actions";
               const cardLeftActions = document.createElement("div");
-              cardLeftActions.className = "civitai-card-left-actions";
+              cardLeftActions.className = "lywma-civitai-card-left-actions";
               cardLeftActions.style.display = "flex";
               cardLeftActions.style.gap = "5px";
               const cardFavButton = document.createElement("button");
-              cardFavButton.className = "civitai-card-btn sg-fav-btn";
+              cardFavButton.className = "lywma-civitai-card-btn sg-fav-btn";
               cardFavButton.innerHTML = "★";
               cardFavButton.title = "Toggle Favorite";
               if (favoriteIds.has(String(cardItem.id))) {
@@ -1693,7 +1783,7 @@ app.registerExtension({
                 const togglePayload = {
                   item: cardItem,
                 };
-                const toggleResponse = await api.fetchApi("/super_civitai_gallery/toggle_favorite", {
+                const toggleResponse = await maFetch("/malora_civitai/toggle_favorite", {
                   method: "POST",
                   headers: {
                     "Content-Type": "application/json",
@@ -1710,7 +1800,7 @@ app.registerExtension({
                 } catch (toggleError) {}
                 /* 收藏变了：作废前端的收藏版本号复用窗口，下一次进收藏视图
                    一定重新查版本，拿最新列表（普通视图里收藏也算）。 */
-                window.SGFeed?.invalidateFavoritesVersion?.();
+                maSpace.SGFeed?.invalidateFavoritesVersion?.();
                 if (currentFilters.showFavorites) {
                   if (wasFav) {
                     /* 收藏模式下取消收藏：后端已删，强制回源重载，保证该图彻底消失、
@@ -1736,7 +1826,7 @@ app.registerExtension({
                 [];
               if (civitaiResources.length > 0) {
                 const findModelsBtn = document.createElement("button");
-                findModelsBtn.className = "civitai-card-btn";
+                findModelsBtn.className = "lywma-civitai-card-btn";
                 findModelsBtn.innerHTML = GEM_ICON;
                 findModelsBtn.title = "Find Models";
                 findModelsBtn.addEventListener("click", (findModelsEvt) => {
@@ -1747,7 +1837,7 @@ app.registerExtension({
                 cardLeftActions.appendChild(findModelsBtn);
               }
               const openCivitaiBtn = document.createElement("button");
-              openCivitaiBtn.className = "civitai-card-btn";
+              openCivitaiBtn.className = "lywma-civitai-card-btn";
               openCivitaiBtn.innerHTML = LINK_ICON;
               openCivitaiBtn.title = "Open on Civitai";
               openCivitaiBtn.addEventListener("click", (openCivitaiEvt) => {
@@ -1765,7 +1855,7 @@ app.registerExtension({
               cardRightActions.style.gap = "5px";
               if (cardItem.meta && cardItem.meta.comfy) {
                 const loadWorkflowBtn = document.createElement("button");
-                loadWorkflowBtn.className = "civitai-card-btn sg-wf-btn";
+                loadWorkflowBtn.className = "lywma-civitai-card-btn sg-wf-btn";
                 loadWorkflowBtn.innerHTML = WORKFLOW_ICON;
                 loadWorkflowBtn.title = "Load ComfyUI Workflow";
                 loadWorkflowBtn.addEventListener("click", (loadWorkflowEvt) => {
@@ -1826,7 +1916,7 @@ app.registerExtension({
                   url: cardItem.url,
                 };
                 api
-                  .fetchApi("/super_civitai_gallery/check_video_workflow", {
+                  .fetchApi("/malora_civitai/check_video_workflow", {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
@@ -1837,7 +1927,7 @@ app.registerExtension({
                   .then((videoCheckData) => {
                     if (videoCheckData.has_workflow) {
                       const videoWorkflowBtn = document.createElement("button");
-                      videoWorkflowBtn.className = "civitai-card-btn sg-wf-btn";
+                      videoWorkflowBtn.className = "lywma-civitai-card-btn sg-wf-btn";
                       videoWorkflowBtn.innerHTML = WORKFLOW_ICON;
                       videoWorkflowBtn.title = "Load ComfyUI Workflow from Video";
                       videoWorkflowBtn.addEventListener("click", async (videoWorkflowEvt) => {
@@ -1846,8 +1936,8 @@ app.registerExtension({
                         /* 临时状态保持原版 emoji */
                         videoWorkflowBtn.textContent = "⏳";
                         try {
-                          const videoResponse = await api.fetchApi(
-                            "/super_civitai_gallery/get_video_for_workflow?url=" +
+                          const videoResponse = await maFetch(
+                            "/malora_civitai/get_video_for_workflow?url=" +
                               encodeURIComponent(cardItem.url),
                           );
                           if (!videoResponse.ok) {
@@ -1894,14 +1984,14 @@ app.registerExtension({
               }
               if (cardItem.type === "video") {
                 const playBtn = document.createElement("button");
-                playBtn.className = "civitai-card-btn";
+                playBtn.className = "lywma-civitai-card-btn";
                 playBtn.innerHTML = "▶️";
                 playBtn.title = "Play Video";
                 playBtn.addEventListener("click", (playEvt) => {
                   playEvt.stopPropagation();
                   playEvt.preventDefault();
                   const allCards = Array.from(
-                    cardholder.querySelectorAll(".civitai-card"),
+                    cardholder.querySelectorAll(".lywma-civitai-card"),
                   );
                   const allItems = allCards.map((listedCard) => listedCard.civitaiItem);
                   const playItem = card.civitaiItem;
@@ -1918,9 +2008,9 @@ app.registerExtension({
               card.appendChild(cardActions);
               if (currentFilters.showFavorites) {
                 const cardFavTagsWrap = document.createElement("div");
-                cardFavTagsWrap.className = "civitai-card-fav-tags";
+                cardFavTagsWrap.className = "lywma-civitai-card-fav-tags";
                 const cardFavTagList = document.createElement("div");
-                cardFavTagList.className = "civitai-fav-tag-list";
+                cardFavTagList.className = "lywma-civitai-fav-tag-list";
                 cardFavTagsWrap.appendChild(cardFavTagList);
                 card.appendChild(cardFavTagsWrap);
                 renderCardTags(card);
@@ -1943,7 +2033,7 @@ app.registerExtension({
               return card;
             };
             /* 暴露给「历史」浮层：用同一个构造器渲染历史卡片，按钮/交互与正常图完全一致 */
-            try { window.__sgCivitaiBuildCard = buildCard; } catch (e) { /* 忽略 */ }
+            try { maSpace.__sgCivitaiBuildCard = buildCard; } catch (e) { /* 忽略 */ }
             responseItems.forEach((pageItem) => {
               /* 历史模式：不过滤（历史图可能没有 prompt/视频标记），直接用真实卡片渲染 */
               const pageCard = buildCard(pageItem, historyOnly ? { skipFilter: true } : undefined);
@@ -1960,7 +2050,7 @@ app.registerExtension({
             }
             if (!cursor && lastSelectedItem && !cardholder.querySelector(".selected")) {
               const existingCard = Array.from(
-                cardholder.querySelectorAll(".civitai-card"),
+                cardholder.querySelectorAll(".lywma-civitai-card"),
               ).find((existingCard2) => existingCard2.civitaiItem.id === lastSelectedItem.id);
               if (existingCard) {
                 existingCard.classList.add("selected");
@@ -2011,16 +2101,16 @@ app.registerExtension({
         });
         const pollDownloadProgress = (pollVersionId, pollTaskId, pollItemEl) => {
           const pollDownloadBtn = pollItemEl.querySelector(
-            ".civitai-resource-download-btn:not(.civitai-resource-cancel-btn)",
+            ".lywma-civitai-resource-download-btn:not(.lywma-civitai-resource-cancel-btn)",
           );
-          const pollCancelBtn = pollItemEl.querySelector(".civitai-resource-cancel-btn");
+          const pollCancelBtn = pollItemEl.querySelector(".lywma-civitai-resource-cancel-btn");
           const pollProgressWrap = pollItemEl.querySelector(".progress-container");
           const pollProgressBar = pollItemEl.querySelector(".progress-bar");
           const pollProgressText = pollItemEl.querySelector(".progress-text");
           const pollIntervalId = setInterval(async () => {
             try {
-              const pollResponse = await api.fetchApi(
-                "/super_civitai_gallery/download_progress?task_id=" + pollTaskId,
+              const pollResponse = await maFetch(
+                "/malora_civitai/download_progress?task_id=" + pollTaskId,
               );
               if (!pollResponse.ok) {
                 throw new Error("HTTP error! status: " + pollResponse.status);
@@ -2088,9 +2178,9 @@ app.registerExtension({
           itemEl: downloadEl,
         }) => {
           const downloadButton = downloadEl.querySelector(
-            ".civitai-resource-download-btn:not(.civitai-resource-cancel-btn)",
+            ".lywma-civitai-resource-download-btn:not(.lywma-civitai-resource-cancel-btn)",
           );
-          const cancelButton = downloadEl.querySelector(".civitai-resource-cancel-btn");
+          const cancelButton = downloadEl.querySelector(".lywma-civitai-resource-cancel-btn");
           const progressWrap = downloadEl.querySelector(".progress-container");
           downloadButton.style.display = "none";
           cancelButton.style.display = "inline-block";
@@ -2100,8 +2190,8 @@ app.registerExtension({
               version_id: downloadVersionId,
               type: downloadType,
             };
-            const downloadResponse = await api.fetchApi(
-              "/super_civitai_gallery/download_model",
+            const downloadResponse = await maFetch(
+              "/malora_civitai/download_model",
               {
                 method: "POST",
                 headers: {
@@ -2112,7 +2202,7 @@ app.registerExtension({
             );
             if (downloadResponse.status === 401) {
               document.getElementById(
-                "global-civitai-apikey-modal",
+                "lywma-global-civitai-apikey-modal",
               ).style.display = "flex";
               pendingDownloadAfterKey = {
                 versionId: downloadVersionId,
@@ -2137,7 +2227,7 @@ app.registerExtension({
                 const cancelPayload = {
                   task_id: downloadTaskId,
                 };
-                await api.fetchApi("/super_civitai_gallery/cancel_download", {
+                await maFetch("/malora_civitai/cancel_download", {
                   method: "POST",
                   headers: {
                     "Content-Type": "application/json",
@@ -2166,17 +2256,17 @@ app.registerExtension({
         };
         const openResourcesModal = async (resources) => {
           const resourcesModal = document.getElementById(
-            "global-civitai-resources-modal",
+            "lywma-global-civitai-resources-modal",
           );
-          const resourcesListEl = resourcesModal.querySelector(".civitai-resources-list");
+          const resourcesListEl = resourcesModal.querySelector(".lywma-civitai-resources-list");
           resourcesListEl.innerHTML = "<p>Checking file status...</p>";
           resourcesModal.style.display = "flex";
           try {
             const resourceInfoPayload = {
               resources: resources,
             };
-            const resourceInfoResponse = await api.fetchApi(
-              "/super_civitai_gallery/get_resource_info",
+            const resourceInfoResponse = await maFetch(
+              "/malora_civitai/get_resource_info",
               {
                 method: "POST",
                 headers: {
@@ -2192,7 +2282,7 @@ app.registerExtension({
             } else {
               resourceInfoData.forEach((resourceInfo) => {
                 const resourceItemEl = document.createElement("div");
-                resourceItemEl.className = "civitai-resource-item";
+                resourceItemEl.className = "lywma-civitai-resource-item";
                 const resourceName =
                   resourceInfo.modelName ||
                   resourceInfo.name ||
@@ -2206,14 +2296,14 @@ app.registerExtension({
                   : "N/A";
                 let downloadButtonHtml = "";
                 let cancelButtonHtml =
-                  '<button class="civitai-resource-download-btn civitai-resource-cancel-btn">Cancel</button>';
+                  '<button class="lywma-civitai-resource-download-btn lywma-civitai-resource-cancel-btn">Cancel</button>';
                 if (resourceInfo.modelVersionId) {
                   if (resourceInfo.exists) {
                     downloadButtonHtml =
-                      '<button class="civitai-resource-download-btn" disabled style="background-color: #555;">Exists</button>';
+                      '<button class="lywma-civitai-resource-download-btn" disabled style="background-color: #555;">Exists</button>';
                   } else {
                     downloadButtonHtml =
-                      '<button class="civitai-resource-download-btn" data-version-id="' +
+                      '<button class="lywma-civitai-resource-download-btn" data-version-id="' +
                       resourceInfo.modelVersionId +
                       '" data-type="' +
                       resourceType +
@@ -2221,9 +2311,9 @@ app.registerExtension({
                   }
                 }
                 resourceItemEl.innerHTML =
-                  '\n                                    <div class="civitai-resource-info">\n                                        <span class="civitai-resource-name">' +
+                  '\n                                    <div class="lywma-civitai-resource-info">\n                                        <span class="lywma-civitai-resource-name">' +
                   resourceName +
-                  '</span>\n                                        <span class="civitai-resource-type">\n                                            ' +
+                  '</span>\n                                        <span class="lywma-civitai-resource-type">\n                                            ' +
                   resourceType +
                   '\n                                            <span style="font-size: 0.9em; color: #ccc; margin-left: 10px;">\n                                                Created: ' +
                   resourceDateText +
@@ -2240,10 +2330,10 @@ app.registerExtension({
                   const activeDownload = activeResourceDownloads[resourceVersionId];
                   if (activeDownload && activeDownload.taskId) {
                     const resourceDownloadBtn = resourceItemEl.querySelector(
-                      ".civitai-resource-download-btn:not(.civitai-resource-cancel-btn)",
+                      ".lywma-civitai-resource-download-btn:not(.lywma-civitai-resource-cancel-btn)",
                     );
                     const resourceCancelBtn = resourceItemEl.querySelector(
-                      ".civitai-resource-cancel-btn",
+                      ".lywma-civitai-resource-cancel-btn",
                     );
                     const resourceProgressWrap = resourceItemEl.querySelector(".progress-container");
                     resourceDownloadBtn.style.display = "none";
@@ -2253,7 +2343,7 @@ app.registerExtension({
                       const resourceCancelPayload = {
                         task_id: activeDownload.taskId,
                       };
-                      await api.fetchApi("/super_civitai_gallery/cancel_download", {
+                      await maFetch("/malora_civitai/cancel_download", {
                         method: "POST",
                         headers: {
                           "Content-Type": "application/json",
@@ -2284,7 +2374,7 @@ app.registerExtension({
             return;
           }
           const clickedCard = clickEvt.target.parentElement;
-          if (!clickedCard.classList.contains("civitai-card")) {
+          if (!clickedCard.classList.contains("lywma-civitai-card")) {
             return;
           }
           clickEvt.preventDefault();
@@ -2334,8 +2424,8 @@ app.registerExtension({
            视频播放按钮保留，面板层的 disableLightbox() 还会再兜一道。 */
         const reloadFavoritesAndState = async (forceReload) => {
           try {
-            const favoritesResponse = await api.fetchApi(
-              "/super_civitai_gallery/get_all_favorites_data",
+            const favoritesResponse = await maFetch(
+              "/malora_civitai/get_all_favorites_data",
               { cache: "no-store" },
             );
             const favoritesData = await favoritesResponse.json();
@@ -2347,15 +2437,15 @@ app.registerExtension({
             favoritesById = {};
           }
           try {
-            const uiStateResponse = await api.fetchApi(
-              "/super_civitai_gallery/get_ui_state?node_id=" +
+            const uiStateResponse = await maFetch(
+              "/malora_civitai/get_ui_state?node_id=" +
                 galleryNode.id +
                 "&gallery_id=" +
                 galleryNode.properties.civitai_gallery_unique_id,
             );
             const savedState = await uiStateResponse.json();
             if (savedState && Object.keys(savedState).length > 0) {
-              controls.querySelectorAll(".civitai-filter").forEach((stateInput) => {
+              controls.querySelectorAll(".lywma-civitai-filter").forEach((stateInput) => {
                 const stateKey = stateInput.dataset.filterKey;
                 if (stateKey in savedState) {
                   if (stateInput.type === "checkbox") {
@@ -2380,7 +2470,7 @@ app.registerExtension({
                 stateFavTagsInput.value = savedState.fav_tags;
               }
               const stateModeBtn = favControls.querySelector(
-                ".civitai-fav-tag-filter-mode-btn",
+                ".lywma-civitai-fav-tag-filter-mode-btn",
               );
               if ("fav_tag_mode" in savedState) {
                 stateModeBtn.textContent = savedState.fav_tag_mode;
@@ -2493,7 +2583,7 @@ app.registerExtension({
         /* C 站个人收藏同步：按钮放在「刷新」之后（刷新按钮是按第一个 button 取的，别插到它前面）。
            只有在设置里开了同步才显示；点一下强制回源拉一次，结果显示在按钮上。 */
         const syncFavoritesBtn = document.createElement("button");
-        syncFavoritesBtn.className = "civitai-fav-sync-btn";
+        syncFavoritesBtn.className = "lywma-civitai-fav-sync-btn";
         syncFavoritesBtn.title =
           "从 Civitai 账户拉取图片收藏，合并到本地收藏（只增不删）";
         syncFavoritesBtn.style.display = "none";
@@ -2530,7 +2620,7 @@ app.registerExtension({
           document.removeEventListener("keydown", onEscapeKey);
           return onRemovedBeforeSync?.apply(this, arguments);
         };
-        const nsfwToggleBtn = controls.querySelector(".civitai-nsfw-toggle-btn");
+        const nsfwToggleBtn = controls.querySelector(".lywma-civitai-nsfw-toggle-btn");
         refreshBtn.onclick = () => {
           saveUiState();
           reloadFavoritesAndState(true);
@@ -2541,14 +2631,14 @@ app.registerExtension({
           nsfwToggleBtn.dataset.sgTouched = "1"; // 亲手点过：以后按保存值恢复
           saveUiState();
         };
-        controls.querySelectorAll(".civitai-filter").forEach((changeInput) =>
+        controls.querySelectorAll(".lywma-civitai-filter").forEach((changeInput) =>
           changeInput.addEventListener("change", () => {
             saveUiState();
             reloadFavoritesAndState();
           }),
         );
         favControls
-          .querySelector(".civitai-fav-tag-filter-mode-btn")
+          .querySelector(".lywma-civitai-fav-tag-filter-mode-btn")
           .addEventListener("click", (modeBtnEvt) => {
             modeBtnEvt.target.textContent =
               modeBtnEvt.target.textContent === "OR" ? "AND" : "OR";
@@ -2561,7 +2651,7 @@ app.registerExtension({
             .forEach((clearedCheckbox) => (clearedCheckbox.checked = false));
           applyTagFilter();
         });
-        const multiselectArrow = tagMultiselect.querySelector(".civitai-fav-multiselect-arrow");
+        const multiselectArrow = tagMultiselect.querySelector(".lywma-civitai-fav-multiselect-arrow");
         tagDisplay.addEventListener("click", () => {
           const dropdownOpen = tagDropdown.style.display === "block";
           tagDropdown.style.display = dropdownOpen ? "none" : "block";
@@ -2646,7 +2736,7 @@ app.registerExtension({
     }
   },
 });
-const lightbox = document.getElementById("global-civitai-lightbox");
+const lightbox = document.getElementById("lywma-global-civitai-lightbox");
 const lightboxImg = lightbox.querySelector("img");
 const lightboxVideo = lightbox.querySelector("video");
 const prevButton = lightbox.querySelector(".lightbox-prev");
@@ -2785,41 +2875,10 @@ window.addEventListener("keydown", (lightboxKeyEvt) => {
    ========================================================================== */
 import civitaiPanel from "./civitai_panel.js?v=20261213d";
 (function () {
-  if (window.__lywCivPanelBooted) {
+  if (maSpace.__lywCivPanelBooted) {
     return;
   }
-  window.__lywCivPanelBooted = true;
-
-  /* 槽位名是画在画布上的（fillText），只能在绘制时替换 */
-  const SLOT_ZH = {
-    positive_prompt: "正向提示词",
-    negative_prompt: "反向提示词",
-    image: "图片",
-    info: "信息",
-    "lyw-Super Civitai Images Gallery": "lyw-C 站图片画廊",
-  };
-  function patchCanvasLabels() {
-    const proto = CanvasRenderingContext2D.prototype;
-    if (proto.__sgCanvasZh) {
-      return;
-    }
-    proto.__sgCanvasZh = true;
-    const original = proto.fillText;
-    proto.fillText = function (text, x, y, maxWidth) {
-      if (
-        this.canvas?.id === "graph-canvas" &&
-        typeof text === "string" &&
-        SLOT_ZH[text]
-      ) {
-        text = SLOT_ZH[text];
-      }
-      const args = [text, x, y];
-      if (arguments.length > 3) {
-        args.push(maxWidth);
-      }
-      return original.apply(this, args);
-    };
-  }
+  maSpace.__lywCivPanelBooted = true;
 
   /* ComfyUI 默认会按缩放隐藏 DOM widget（options.hideOnZoom），画廊要常显 */
   function patchGalleryZoomWidgets() {
@@ -2866,18 +2925,18 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
     const style = document.createElement("style");
     style.id = "sg-civ-native-guard";
     style.textContent =
-      ".civitai-gallery-controls:not(.sg-panel){visibility:hidden !important}" +
-      ".civitai-favorites-controls-wrapper:not(.sg-panel){visibility:hidden !important}";
+      ".lywma-civitai-gallery-controls:not(.sg-panel){visibility:hidden !important}" +
+      ".lywma-civitai-favorites-controls-wrapper:not(.sg-panel){visibility:hidden !important}";
     (document.head || document.body).appendChild(style);
   }
 
   /* 面板没接管成功时反复重试（上游偶尔会重建控件），别让空白工具条一直留着 */
   function retryMount() {
-    if (window.__sgCivPanelRetry) return;
-    window.__sgCivPanelRetry = setInterval(() => {
+    if (maSpace.__sgCivPanelRetry) return;
+    maSpace.__sgCivPanelRetry = setInterval(() => {
       let pending = false;
-      document.querySelectorAll(".civitai-gallery-container-wrapper").forEach((root) => {
-        const c = root.querySelector(".civitai-gallery-controls");
+      document.querySelectorAll(".lywma-civitai-gallery-container-wrapper").forEach((root) => {
+        const c = root.querySelector(".lywma-civitai-gallery-controls");
         if (!c) return;
         if (c.classList.contains("sg-panel")) return;
         pending = true;
@@ -2888,14 +2947,14 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
         }
       });
       if (!pending) {
-        clearInterval(window.__sgCivPanelRetry);
-        window.__sgCivPanelRetry = 0;
+        clearInterval(maSpace.__sgCivPanelRetry);
+        maSpace.__sgCivPanelRetry = 0;
       }
     }, 700);
   }
 
   function boot() {
-    patchCanvasLabels();
+    // 插槽名由自己的节点本地化，不覆盖全局画布的方法。
     patchGalleryZoomWidgets();
     hideNativePanel();
     civitaiPanel.boot();
@@ -2927,8 +2986,8 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
  * orchestration.civitai.com 的签名直链无法改写，保持原样。
  *
  * 开关（浏览器控制台，刷新生效）：
- *   window.__LYW_SG_IMG_REWRITE = false       关闭补丁
- *   window.__LYW_SG_IMG_WIDTH = 200           统一图片宽度
+ *   maSpace.__LYW_SG_IMG_REWRITE = false       关闭补丁
+ *   maSpace.__LYW_SG_IMG_WIDTH = 200           统一图片宽度
  * ========================================================================== */
 (function () {
   "use strict";
@@ -2936,7 +2995,7 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
   var IMG_HOSTS = ["image.civitai.com", "image.civitai.work"];
   var TRANSFORM_RE = /\/original=(?:true|false)\//;
   var HAS_WIDTH_RE = /\/width=\d+\//;
-  var PROXY = "/super_civitai_gallery/image_proxy";
+  var PROXY = "/malora_civitai/image_proxy";
   var MARK = "__lywSgImgPatched";
   function intFrom(value, fallback, min, max) {
     var n = Number(value);
@@ -2947,7 +3006,7 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
   }
   function smallWidth() {
     // 所有图片统一 200px：网格够清晰，流量最省，不设大图模式
-    return intFrom(window.__LYW_SG_IMG_WIDTH, 200, 32, 2048);
+    return intFrom(maSpace.__LYW_SG_IMG_WIDTH, 200, 32, 2048);
   }
   function isCivitaiOriginal(value) {
     if (typeof value !== "string") {
@@ -3034,7 +3093,7 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
      磁盘缓存，与 D 站同一个 thumb_cache 目录）+ 客户端 Cache API blob，
      两站同一套"先隐形、解码完显形"。取不到 feed 时退回直连。 */
   function loadCached(img, url) {
-    var feed = window.SGFeed;
+    var feed = maSpace.SGFeed;
     if (feed && typeof feed.loadImage === "function") {
       try {
         feed.loadImage(img, {
@@ -3052,55 +3111,20 @@ import civitaiPanel from "./civitai_panel.js?v=20261213d";
     img.setAttribute("src", url);
   }
   function install() {
-    if (window[MARK]) {
+    if (maSpace[MARK]) {
       return;
     }
-    window[MARK] = true;
-
-    /* 1) 拦 src 赋值：请求发出前就换成缩放版，避免先拉原图 */
-    var desc = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "src",
-    );
-    if (
-      desc &&
-      typeof desc.set === "function" &&
-      typeof desc.get === "function"
-    ) {
-      Object.defineProperty(HTMLImageElement.prototype, "src", {
-        configurable: true,
-        enumerable: desc.enumerable,
-        get: function () {
-          return desc.get.call(this);
-        },
-        set: function (value) {
-          if (
-            window.__LYW_SG_IMG_REWRITE !== false &&
-            isCivitaiOriginal(value)
-          ) {
-            this.__lywSgOriginalSrc = value;
-            var sized = sizedUrl(value, widthFor(this));
-            if (sized) {
-              markImage(this);
-              // 用 blip 标记避免 blob URL 再次进入改写逻辑
-              loadCached(this, sized);
-              return;
-            }
-          }
-          desc.set.call(this, value);
-        },
-      });
-    }
+    maSpace[MARK] = true;
 
     /* 2) 兜底：innerHTML / 模板字符串插入的 <img> */
     var scheduled = false;
     function sweep() {
       scheduled = false;
-      if (window.__LYW_SG_IMG_REWRITE === false) {
+      if (maSpace.__LYW_SG_IMG_REWRITE === false) {
         return;
       }
       var imgs = document.querySelectorAll(
-        'img[src*="image.civitai.com"], img[src*="image.civitai.work"]',
+        '.lywma-civitai-gallery img[src*="image.civitai.com"], .lywma-civitai-gallery img[src*="image.civitai.work"]',
       );
       for (var i = 0; i < imgs.length; i++) {
         var img = imgs[i];

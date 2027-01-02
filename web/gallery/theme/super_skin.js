@@ -1,3 +1,4 @@
+import { maSpace, cleanGalleryValue } from "./sg_state.js";
 import { app } from "/scripts/app.js";
 
 /* ===== 参数兜底 =====
@@ -16,13 +17,13 @@ const SG_PARAM_MAP = {
   nsfw: { '安全': 'None', '软色情': 'Soft', '无限制': 'X', '色情': 'Explicit' },
 };
 (function patchGalleryFetch() {
-  if (window.__lywSGFetchPatched) return;
-  window.__lywSGFetchPatched = true;
-  const orig = window.fetch;
-  window.fetch = function (input, init) {
+  if (maSpace.__lywSGFetchPatched) return;
+  maSpace.__lywSGFetchPatched = true;
+  const orig = maSpace.fetch;
+  maSpace.fetch = function (input, init) {
     try {
       const url = typeof input === 'string' ? input : (input && input.url);
-      if (url && url.includes('/super_civitai_gallery/images')) {
+      if (url && url.includes('/malora_civitai/images')) {
         const u = new URL(url, location.origin);
         let dirty = false;
         for (const [k, map] of Object.entries(SG_PARAM_MAP)) {
@@ -59,12 +60,12 @@ const SG_PARAM_MAP = {
  * 面板的结构与样式已经搬到 js/theme/sg_ui.js —— 那边才是唯一的视觉来源。
  */
 (function () {
-  if (window.__lywSGBase) return;
-  window.__lywSGBase = true;
+  if (maSpace.__lywSGBase) return;
+  maSpace.__lywSGBase = true;
 
   const CSS = `
-  .civitai-gallery-container-wrapper,
-  .danbooru-gallery{
+  .lywma-civitai-gallery-container-wrapper,
+  .lywma-danbooru-gallery{
     background:transparent !important;
     background-image:none !important;
     border:0 !important;
@@ -74,7 +75,7 @@ const SG_PARAM_MAP = {
     font-family:"SF Pro Text","Segoe UI Variable Text","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
   }
   /* 上游把加载态铺成 #222 / --comfy-menu-secondary-bg 的层，统一透明 */
-  .civitai-gallery-container-wrapper{
+  .lywma-civitai-gallery-container-wrapper{
     --comfy-menu-secondary-bg:transparent;
     --comfy-menu-bg:transparent;
   }
@@ -191,7 +192,7 @@ function keepDomWidgetsVisibleSoon(node) {
 }
 
 app.registerExtension({
-  name: "SuperGallery.SkinColors",
+  name: "LYW.MA.SuperGallery.SkinColors",
   nodeCreated(node) {
     paintNodeBgSoon(node);
     const cls = node && (node.comfyClass || node.type);
@@ -226,7 +227,13 @@ app.registerExtension({
       if (o && o.properties && "aux_id" in o.properties && o.properties.aux_id == null) {
         delete o.properties.aux_id;
       }
-      return onSerialize?.apply(this, arguments);
+      const result = onSerialize?.apply(this, arguments);
+      if (o?.properties) {
+        const p = cleanGalleryValue(o.properties);
+        if (p.aux_id == null) delete p.aux_id;
+        o.properties = p;
+      }
+      return result;
     };
   },
 });

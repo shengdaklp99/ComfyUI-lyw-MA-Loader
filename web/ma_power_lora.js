@@ -4494,16 +4494,13 @@ function mplSetGalleryEnabled(on) {
     try { localStorage.setItem("MA_GALLERY_ENABLED", on ? "1" : "0"); } catch (e) {}
 }
 function mplLanguageOverride() {
-    // 语言只跟随 ComfyUI 的 Comfy.Locale，清理旧版遗留的本地覆盖项
-    try { localStorage.removeItem("MPL_LANG"); localStorage.removeItem("SG_LANG"); } catch (e) { /* ignore */ }
+    // 语言只跟随 ComfyUI 的 Comfy.Locale，忽略旧版遗留的本地覆盖项
     return mplGetCurrentLanguage();
 }
 function mplSetLanguageOverride(v) {
     // 切换到中文/英文时同步修改 ComfyUI 自己的语言设置，不再写入独立覆盖项
     try {
         if (v !== "zh" && v !== "en") return false;
-        localStorage.removeItem("MPL_LANG");
-        localStorage.removeItem("SG_LANG");
         const settings = (typeof app !== "undefined" && app && app.ui) ? app.ui.settings : null;
         if (settings && typeof settings.setSettingValue === "function") settings.setSettingValue("Comfy.Locale", v);
         try { localStorage.setItem("Comfy.Locale", v); } catch (e) { /* ignore */ }
@@ -6618,6 +6615,26 @@ function mplWeilinActiveEntries(node, includeOff) {
 
 // API 格式（prompt）：每个节点 class_type + inputs
 // LiteGraph exports: expand named widgets and links, including nested input/output proxies.
+// M1K2 1.28 · A saved MA node can have only a placeholder [] in widgets_values.
+// An explicit nonempty execution stack takes precedence over editor state.
+function mplSavedMAStack(node, widget) {
+    if (node?.type !== "MAPowerLoraLoader") return null;
+    const parse = v => typeof v === "string" ? mplParseLoose(v) : v;
+    const live = parse(widget);
+    if (Array.isArray(live) && live.length) return live;
+    const state = (Array.isArray(live?.folders) && live.folders.length) ||
+        (Array.isArray(live?.loras) && live.loras.length) ? live : parse(node.properties?.lora_data_state);
+    if (Array.isArray(state)) return state.filter(mplLoraEnabled);
+    if (!Array.isArray(state?.folders) && !Array.isArray(state?.loras)) return null;
+    const rows = [];
+    for (const folder of Array.isArray(state.folders) ? state.folders : []) {
+        if (!folder?.ignored && Array.isArray(folder?.loras)) {
+            for (const row of folder.loras) if (mplLoraEnabled(row)) rows.push(row);
+        }
+    }
+    if (Array.isArray(state.loras)) for (const row of state.loras) if (mplLoraEnabled(row)) rows.push(row);
+    return rows;
+}
 function mplBranchWorkflow(wf){
     if(!Array.isArray(wf?.nodes)||!Array.isArray(wf.links))return wf;
     const defs=new Map((wf.definitions?.subgraphs||[]).map(x=>[String(x.id),x]));
@@ -6638,12 +6655,14 @@ function mplBranchWorkflow(wf){
                 const keys=/^Primitive/.test(n.type)?["value"]:Object.hasOwn(known,n.type)?known[n.type].split(" "):[];
                 keys.forEach((k,i)=>{if(vals[i]!==undefined)a[k]=vals[i]});
             }
+            const saved = mplSavedMAStack(n, a.lora_stack);
+            if (saved !== null) a.lora_stack = JSON.stringify(saved);
             const inputs=(n.inputs||[]).map(x=>{
                 const val=links.get(String(x.link));
                 if(val!==undefined)a[x.name]=val;
                 return a[x.name];
             });
-            const def=defs.get(String(n.type));
+            const def=defs.get(String(n.type)) || (Array.isArray(n.nodes) && Array.isArray(n.links) && Array.isArray(n.outputs) ? n : null);
             if(def){
                 const outputs=level(def,id+":",inputs,depth+1);
                 outputs.forEach((v,i)=>aliases.set(id+"#"+i,v));continue;
@@ -7002,8 +7021,9 @@ function mplWorkflowReachable(wf) {
     const incoming = new Map();
     let validLinks = 0;
     links.forEach((l) => {
-        if (!Array.isArray(l) || l.length < 5) return;
-        const src = String(l[1]), dst = String(l[3]);
+        if (Array.isArray(l) ? l.length < 5 : l?.origin_id == null || l?.target_id == null) return;
+        const src = String(Array.isArray(l) ? l[1] : l.origin_id);
+        const dst = String(Array.isArray(l) ? l[3] : l.target_id);
         if (!incoming.has(dst)) incoming.set(dst, []);
         incoming.get(dst).push(src);
         validLinks += 1;
@@ -7088,10 +7108,17 @@ function mplLorasFromWorkflow(wf) {
     wf.nodes.forEach((n) => allNodes.push({ node: n, isRoot: true }));
     const visitSubgraphs = (src, depth) => {
         if (!src || typeof src !== "object" || depth > 4) return;
-        if (Array.isArray(src.nodes)) src.nodes.forEach((n) => allNodes.push({ node: n, isRoot: false }));
+        if (depth > 0 && Array.isArray(src.nodes)) src.nodes.forEach((n) => allNodes.push({ node: n, isRoot: false }));
         const subs = (src.definitions && src.definitions.subgraphs) || src.subgraphs;
-        if (Array.isArray(subs)) subs.forEach((s) => visitSubgraphs(s, depth + 1));
-        if (Array.isArray(src.nodes)) src.nodes.forEach((n) => { if (n && Array.isArray(n.nodes)) visitSubgraphs(n, depth + 1); });
+        const children = Array.isArray(src.nodes) ? src.nodes : [];
+        const connected = depth ? mplWorkflowReachable(src) : reachable;
+        const active = children.filter(n => n && n.mode !== 2 && n.mode !== 4 &&
+            (!connected || n.id == null || connected.has(String(n.id))));
+        const used = new Set(active.map(n => String(n.type)));
+        if (Array.isArray(subs)) for (const sub of subs) {
+            if (!connected || used.has(String(sub?.id))) visitSubgraphs(sub, depth + 1);
+        }
+        for (const child of active) if (Array.isArray(child.nodes)) visitSubgraphs(child, depth + 1);
     };
     visitSubgraphs(wf, 0);
     allNodes.forEach(({ node, isRoot }) => {
@@ -7110,6 +7137,12 @@ function mplLorasFromWorkflow(wf) {
         // 没接进采样链的 LoRA 节点不导入（含 Lora Loader (LoraManager) 这种：
         // 图里常留着没接线的备用堆，mode 是 0 但输出根本没进采样器，不是实际加载的）。
         if (isRoot && reachable && node.id != null && !reachable.has(String(node.id))) return;
+        const saved = mplSavedMAStack(node, node.widgets_values_named?.lora_stack ??
+            node.widgets_values?.lora_stack ?? node.widgets_values?.[0]);
+        if (saved !== null) {
+            mplLoraStackEntries(saved, e => out.push(e));
+            return;
+        }
         // MA 加载器自己保存的工作流把 LoRA 清单放在 properties.lora_data_state（widgets_values 里只有 "[]"），
         // 只扫 widgets_values 会把这种工作流误判成「没有 LoRA」。
         const props = node.properties && typeof node.properties === "object" ? node.properties : null;
@@ -9627,8 +9660,6 @@ function mplClearLoraPreview() {
 // 语言判定：只跟随 ComfyUI 自己的语言设置（Settings → Comfy.Locale），不再依据浏览器 navigator.language，也不使用本地语言覆盖项；取不到设置时默认英文。
 function mplGetCurrentLanguage() {
     try {
-        localStorage.removeItem("MPL_LANG");
-        localStorage.removeItem("SG_LANG");
     } catch (e) { /* ignore */ }
     try {
         let locale = "";
@@ -13007,7 +13038,7 @@ app.registerExtension({
                         const text = await file.text();
                         const entries = mplLorasFromJsonText(text);
                         // 没有 LoRA 但有底模（如只有 UNETLoader 的工作流）也放行：底模只解析展示，不加入节点
-                        if (!entries.length&&!mplBranchPlan(text)&&!mplBaseModelsFromMedia(text, "", "").length) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
+                        if (!entries.length&&!mplBranchPlan(text)&&!mplLoraTagsInText(String(opts.fallbackText||"")).length&&!mplBaseModelsFromMedia(text, "", "").length) throw new Error(mplT("JSON 里没找到 LoRA 节点或 <lora:…> 标签"));
                         // 本机补丁（12/05）：JSON 可能是 API prompt 或 UI workflow，两份都喂给元数据抓取（解析器各自认）
                         lastMediaMeta = { prompt: text, workflow: text, parameters: "", name: fname };
                         return { entries, fams: fileFamilies(text) };
@@ -13026,6 +13057,7 @@ app.registerExtension({
                     if (apiEntries.length) {
                         entries.push(...apiEntries);
                     } else if (data.workflow&&!mplBranchPlan(data.prompt)) {
+                        lastMediaMeta.useWorkflowStack = true;
                         entries.push(...mplLorasFromJsonText(data.workflow));
                     }
                     if (data.parameters) {
@@ -13033,7 +13065,7 @@ app.registerExtension({
                         // Civitai-Saver / A1111 出的图只有哈希行，没有 <lora:…> 标签
                         entries.push(...mplLorasFromHashesText(data.parameters));
                     }
-                    if (!entries.length&&!mplBranchPlan(data.prompt)&&!mplBaseModelsFromMedia(data.prompt || "", data.workflow || "", data.parameters || "").length) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
+                    if (!entries.length&&!mplBranchPlan(lastMediaMeta.useWorkflowStack ? data.workflow : data.prompt)&&!mplLoraTagsInText(String(opts.fallbackText||"")).length&&!mplBaseModelsFromMedia(data.prompt || "", data.workflow || "", data.parameters || "").length) throw new Error(mplT("图里有生成参数，但没找到 LoRA"));
                     const fams = fileFamilies(data.prompt || data.workflow);
                     return { entries, fams };
                 };
@@ -13058,7 +13090,7 @@ app.registerExtension({
                     }
                     let groups=[];
                 if(list.length===1&&lastMediaMeta&&!errors.length){
-                    const plan=mplBranchPlan(lastMediaMeta.prompt||lastMediaMeta.workflow);
+                    const plan=mplBranchPlan(lastMediaMeta.useWorkflowStack ? lastMediaMeta.workflow : (lastMediaMeta.prompt||lastMediaMeta.workflow));
                     if(plan)groups=mplBranchGroups(plan);
                 }
                 let merged = mplMergeLoraEntries(collected);
@@ -13068,8 +13100,18 @@ app.registerExtension({
                         const fbText0 = String(opts.fallbackText || "").trim();
                         if (fbText0) {
                             const have = new Set(merged.map(e => mplLoraBaseKey(e.name)));
-                            const extra = mplLoraTagsInText(fbText0).filter(e => !have.has(mplLoraBaseKey(e.name)));
-                            if (extra.length) merged = mplMergeLoraEntries(merged.concat(extra));
+                            for (const g of groups) for (const e of g.loras) have.add(mplLoraBaseKey(e.name));
+                            const extra = mplLoraTagsInText(fbText0).filter(e => {
+                                const key = mplLoraBaseKey(e.name);
+                                if (!key || have.has(key)) return false;
+                                have.add(key);
+                                return true;
+                            });
+                            if (extra.length) {
+                                merged = mplMergeLoraEntries(merged.concat(extra));
+                                // Do not guess which model should receive an unassigned asset in a multi-pass workflow.
+                                if (groups.length === 1) groups[0].loras = groups[0].loras.concat(extra);
+                            }
                         }
                     }
                     const baseOnly = !merged.length && !groups.length && !errors.length && !!lastMediaMeta

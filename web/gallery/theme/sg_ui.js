@@ -1,3 +1,4 @@
+import { maSpace } from "./sg_state.js";
 /**
  * lyw Super Gallery — 面板组件层（SG_UI）
  *
@@ -11,7 +12,7 @@
  * 身上的事件、value、disabled 全部原样保留。
  *
  * 一个例外必须写 !important：C 站把样式写在 #随机ID 作用域里（
- * `#id .civitai-gallery-controls select{...}`，特异性 1-1-1），任何类选择器都
+ * `#id .lywma-civitai-gallery-controls select{...}`，特异性 1-1-1），任何类选择器都
  * 压不过它。只对这批「借来的控件」用 !important，其余全部普通级联。
  */
 
@@ -377,8 +378,8 @@ function openSgSelectMenu(select) {
 }
 
 function installSgCustomSelect() {
-  if (window.__sgCustomSelectInstalled) return;
-  window.__sgCustomSelectInstalled = true;
+  if (maSpace.__sgCustomSelectInstalled) return;
+  maSpace.__sgCustomSelectInstalled = true;
   document.addEventListener('mousedown', (ev) => {
     if (ev.button !== 0) return;
     const target = ev.target;

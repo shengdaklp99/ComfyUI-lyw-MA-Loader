@@ -1,3 +1,4 @@
+import { maFetch, maStore } from "../theme/sg_state.js";
 /**
  * 统一日志管理客户端 (Logger Client)
  *
@@ -59,7 +60,7 @@ class LoggerClient {
         this.batchTimer = null;
 
         // 是否启用远程日志
-        this.remoteLoggingEnabled = true;
+        this.remoteLoggingEnabled = false;
 
         // 远程日志端点（探测后固化；两个都不存在则停用远程转发）
         this._remoteEndpoint = null;
@@ -100,11 +101,11 @@ class LoggerClient {
      */
     _loadConfig() {
         try {
-            const config = localStorage.getItem('danbooru_logger_config');
+            const config = maStore.getItem('danbooru_logger_config');
             if (config) {
                 const parsed = JSON.parse(config);
                 this.currentLevel = LOG_LEVELS[parsed.level] || LOG_LEVELS.INFO;
-                this.remoteLoggingEnabled = parsed.remoteEnabled !== false;
+                this.remoteLoggingEnabled = parsed.remoteEnabled === true;
                 this.consoleOutputEnabled = parsed.consoleEnabled === true;
             }
         } catch (e) {
@@ -122,7 +123,7 @@ class LoggerClient {
                 remoteEnabled: this.remoteLoggingEnabled,
                 consoleEnabled: this.consoleOutputEnabled
             };
-            localStorage.setItem('danbooru_logger_config', JSON.stringify(config));
+            maStore.setItem('danbooru_logger_config', JSON.stringify(config));
         } catch (e) {
             console.error('[LoggerClient] 配置保存失败:', e);
         }
@@ -241,8 +242,8 @@ class LoggerClient {
     /**
      * 立即发送所有缓冲的日志
      *
-     * 端点探测：优先后端本插件的 /danbooru_gallery/logs/batch，其次兼容旧路径
-     * /danbooru/logs/batch。两者都不存在时（404）直接停用远程转发，只留控制台，
+     * 端点探测：优先后端本插件的 /malora_gallery/logs/batch，其次兼容旧路径
+     * /malora_gallery/logs/batch。两者都不存在时（404）直接停用远程转发，只留控制台，
      * 避免每次刷新都打出一串 404。
      */
     async flush() {
@@ -252,11 +253,11 @@ class LoggerClient {
         const logsToSend = this.logBuffer.splice(0, this.logBuffer.length);
         const endpoints = this._remoteEndpoint
             ? [this._remoteEndpoint]
-            : ['/danbooru_gallery/logs/batch', '/danbooru/logs/batch'];
+            : ['/malora_gallery/logs/batch'];
 
         for (const url of endpoints) {
             try {
-                const response = await fetch(url, {
+                const response = await maFetch(url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ logs: logsToSend })

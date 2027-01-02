@@ -78,8 +78,8 @@ class ToastManager {
     createToastContainer() {
         // 创建弹出提示容器
         this.toastContainer = document.createElement('div');
-        this.toastContainer.className = 'mce-toast-container';
-        this.toastContainer.id = 'mce-toast-container';
+        this.toastContainer.className = 'lywma-mce-toast-container';
+        this.toastContainer.id = 'lywma-mce-toast-container';
 
         // 简化样式，避免使用!important，使用更兼容的方式
         this.toastContainer.style.cssText = `
@@ -101,13 +101,13 @@ class ToastManager {
 
         // 简化DOM加载检查
         if (document.body) {
-            if (!document.getElementById('mce-toast-container')) {
+            if (!document.getElementById('lywma-mce-toast-container')) {
                 document.body.appendChild(this.toastContainer);
             } else {
             }
         } else {
             document.addEventListener('DOMContentLoaded', () => {
-                if (document.body && !document.getElementById('mce-toast-container')) {
+                if (document.body && !document.getElementById('lywma-mce-toast-container')) {
                     document.body.appendChild(this.toastContainer);
                 }
             });
@@ -170,12 +170,12 @@ class ToastManager {
 
     addStyles() {
         // 检查是否已添加样式
-        if (document.querySelector('#mce-toast-manager-styles')) return;
+        if (document.querySelector('#lywma-mce-toast-manager-styles')) return;
 
         const style = document.createElement('style');
-        style.id = 'mce-toast-manager-styles';
+        style.id = 'lywma-mce-toast-manager-styles';
         style.textContent = `
-            #mce-toast-container.mce-toast-container {
+            #lywma-mce-toast-container.lywma-mce-toast-container {
                 position: fixed !important;
                 top: 20px !important;
                 left: 50% !important;
@@ -191,7 +191,7 @@ class ToastManager {
                 height: auto !important;
             }
 
-            .mce-toast-container .mce-toast {
+            .lywma-mce-toast-container .lywma-mce-toast {
                 position: relative !important;
                 padding: 12px 20px !important;
                 border-radius: 10px !important;
@@ -228,7 +228,7 @@ class ToastManager {
                 background-clip: padding-box !important;
             }
               
-            .mce-toast-container .mce-toast.show {
+            .lywma-mce-toast-container .lywma-mce-toast.show {
                 opacity: 1 !important;
                 transform: translateY(0) scale(1) !important;
                 display: flex !important;
@@ -237,7 +237,7 @@ class ToastManager {
                 box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.1) !important;
             }
               
-            .mce-toast.multi-line {
+            .lywma-mce-toast.multi-line {
                 white-space: pre-wrap !important;
                 word-break: break-word !important;
                 word-wrap: break-word !important;
@@ -246,7 +246,7 @@ class ToastManager {
                 min-width: 120px !important; /* 最小宽度限制 */
             }
               
-            .mce-toast-container .mce-toast.removing {
+            .lywma-mce-toast-container .lywma-mce-toast.removing {
                 opacity: 0 !important;
                 transform: translateY(-20px) scale(0.8) !important;
                 transition: all 0.3s cubic-bezier(0.55, 0.055, 0.675, 0.19) !important;
@@ -255,35 +255,35 @@ class ToastManager {
             }
 
             /* 默认提示 - 绿色 */
-            .mce-toast-container .mce-toast.success {
+            .lywma-mce-toast-container .lywma-mce-toast.success {
                 background: linear-gradient(135deg, rgba(52, 211, 153, 0.95) 0%, rgba(16, 185, 129, 0.95) 100%) !important;
                 border-color: rgba(52, 211, 153, 0.3) !important;
                 color: #ffffff !important;
             }
 
             /* 错误提示 - 红色 */
-            .mce-toast-container .mce-toast.error {
+            .lywma-mce-toast-container .lywma-mce-toast.error {
                 background: linear-gradient(135deg, rgba(239, 68, 68, 0.95) 0%, rgba(220, 38, 38, 0.95) 100%) !important;
                 border-color: rgba(239, 68, 68, 0.3) !important;
                 color: #ffffff !important;
             }
 
             /* 警告提示 - 黄色 */
-            .mce-toast-container .mce-toast.warning {
+            .lywma-mce-toast-container .lywma-mce-toast.warning {
                 background: linear-gradient(135deg, rgba(245, 158, 11, 0.95) 0%, rgba(217, 119, 6, 0.95) 100%) !important;
                 border-color: rgba(245, 158, 11, 0.3) !important;
                 color: #ffffff !important;
             }
 
             /* 信息提示 - 蓝色 */
-            .mce-toast-container .mce-toast.info {
+            .lywma-mce-toast-container .lywma-mce-toast.info {
                 background: linear-gradient(135deg, rgba(59, 130, 246, 0.95) 0%, rgba(37, 99, 235, 0.95) 100%) !important;
                 border-color: rgba(59, 130, 246, 0.3) !important;
                 color: #ffffff !important;
             }
 
             /* 添加图标样式 */
-            .mce-toast-container .mce-toast::before {
+            .lywma-mce-toast-container .lywma-mce-toast::before {
                 content: '' !important;
                 display: inline-block !important;
                 width: 20px !important;
@@ -295,49 +295,49 @@ class ToastManager {
                 background-position: center !important;
             }
 
-            .mce-toast-container .mce-toast.success::before {
+            .lywma-mce-toast-container .lywma-mce-toast.success::before {
                 background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'%3e%3cpath fill-rule='evenodd' d='M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z' clip-rule='evenodd'/%3e%3c/svg%3e") !important;
             }
 
-            .mce-toast-container .mce-toast.error::before {
+            .lywma-mce-toast-container .lywma-mce-toast.error::before {
                 background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'%3e%3cpath fill-rule='evenodd' d='M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z' clip-rule='evenodd'/%3e%3c/svg%3e") !important;
             }
 
-            .mce-toast-container .mce-toast.warning::before {
+            .lywma-mce-toast-container .lywma-mce-toast.warning::before {
                 background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'%3e%3cpath fill-rule='evenodd' d='M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z' clip-rule='evenodd'/%3e%3c/svg%3e") !important;
             }
 
-            .mce-toast-container .mce-toast.info::before {
+            .lywma-mce-toast-container .lywma-mce-toast.info::before {
                 background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'%3e%3cpath fill-rule='evenodd' d='M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z' clip-rule='evenodd'/%3e%3c/svg%3e") !important;
             }
 
-            .mce-toast-close {
+            .lywma-mce-toast-close {
                 margin-left: 10px;
                 cursor: pointer;
                 opacity: 0.7;
                 transition: opacity 0.2s;
             }
 
-            .mce-toast-close:hover {
+            .lywma-mce-toast-close:hover {
                 opacity: 1;
             }
 
             /* 响应式设计 */
             @media (max-width: 768px) {
-                .mce-toast-container {
+                .lywma-mce-toast-container {
                     top: 10px;
                     left: 50% !important;
                     transform: translateX(-50%) !important;
                     max-width: calc(100vw - 20px);
                 }
 
-                .mce-toast {
+                .lywma-mce-toast {
                     max-width: calc(100vw - 40px);
                     min-width: 150px;
                     width: auto;
                 }
 
-                .mce-toast.multi-line {
+                .lywma-mce-toast.multi-line {
                     max-width: calc(100vw - 40px);
                     width: fit-content;
                 }
@@ -455,7 +455,7 @@ class ToastManager {
 
         // 创建提示元素
         const toast = document.createElement('div');
-        toast.className = `mce-toast ${type}`;
+        toast.className = `lywma-mce-toast ${type}`;
         toast.dataset.timestamp = Date.now();
 
         // 创建内容容器
@@ -469,7 +469,7 @@ class ToastManager {
         // 添加关闭按钮
         if (closable) {
             const closeBtn = document.createElement('span');
-            closeBtn.className = 'mce-toast-close';
+            closeBtn.className = 'lywma-mce-toast-close';
             closeBtn.innerHTML = '×';
             closeBtn.addEventListener('click', () => {
                 this.removeToast(toast);
@@ -658,7 +658,7 @@ class ToastManager {
      */
     rearrangeToasts() {
         // 获取所有可见的toast元素
-        const visibleToasts = this.toastContainer.querySelectorAll('.mce-toast:not(.removing)');
+        const visibleToasts = this.toastContainer.querySelectorAll('.lywma-mce-toast:not(.removing)');
 
 
         // 为每个toast设置适当的间距

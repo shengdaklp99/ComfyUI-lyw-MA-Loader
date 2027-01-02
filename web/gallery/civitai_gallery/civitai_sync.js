@@ -1,3 +1,4 @@
+import { maFetch } from "../theme/sg_state.js";
 /**
  * C 站「图片收藏」同步 — 状态层
  *
@@ -37,8 +38,8 @@ export const civFavSync = {
   /* 状态以后端 config.json 为准：每次打开弹窗 / 保存后都重新拉一遍 */
   async load() {
     try {
-      const res = await api.fetchApi(
-        "/super_civitai_gallery/get_sync_settings",
+      const res = await maFetch(
+        "/malora_civitai/get_sync_settings",
         { cache: "no-store" },
       );
       const data = await res.json();
@@ -55,7 +56,7 @@ export const civFavSync = {
     return this;
   },
   save(body) {
-    return api.fetchApi("/super_civitai_gallery/save_sync_settings", {
+    return maFetch("/malora_civitai/save_sync_settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -93,8 +94,8 @@ export const civFavSync = {
     this._emit();
     let result;
     try {
-      const res = await api.fetchApi(
-        "/super_civitai_gallery/upload_local_favorites",
+      const res = await maFetch(
+        "/malora_civitai/upload_local_favorites",
         { method: "POST" },
       );
       const data = await res.json();
@@ -121,8 +122,8 @@ export const civFavSync = {
     this.syncing = true;
     this._emit();
     try {
-      const res = await api.fetchApi(
-        "/super_civitai_gallery/sync_civitai_favorites",
+      const res = await maFetch(
+        "/malora_civitai/sync_civitai_favorites",
         { method: "POST" },
       );
       const data = await res.json();

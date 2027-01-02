@@ -1,10 +1,11 @@
+import { maFetch, maStore } from "../theme/sg_state.js";
 /**
  * 公共智能补全缓存系统 - 增强版
  * 提供本地缓存功能和智能补全API调用
  * 可被多个节点和组件共享使用
  * 
  * 新特性：
- * - 多层缓存策略（内存 + localStorage + 预加载）
+ * - 多层缓存策略（内存 + maStore + 预加载）
  * - 智能预测和预加载
  * - 防抖和节流优化
  * - 更快的响应速度
@@ -37,9 +38,9 @@ class AutocompleteCache {
 
         // API配置
         this.apiEndpoints = {
-            autocomplete: '/danbooru_gallery/autocomplete',
-            autocompleteWithTranslation: '/danbooru_gallery/autocomplete_with_translation',
-            searchChinese: '/danbooru_gallery/search_chinese'
+            autocomplete: '/malora_gallery/autocomplete',
+            autocompleteWithTranslation: '/malora_gallery/autocomplete_with_translation',
+            searchChinese: '/malora_gallery/search_chinese'
         };
 
         // 语言设置
@@ -74,9 +75,9 @@ class AutocompleteCache {
      */
     loadCacheFromStorage() {
         try {
-            const cacheData = localStorage.getItem('danbooru_autocomplete_cache_v2');
-            const timestampsData = localStorage.getItem('danbooru_autocomplete_timestamps_v2');
-            const frequencyData = localStorage.getItem('danbooru_autocomplete_frequency_v2');
+            const cacheData = maStore.getItem('danbooru_autocomplete_cache_v2');
+            const timestampsData = maStore.getItem('danbooru_autocomplete_timestamps_v2');
+            const frequencyData = maStore.getItem('danbooru_autocomplete_frequency_v2');
 
             if (cacheData && timestampsData) {
                 const entries = JSON.parse(cacheData);
@@ -107,9 +108,9 @@ class AutocompleteCache {
 
             // 清理可能损坏的localStorage数据
             try {
-                localStorage.removeItem('danbooru_autocomplete_cache_v2');
-                localStorage.removeItem('danbooru_autocomplete_timestamps_v2');
-                localStorage.removeItem('danbooru_autocomplete_frequency_v2');
+                maStore.removeItem('danbooru_autocomplete_cache_v2');
+                maStore.removeItem('danbooru_autocomplete_timestamps_v2');
+                maStore.removeItem('danbooru_autocomplete_frequency_v2');
             } catch (e) {
                 // 静默失败
             }
@@ -134,9 +135,9 @@ class AutocompleteCache {
             const timestampEntries = sortedEntries.map(([key]) => [key, this.timestamps.get(key)]);
             const frequencyEntries = sortedEntries.map(([key]) => [key, this.frequencyMap.get(key) || 0]);
 
-            localStorage.setItem('danbooru_autocomplete_cache_v2', JSON.stringify(cacheEntries));
-            localStorage.setItem('danbooru_autocomplete_timestamps_v2', JSON.stringify(timestampEntries));
-            localStorage.setItem('danbooru_autocomplete_frequency_v2', JSON.stringify(frequencyEntries));
+            maStore.setItem('danbooru_autocomplete_cache_v2', JSON.stringify(cacheEntries));
+            maStore.setItem('danbooru_autocomplete_timestamps_v2', JSON.stringify(timestampEntries));
+            maStore.setItem('danbooru_autocomplete_frequency_v2', JSON.stringify(frequencyEntries));
         } catch (error) {
             logger.warn('[AutocompleteCache] 保存缓存失败:', error);
             // 如果存储空间不足，清理一半缓存
@@ -327,7 +328,7 @@ class AutocompleteCache {
                 source: options.source || 'danbooru'
             });
 
-            const response = await fetch(`${apiEndpoint}?${params}`, {
+            const response = await maFetch(`${apiEndpoint}?${params}`, {
                 method: 'GET',
                 headers: {
                     'Accept': 'application/json',
@@ -452,7 +453,7 @@ class AutocompleteCache {
                 source: options.source || 'danbooru'
             });
 
-            const response = await fetch(`${this.apiEndpoints.searchChinese}?${params}`, {
+            const response = await maFetch(`${this.apiEndpoints.searchChinese}?${params}`, {
                 method: 'GET',
                 headers: {
                     'Accept': 'application/json',
@@ -510,13 +511,13 @@ class AutocompleteCache {
         this.pendingRequests.clear();
 
         // 清理旧版本缓存
-        localStorage.removeItem('danbooru_autocomplete_cache');
-        localStorage.removeItem('danbooru_autocomplete_timestamps');
+        maStore.removeItem('danbooru_autocomplete_cache');
+        maStore.removeItem('danbooru_autocomplete_timestamps');
 
         // 清理新版本缓存
-        localStorage.removeItem('danbooru_autocomplete_cache_v2');
-        localStorage.removeItem('danbooru_autocomplete_timestamps_v2');
-        localStorage.removeItem('danbooru_autocomplete_frequency_v2');
+        maStore.removeItem('danbooru_autocomplete_cache_v2');
+        maStore.removeItem('danbooru_autocomplete_timestamps_v2');
+        maStore.removeItem('danbooru_autocomplete_frequency_v2');
 
         logger.info('[AutocompleteCache] 缓存已清空');
     }

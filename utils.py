@@ -74,8 +74,8 @@ def load_shared_civitai_api_key():
     if os.path.exists(CIVITAI_KEY_FILE):
         return str(_read_json_dict(CIVITAI_KEY_FILE).get("civitai_api_key") or "").strip()
     candidates = (
-        os.path.join(BASE_DIR, "gallery", "config.json"),
         os.path.join(USER_DIR, "mpl_settings.json"),
+        os.path.join(BASE_DIR, "gallery", "config.json"),
     )
     for path in candidates:
         key = str(_read_json_dict(path).get("civitai_api_key") or "").strip()

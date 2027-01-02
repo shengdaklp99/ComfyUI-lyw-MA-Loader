@@ -36,7 +36,7 @@ function normalizeOutputs(node) {
 }
 
 app.registerExtension({
-    name: "SuperGallery.CivitaiOutputsGuard",
+    name: "LYW.MA.SuperGallery.CivitaiOutputsGuard",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== "SuperCivitaiGalleryNode") return;
 

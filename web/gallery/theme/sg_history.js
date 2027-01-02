@@ -1,3 +1,4 @@
+import { maFetch } from "./sg_state.js";
 /**
  * 画廊「历史」视图（两个画廊共用）
  *
@@ -6,7 +7,7 @@
  * 同排其它选项一律变灰并清掉高亮残留，退出时原样还原。
  *
  * 网格完全复用各自画廊的网格：调用方传入 createGrid()，返回一个已经
- * bindGrid 过的画廊网格容器（D 站 .danbooru-image-grid / C 站 .civitai-cardholder），
+ * bindGrid 过的画廊网格容器（D 站 .lywma-danbooru-image-grid / C 站 .lywma-civitai-cardholder），
  * 卡片尺寸、布局、滚动都由画廊自己的网格负责。
  */
 import { el } from "./sg_ui.js";
@@ -31,8 +32,8 @@ const CSS = `
 /* 激活历史时隐藏背景画廊卡片上的常驻红心，避免它们浮在面板上（双保险）。
    必须用直接子选择器 >：背景 imageGrid 是 root 的直接子元素；历史面板里的网格
    嵌在 .sg-history-panel > .sg-history-slot 里，用后代选择器会连历史卡片自己的按钮一起隐藏。 */
-.sg-history-active > .danbooru-image-grid > .danbooru-image-wrapper > .danbooru-image-left-buttons .danbooru-favorite-button,
-.sg-history-active > .danbooru-image-grid > .danbooru-image-wrapper > .danbooru-image-buttons{ opacity:0 !important; }
+.sg-history-active > .lywma-danbooru-image-grid > .lywma-danbooru-image-wrapper > .lywma-danbooru-image-left-buttons .lywma-danbooru-favorite-button,
+.sg-history-active > .lywma-danbooru-image-grid > .lywma-danbooru-image-wrapper > .lywma-danbooru-image-buttons{ opacity:0 !important; }
 .sg-history-panel{
   /* 必须完全不透明：收藏夹模式下卡片红心常驻，半透明背景会把它们透出来变成"爱心残留" */
   position:absolute; left:8px; right:8px; bottom:8px; z-index:20;
@@ -71,7 +72,7 @@ function ensureCss() {
 /* 临时诊断：把「历史」的点击/异常送到后端日志，便于在没有控制台的情况下定位 */
 function dbg(msg, level) {
   try {
-    fetch("/danbooru_gallery/logs/batch", {
+    maFetch("/malora_gallery/logs/batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ logs: [{ level: level || "INFO", component: "sg_history", message: String(msg) }] }),

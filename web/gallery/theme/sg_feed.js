@@ -1,3 +1,4 @@
+import { maSpace, maFetch, maStore } from "./sg_state.js";
 /**
  * lyw Super Gallery — 统一数据层（sg_feed）
  *
@@ -16,11 +17,11 @@
  */
 
 /* ------------------------------------------------------------------ */
-/* 构建标记：控制台 window.__LYW_SG_BUILD 可一眼核对浏览器是否加载到最新前端 */
+/* 构建标记：控制台 maSpace.__LYW_SG_BUILD 可一眼核对浏览器是否加载到最新前端 */
 /* ------------------------------------------------------------------ */
 export const SG_BUILD = "20261222-0140-pixiv-cache-fix";
 if (typeof window !== "undefined") {
-  try { window.__LYW_SG_BUILD = SG_BUILD; } catch (e) { /* 忽略 */ }
+  try { maSpace.__LYW_SG_BUILD = SG_BUILD; } catch (e) { /* 忽略 */ }
 }
 
 /* ------------------------------------------------------------------ */
@@ -32,10 +33,10 @@ export const SITES = {
     id: "civitai",
     label: "C站",
     listRe: [
-      /\/super_civitai_gallery\/(?:images|get_favorites_images)\?/,
+      /\/malora_civitai\/(?:images|get_favorites_images)\?/,
       /\/civitai_gallery\/(?:images|get_favorites_images)\?/,
     ],
-    proxy: "/super_civitai_gallery/image_proxy",
+    proxy: "/malora_civitai/image_proxy",
     thumbWidth: 200,
     /* 缩略图取图通路：
        "proxy"  = 走本地 /image_proxy（服务端 200px WebP 磁盘缓存、复用连接、走系统代理）
@@ -49,8 +50,8 @@ export const SITES = {
   danbooru: {
     id: "danbooru",
     label: "D站",
-    listRe: [/\/danbooru_gallery\/posts\?/],
-    proxy: "/danbooru_gallery/image_proxy",
+    listRe: [/\/malora_gallery\/posts\?/],
+    proxy: "/malora_gallery/image_proxy",
     thumbWidth: 200,
     thumbVia: "proxy",
     /* 页码制：有没有下一页由前端按返回条数判断，这里给 null */
@@ -61,12 +62,12 @@ export const SITES = {
     label: "P站",
     /* aitag.win 聚合：普通列表 works + 本地收藏列表；两者都是页码制 JSON */
     listRe: [
-      /\/danbooru_gallery\/pixiv\/works\?/,
-      /\/danbooru_gallery\/pixiv\/get_favorites_images\?/,
+      /\/malora_gallery\/pixiv\/works\?/,
+      /\/malora_gallery\/pixiv\/get_favorites_images\?/,
     ],
     /* 图床（ai-img.*）必须带 Referer、Pixiv 原图（i.pximg.net）必须走系统代理，
        只有后端 image_proxy 同时满足这两点；客户端直连一定 403 / 超时 */
-    proxy: "/danbooru_gallery/image_proxy",
+    proxy: "/malora_gallery/image_proxy",
     thumbWidth: 200,
     thumbVia: "proxy",
     nextCursor: () => null,
@@ -77,7 +78,7 @@ const SITE_LIST = [SITES.civitai, SITES.danbooru, SITES.pixiv];
 
 /* 通用「缩略图取图尺寸（px）」：C/D/G/P 所有站源统一走这一个宽度——
    前端 thumbUrl / loadImage / 预取，后端预热，全都取同一个值。
-   存 localStorage 的 danbooru_gallery_thumb_width（D 站设置面板写入，C 站面板也读写同一个键），
+   存 maStore 的 danbooru_gallery_thumb_width（D 站设置面板写入，C 站面板也读写同一个键），
    改后只影响之后新取图的卡片；已缓存的旧宽度文件按 url|width 分开存放，互不干扰。 */
 export const DEFAULT_THUMB_WIDTH = 200;
 export const THUMB_WIDTH_MIN = 96;
@@ -90,8 +91,8 @@ function normalizeThumbWidth(v) {
 }
 let thumbWidthOverride = 0;
 try {
-  if (typeof localStorage !== "undefined") {
-    thumbWidthOverride = normalizeThumbWidth(JSON.parse(localStorage.getItem(THUMB_WIDTH_KEY) || "null")) || 0;
+  if (typeof maStore !== "undefined") {
+    thumbWidthOverride = normalizeThumbWidth(JSON.parse(maStore.getItem(THUMB_WIDTH_KEY) || "null")) || 0;
   }
 } catch (e) { thumbWidthOverride = 0; }
 
@@ -99,7 +100,7 @@ try {
 export function setThumbWidth(v) {
   const n = normalizeThumbWidth(v) || DEFAULT_THUMB_WIDTH;
   thumbWidthOverride = n;
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(THUMB_WIDTH_KEY, JSON.stringify(n)); } catch (e) { /* 忽略 */ }
+  try { if (typeof maStore !== "undefined") maStore.setItem(THUMB_WIDTH_KEY, JSON.stringify(n)); } catch (e) { /* 忽略 */ }
   return n;
 }
 
@@ -109,7 +110,7 @@ export function getThumbWidth() {
 }
 
 /* 通用「大图取图尺寸（px）」：点卡片上的放大镜查看大图时，向各站代理要这个宽度的图。
-   默认 2048（大屏也能清晰显示），可调 200~2048；存 localStorage（danbooru_gallery_big_width_v2）。
+   默认 2048（大屏也能清晰显示），可调 200~2048；存 maStore（danbooru_gallery_big_width_v2）。
    用 v2 键：旧版默认 500px 会把 D/G 放大镜永远压成 500px，升级后直接回到新的默认值。 */
 export const DEFAULT_BIG_WIDTH = 2048;
 export const BIG_WIDTH_MIN = 200;
@@ -122,8 +123,8 @@ function normalizeBigWidth(v) {
 }
 let bigWidthOverride = 0;
 try {
-  if (typeof localStorage !== "undefined") {
-    bigWidthOverride = normalizeBigWidth(JSON.parse(localStorage.getItem(BIG_WIDTH_KEY) || "null")) || 0;
+  if (typeof maStore !== "undefined") {
+    bigWidthOverride = normalizeBigWidth(JSON.parse(maStore.getItem(BIG_WIDTH_KEY) || "null")) || 0;
   }
 } catch (e) { bigWidthOverride = 0; }
 
@@ -131,12 +132,12 @@ try {
 export function setBigImageWidth(v) {
   const n = normalizeBigWidth(v) || DEFAULT_BIG_WIDTH;
   bigWidthOverride = n;
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(BIG_WIDTH_KEY, JSON.stringify(n)); } catch (e) { /* 忽略 */ }
+  try { if (typeof maStore !== "undefined") maStore.setItem(BIG_WIDTH_KEY, JSON.stringify(n)); } catch (e) { /* 忽略 */ }
   return n;
 }
 
 /** 当前生效的大图取图尺寸（px）。已改为下拉模式后固定 2048，
-    忽略旧版 localStorage 里可能残留的 500 等值，避免快速大图被再次压成 500px。 */
+    忽略旧版 maStore 里可能残留的 500 等值，避免快速大图被再次压成 500px。 */
 export function getBigImageWidth() {
   return DEFAULT_BIG_WIDTH;
 }
@@ -147,14 +148,14 @@ export function getBigImageWidth() {
 export const BIG_IMAGE_MODE_KEY = "danbooru_gallery_big_mode";
 let bigImageMode = "fast";
 try {
-  if (typeof localStorage !== "undefined") {
-    bigImageMode = localStorage.getItem(BIG_IMAGE_MODE_KEY) === "original" ? "original" : "fast";
+  if (typeof maStore !== "undefined") {
+    bigImageMode = maStore.getItem(BIG_IMAGE_MODE_KEY) === "original" ? "original" : "fast";
   }
 } catch (e) { bigImageMode = "fast"; }
 
 export function setBigImageMode(v) {
   bigImageMode = v === "original" ? "original" : "fast";
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(BIG_IMAGE_MODE_KEY, bigImageMode); } catch (e) { /* 忽略 */ }
+  try { if (typeof maStore !== "undefined") maStore.setItem(BIG_IMAGE_MODE_KEY, bigImageMode); } catch (e) { /* 忽略 */ }
   return bigImageMode;
 }
 
@@ -186,8 +187,8 @@ function normalizeCacheLimits(src) {
 }
 let cacheLimits = (function () {
   try {
-    if (typeof localStorage !== "undefined") {
-      return normalizeCacheLimits(JSON.parse(localStorage.getItem(CACHE_LIMITS_KEY) || "null"));
+    if (typeof maStore !== "undefined") {
+      return normalizeCacheLimits(JSON.parse(maStore.getItem(CACHE_LIMITS_KEY) || "null"));
     }
   } catch (e) { /* 忽略 */ }
   return Object.assign({}, DEFAULT_CACHE_LIMITS);
@@ -195,7 +196,7 @@ let cacheLimits = (function () {
 export function getCacheLimits() { return Object.assign({}, cacheLimits); }
 export function setCacheLimits(v) {
   cacheLimits = normalizeCacheLimits(v);
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(CACHE_LIMITS_KEY, JSON.stringify(cacheLimits)); } catch (e) { /* 忽略 */ }
+  try { if (typeof maStore !== "undefined") maStore.setItem(CACHE_LIMITS_KEY, JSON.stringify(cacheLimits)); } catch (e) { /* 忽略 */ }
   try { const s = idb(); if (s && typeof s.setCacheLimits === "function") s.setCacheLimits(cacheLimits); } catch (e) { /* 忽略 */ }
   trimResponseMemory();
   trimFavMemory();
@@ -204,16 +205,16 @@ export function setCacheLimits(v) {
 /* 图片缓存可调参数：内存 blob 常驻上限 + 浏览器 Cache API 图片有效期 */
 export function setImageCacheConfig(v) {
   try {
-    if (typeof window !== "undefined" && window.GalleryCache && typeof window.GalleryCache.setImageCacheConfig === "function") {
-      return window.GalleryCache.setImageCacheConfig(v);
+    if (typeof window !== "undefined" && maSpace.GalleryCache && typeof maSpace.GalleryCache.setImageCacheConfig === "function") {
+      return maSpace.GalleryCache.setImageCacheConfig(v);
     }
   } catch (e) { /* 忽略 */ }
   return null;
 }
 export function getImageCacheConfig() {
   try {
-    if (typeof window !== "undefined" && window.GalleryCache && typeof window.GalleryCache.getImageCacheConfig === "function") {
-      return window.GalleryCache.getImageCacheConfig();
+    if (typeof window !== "undefined" && maSpace.GalleryCache && typeof maSpace.GalleryCache.getImageCacheConfig === "function") {
+      return maSpace.GalleryCache.getImageCacheConfig();
     }
   } catch (e) { /* 忽略 */ }
   return null;
@@ -260,13 +261,13 @@ let civProbeDone = false;
 
 /* 代理通路刚失败过（10 分钟内）就先直连，别每张图都先撞一次墙 */
 function civProxyRecentBad() {
-  try { return Number(localStorage.getItem(CIV_PROXY_BAD) || 0) > Date.now() - CIV_PROXY_BAD_TTL; } catch (e) { return false; }
+  try { return Number(maStore.getItem(CIV_PROXY_BAD) || 0) > Date.now() - CIV_PROXY_BAD_TTL; } catch (e) { return false; }
 }
 
 if (civProxyRecentBad()) SITES.civitai.thumbVia = "direct";
 
 export function markCivProxyBad() {
-  try { localStorage.setItem(CIV_PROXY_BAD, String(Date.now())); localStorage.removeItem(CIV_PROXY_FLAG); } catch (e) { /* 忽略 */ }
+  try { maStore.setItem(CIV_PROXY_BAD, String(Date.now())); maStore.removeItem(CIV_PROXY_FLAG); } catch (e) { /* 忽略 */ }
   SITES.civitai.thumbVia = "direct";
 }
 
@@ -276,11 +277,11 @@ function probeCivProxy(sampleUrl) {
   let ctrl = null;
   let timer = 0;
   try { ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 2500); } catch (e) { /* 忽略 */ }
-  fetch(`/super_civitai_gallery/image_proxy?url=${encodeURIComponent(sampleUrl)}&w=64`, ctrl ? { signal: ctrl.signal } : undefined)
+  maFetch(`/malora_civitai/image_proxy?url=${encodeURIComponent(sampleUrl)}&w=64`, ctrl ? { signal: ctrl.signal } : undefined)
     .then((r) => {
       if (r && r.ok) {
         SITES.civitai.thumbVia = "proxy";
-        try { localStorage.setItem(CIV_PROXY_FLAG, String(Date.now())); } catch (e) { /* 忽略 */ }
+        try { maStore.setItem(CIV_PROXY_FLAG, String(Date.now())); } catch (e) { /* 忽略 */ }
       }
     })
     .catch(() => {})
@@ -380,7 +381,7 @@ function memoSet(url, blobUrl) {
     /* 不在这里 revoke：同一个 blob URL 可能仍被 gallery_cache.js 的内存层引用。
        由 GalleryCache.forgetBlob() 统一在两边都不再引用时释放，避免
        "这边 revoke、那边命中死 URL"导致图片全部加载失败。 */
-    const gc = typeof window !== "undefined" ? window.GalleryCache : null;
+    const gc = typeof window !== "undefined" ? maSpace.GalleryCache : null;
     if (gc && typeof gc.forgetBlob === "function") gc.forgetBlob(oldest, dead);
   }
 }
@@ -388,7 +389,7 @@ function memoSet(url, blobUrl) {
 /* 命中 Cache API 就直接 blob 出图；未命中才走原生 src，并在 load 后把字节
    写进 Cache API —— 这样第二遍（刷新 / 切工作流）永远是 0 网络请求。 */
 function cacheStore(url) {
-  const gc = typeof window !== "undefined" ? window.GalleryCache : null;
+  const gc = typeof window !== "undefined" ? maSpace.GalleryCache : null;
   if (!gc || typeof gc.putImage !== "function") return;
   if (!url || !/^https?:/i.test(url)) return;
   typesafeFetch(url).then((resp) => {
@@ -399,7 +400,7 @@ function cacheStore(url) {
 function typesafeFetch(url) {
   try {
     /* force-cache：优先用浏览器已有副本，不额外打网络 */
-    return window.fetch(url, { cache: "force-cache", credentials: "same-origin" });
+    return maSpace.fetch(url, { cache: "force-cache", credentials: "same-origin" });
   } catch (e) {
     return Promise.resolve(null);
   }
@@ -438,7 +439,7 @@ export function imageBudgetLeft() {
    放行 —— 效果就是"滚到第 k 张，第 k+10 张已经在下了"，而且只加不减：
    前瞻放行过的图不再参与几何判定，不会连锁把整页都拉下来。
 
-   运行时可覆盖：window.__SG_LOOKAHEAD_CARDS = 10（0 = 关闭前瞻）。 */
+   运行时可覆盖：maSpace.__SG_LOOKAHEAD_CARDS = 10（0 = 关闭前瞻）。 */
 export const LOOKAHEAD_CARDS = 10;
 let lookaheadCards = LOOKAHEAD_CARDS;
 const gateOrder = [];          // 门控队列，按创建顺序（含已放行的墓碑位）
@@ -452,7 +453,7 @@ export function setLookaheadCards(n) {
 /** 当前生效的前瞻张数（window 覆盖优先）。 */
 export function getLookaheadCards() {
   if (typeof window !== "undefined") {
-    const v = Number(window.__SG_LOOKAHEAD_CARDS);
+    const v = Number(maSpace.__SG_LOOKAHEAD_CARDS);
     if (Number.isFinite(v) && v >= 0) return Math.floor(v);
   }
   return lookaheadCards;
@@ -460,14 +461,14 @@ export function getLookaheadCards() {
 
 /* 几何门控的"滚到附近才算进入视口"距离（像素）。默认 1200px。
    设置面板的"触发距离"可改；改值会重建 observer 并把排队中的图重新挂上。
-   window.__SG_GATE_ROOT_MARGIN 可运行时覆盖。 */
+   maSpace.__SG_GATE_ROOT_MARGIN 可运行时覆盖。 */
 export const DEFAULT_GATE_ROOT_MARGIN_PX = 1200;
 let gateRootMarginPx = DEFAULT_GATE_ROOT_MARGIN_PX;
 
 /** 当前生效的门控触发距离（像素，window 覆盖优先）。 */
 export function getGateRootMargin() {
   if (typeof window !== "undefined") {
-    const v = Number(window.__SG_GATE_ROOT_MARGIN);
+    const v = Number(maSpace.__SG_GATE_ROOT_MARGIN);
     if (Number.isFinite(v) && v >= 0) return v;
   }
   return gateRootMarginPx;
@@ -495,14 +496,14 @@ export function setGateRootMargin(px) {
 /* distance（默认）：图片进入视口外 N 像素即放行并前瞻，靠距离控制"多早"。
    count：严格进视口才放行，且只有滚到第 M 张以后才开始前瞻放行后面 N 张
           —— 即"滚过第 M 张才触发"，不受滚动距离影响，只按张数算。
-   window.__SG_GATE_TRIGGER_MODE / __SG_COUNT_TRIGGER_AT 可运行时覆盖。 */
+   maSpace.__SG_GATE_TRIGGER_MODE / __SG_COUNT_TRIGGER_AT 可运行时覆盖。 */
 export const DEFAULT_COUNT_TRIGGER_AT = 8;
 let gateTriggerMode = "distance";   // "distance" | "count"
 let countTriggerAt = DEFAULT_COUNT_TRIGGER_AT;
 
 export function getGateTriggerMode() {
   if (typeof window !== "undefined") {
-    const v = String(window.__SG_GATE_TRIGGER_MODE || "").toLowerCase();
+    const v = String(maSpace.__SG_GATE_TRIGGER_MODE || "").toLowerCase();
     if (v === "distance" || v === "count") return v;
   }
   return gateTriggerMode;
@@ -518,7 +519,7 @@ export function setGateTriggerMode(mode) {
 /** 当前生效的"滚到第几张才触发前瞻"（1-based 张数）。 */
 export function getCountTriggerAt() {
   if (typeof window !== "undefined") {
-    const v = Number(window.__SG_COUNT_TRIGGER_AT);
+    const v = Number(maSpace.__SG_COUNT_TRIGGER_AT);
     if (Number.isFinite(v) && v >= 0) return Math.floor(v);
   }
   return countTriggerAt;
@@ -669,7 +670,7 @@ export function loadImage(img, opts) {
       : (site && site.id === "civitai" ? normalizeCdnUrl(opts.url, width) : opts.url));
 
   /* 通路选择：站点能力声明 + 运行时强制开关 */
-  const forced = (typeof window !== "undefined" && window.__SG_FORCE_PROXY) || {};
+  const forced = (typeof window !== "undefined" && maSpace.__SG_FORCE_PROXY) || {};
   const viaProxy = !!(site && (forced[site.id] === true || (site.thumbVia !== "direct" && forced[site.id] !== false))) || isCanonical;
   const primary = viaProxy || !direct ? proxy : direct;
   const secondary = primary === proxy ? direct : proxy;
@@ -721,7 +722,7 @@ export function loadImage(img, opts) {
          切工作流只重建 DOM、不重载模块，blob: URL 一直有效。同步命中 →
          同步 src=，配合下面 apply 里的 img.complete 即时 reveal，
          完全没有 Cache API/IDB 的异步往返——这就是"本地缓存零延迟"。 */
-  const gc0 = typeof window !== "undefined" ? window.GalleryCache : null;
+  const gc0 = typeof window !== "undefined" ? maSpace.GalleryCache : null;
   const memBlob = gc0 && typeof gc0.matchImageBlob === "function"
     ? gc0.matchImageBlob(primaryAbs) : null;
   if (memBlob) {
@@ -733,7 +734,7 @@ export function loadImage(img, opts) {
   /* ①.5 上次已经下载过：从 Cache API 读本地字节 → blob，0 网络请求。
          未命中才走原生 src，成功加载后回写缓存。 */
   const cacheFirst = (fallbackSrc) => {
-    const gc = typeof window !== "undefined" ? window.GalleryCache : null;
+    const gc = typeof window !== "undefined" ? maSpace.GalleryCache : null;
     const url = primaryAbs;
     if (!gc || typeof gc.matchImage !== "function" || !url || !/^https?:/i.test(url)) {
       apply(fallbackSrc || url, url);
@@ -794,7 +795,7 @@ export function loadImage(img, opts) {
   }
 
   /* ③ 显式要求 Cache API 强缓存时才走 blob（会驻留内存） */
-  const store = typeof window !== "undefined" ? window.GalleryCache : null;
+  const store = typeof window !== "undefined" ? maSpace.GalleryCache : null;
   if (store && typeof store.getImage === "function" && primaryAbs && !primaryAbs.startsWith("data:")) {
     store
       .getImage(primaryAbs)
@@ -822,8 +823,8 @@ const MEM_MAX_CHARS = 24 * 1000 * 1000;
 const REUSE_WINDOW_MS = 20000;
 
 /* 原生 fetch：拦截层内部一律走它，避免自己调自己造成单飞死锁 */
-const nativeFetch = typeof window !== "undefined" && typeof window.fetch === "function"
-  ? window.fetch.bind(window)
+const nativeFetch = typeof window !== "undefined" && typeof maSpace.fetch === "function"
+  ? maSpace.fetch.bind(window)
   : null;
 
 const memory = new Map();        // url -> { body, type }
@@ -834,7 +835,7 @@ let memChars = 0;
 export const stats = { served: 0, stored: 0, idbServed: 0, inflightJoined: 0 };
 
 function idb() {
-  return (typeof window !== "undefined" && window.GalleryCache) || null;
+  return (typeof window !== "undefined" && maSpace.GalleryCache) || null;
 }
 
 function remember(url, body, type, meta) {
@@ -1079,7 +1080,7 @@ function getFavoritesVersion(force, requestUrl) {
     /get_favorites_images(\?.*)?$/,
     "get_favorites_version",
   );
-  const p = nativeFetch(versionUrl || "/super_civitai_gallery/get_favorites_version", { cache: "no-store" })
+  const p = nativeFetch(versionUrl || "/malora_civitai/get_favorites_version", { cache: "no-store" })
     .then((r) => (r && r.ok ? r.json() : null))
     .then((d) => {
       if (d && typeof d.version === "string" && d.version) {
@@ -1210,8 +1211,8 @@ function favoritesCached(url, init) {
 /** 面板的「多重筛选」是否正在给收藏请求注入作者过滤（与 civitai_panel.js 约定）。 */
 function multifilterAuthorActive() {
   try {
-    if (typeof document === "undefined" || typeof localStorage === "undefined") return false;
-    if (localStorage.getItem("super_civ_multifilter") !== "1") return false;
+    if (typeof document === "undefined" || typeof maStore === "undefined") return false;
+    if (maStore.getItem("super_civ_multifilter") !== "1") return false;
     return Array.from(document.querySelectorAll('[data-filter-key="username"]'))
       .some((el) => (el.value || "").trim() !== "");
   } catch (e) { return false; }
@@ -1304,7 +1305,7 @@ export function prefetchList(url) {
 /** JSON 便捷入口：统一走缓存，返回解析后的对象。 */
 export function getJSON(url, init) {
   const hit = fetchCached(url, init);
-  const p = hit || (nativeFetch ? nativeFetch(url, init) : fetch(url, init));
+  const p = hit || (nativeFetch ? nativeFetch(url, init) : maFetch(url, init));
   return p.then((r) => (r && r.ok ? r.json() : null)).catch(() => null);
 }
 
@@ -1315,12 +1316,12 @@ export function getJSON(url, init) {
 let installed = false;
 
 export function installFetchCache() {
-  if (installed || typeof window === "undefined" || typeof window.fetch !== "function") return false;
+  if (installed || typeof window === "undefined" || typeof maSpace.fetch !== "function") return false;
   installed = true;
-  const base = nativeFetch || window.fetch.bind(window);
-  window.__sgFeedNativeFetch = base;
+  const base = nativeFetch || maSpace.fetch.bind(window);
+  maSpace.__sgFeedNativeFetch = base;
 
-  window.fetch = function (input, init) {
+  maSpace.fetch = function (input, init) {
     let url = "";
     let method = "GET";
     try {
@@ -1334,9 +1335,9 @@ export function installFetchCache() {
   };
 
   /* 兼容旧统计口径：gallery_view_keeper 时代读的是 __gvkStats */
-  if (typeof window.__gvkStats === "undefined") window.__gvkStats = stats;
-  if (typeof window.__galleryCacheStats === "undefined") {
-    window.__galleryCacheStats = { served: 0, stored: 0, viewsRestored: 0, imageHits: 0, imageMisses: 0 };
+  if (typeof maSpace.__gvkStats === "undefined") maSpace.__gvkStats = stats;
+  if (typeof maSpace.__galleryCacheStats === "undefined") {
+    maSpace.__galleryCacheStats = { served: 0, stored: 0, viewsRestored: 0, imageHits: 0, imageMisses: 0 };
   }
   return true;
 }
@@ -1369,7 +1370,7 @@ export function memoryStats() {
 installFetchCache();
 
 if (typeof window !== "undefined") {
-  window.SGFeed = {
+  maSpace.SGFeed = {
     SITES,
     detectSite,
     isListApi,

@@ -10,6 +10,13 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 ## Changelog
 
+### 1.0.40
+
+- **Gallery plugin isolation**: gallery backend endpoints, frontend CSS classes and runtime namespace now use dedicated names (`/malora_gallery`, `/malora_civitai`, `lywma-*`) so they no longer clash with other gallery or Danbooru plugins; Danbooru / Gelbooru credentials are stored separately in `gallery_auth.json` under the user directory, with compatible fallback to existing settings, and auth endpoints no longer return plaintext keys
+- **Gallery browsing restore**: returning from Favorites / Workflow / History / Author modes now restores the previously selected card, page and scroll position; single-select mode always keeps one card selected
+- **LoRA import parsing fixes**: saved MA Loader nodes that keep only a placeholder `[]` in workflow widgets now expose their real LoRA stack; legacy subgraphs and object-style links are supported, only subgraphs actually connected to the workflow are scanned, and external resource lists are deduplicated without guessing a branch in multi-branch workflows
+- **Gallery filtering and dictionary cleanup**: blocked-prompt samples in the Civitai gallery are now matched locally by digest instead of storing raw sample text in frontend code; duplicate rows in the Chinese supplemental CSV were removed, keeping 100 supplemental mappings with translation and search results unchanged
+
 ### 1.0.39
 
 - **Off-canvas floating panels**: both the MA Loader and the gallery node can switch to a floating panel from the title bar, with drag, resize and remembered size/position; switching back keeps the scroll/browse position, and the gallery floating panel supports Ctrl + wheel zoom
@@ -25,12 +32,12 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 - **Gallery format conversion**: Pixiv / Danbooru / Gelbooru panels add a Format dropdown with Convert to Anima, Convert to Illustrious and No artists; converts NAI weights and artist tags (including adding `@` to bare artists, cleaning up `::` blocks and preserving weights), adapted to Danbooru / Gelbooru tag categories
 - **Prompt detection fix**: image filenames in workflow prompts (such as `ComfyUI temp ... .png`) are treated as no prompt instead of being shown as prompt text
 
+<details>
+<summary>Earlier versions (1.0.3 – 1.0.37)</summary>
+
 ### 1.0.37
 
 - **Advanced dropdown setting**: the gallery switch under Other settings is now a dropdown with **Enable advanced dropdown** and **ComfyUI native picker**; your choice is saved and takes effect after restarting ComfyUI
-
-<details>
-<summary>Earlier versions (1.0.3 – 1.0.36)</summary>
 
 ### 1.0.36
 
@@ -42,7 +49,7 @@ If this plugin helps you, please consider giving it a ⭐ **Star** — it helps 
 
 - **Multi-site gallery node**: built-in `lyw-画廊 Super (Danbooru/Gelbooru/Civitai/P站)` with search, sorting, time range, rating and workflow filters, favorites, history and pagination across Danbooru, Gelbooru, Civitai and Pixiv; the Civitai API key is shared with the MA loader
 - **Gallery prompts**: workflow cards on Civitai / Pixiv automatically extract their positive prompt from the ComfyUI workflow, viewable and copyable from right-click details; Pixiv offers a Prompt only / No prompt filter (Prompt only by default)
-- **Gallery browsing**: ratings are unified as All / Safe / Restricted; NSFW blur uses a low-cost two-color gradient that keeps no original image details; filters are saved with the node
+- **Gallery browsing**: ratings are unified as All / Safe / Restricted; Sensitive-content blur uses a low-cost two-color gradient that keeps no original image details; filters are saved with the node
 - **Unified language setting**: the gallery, MA loader and Style Filter follow ComfyUI's interface language, and can also be switched between Chinese / English under Other settings → Interface language
 - MA-Loader prompt parsing now filters LLM instruction text and supports Switch / PreviewAny / StringConcatenate branches; collaborator patches merged (slot preservation, family matching, duplicate prompts, etc.)
 
@@ -428,7 +435,7 @@ The gallery node from Super-Gallery is now merged into this plugin as `lyw-画�
 - Four sources: Danbooru, Gelbooru, Civitai and Pixiv; the Civitai API key is shared with the MA loader
 - Ratings are unified as **All / Safe / Restricted**; Pixiv has a prompt filter that defaults to **Prompt only**; workflow cards on Civitai and Pixiv extract their positive prompt from the workflow
 - Right-click details can show the prompt, copy tags and copy the prompt; supports workflow filtering, search, sorting, time range, favorites, history and pagination
-- NSFW blur uses a low-cost two-color gradient that discards original image details; filters are saved in node state
+- Sensitive-content blur uses a low-cost two-color gradient that discards original image details; filters are saved in node state
 
 ## Installation
 

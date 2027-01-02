@@ -1,26 +1,27 @@
+import { maSpace, maFetch, maStore } from "../theme/sg_state.js";
 /**
  * C 站画廊 — 原生面板（Super Civitai Panel）
  *
  * 背景：C 站画廊主体是混淆产物，控件是它自己 innerHTML 出来的
- * （`.civitai-gallery-controls` 里一串 label + select/input/checkbox）。
+ * （`.lywma-civitai-gallery-controls` 里一串 label + select/input/checkbox）。
  * 以前的做法是等它渲染完，再在外面刷一层皮肤：删文字、按文案改胶囊、
  * 压紫色、按结构猜控件 —— 一套启发式，脆且脏。
  *
  * 现在的做法：把它的控件「搬进」本层面板 —— 元素本身不重建（事件、value、
  * disabled 全部原样保留），但结构、标签、顺序、样式全部由我们决定：
  *
- *   .civitai-gallery-controls.sg-panel      ← 上游当作用域根，保留类名
+ *   .lywma-civitai-gallery-controls.sg-panel      ← 上游当作用域根，保留类名
  *     ├ .sg-row  筛选：分级 / 排序 / 时间 / 底模 / 标签 / 作者 / 刷新
  *     ├ .sg-row  开关：无提示词 / 显示视频 / 图片收藏 / 编辑提示词 / 工作流
  *     └ (上游隐藏的 NSFW 预览按钮，保留在 DOM)
- *   .civitai-favorites-controls-wrapper.sg-panel  ← 上游用它切收藏模式显隐
+ *   .lywma-civitai-favorites-controls-wrapper.sg-panel  ← 上游用它切收藏模式显隐
  *     ├ .sg-row  收藏标签 / 标签匹配 / 清空
  *     └ 编辑标签（输入框 + 已选标签列表）
  *
  * 上游仍有几处按类名/文案取值，本层一律保留原元素与原类名，只额外加 sg-*：
  *   controls.querySelector("button")            → 刷新（必须在最前）
- *   controls.querySelectorAll(".civitai-filter") → 全部筛选值
- *   .civitai-fav-tag-filter-mode-btn.textContent → OR/AND（不能包 span）
+ *   controls.querySelectorAll(".lywma-civitai-filter") → 全部筛选值
+ *   .lywma-civitai-fav-tag-filter-mode-btn.textContent → OR/AND（不能包 span）
  */
 import SG_UI, { ICONS, el } from "../theme/sg_ui.js?v=20261213d";
 import { installGalleryI18n } from "../global/gallery_i18n.js";
@@ -62,84 +63,84 @@ const EXTRA_CSS = `
 /* 行里已经有等分字段时，空白别再和它们抢宽度（否则行尾会吊一段空档） */
 .sg-panel .sg-row:has(> .sg-field--auto) > .sg-spacer{ flex:0 0 auto !important; min-width:8px !important; }
 /* 面板自身不垫底色：直接露节点画布本色（与 D 站一致） */
-.sg-scope.civitai-gallery-container-wrapper{
+.sg-scope.lywma-civitai-gallery-container-wrapper{
   background:transparent !important; background-image:none !important;
   --comfy-menu-secondary-bg:transparent;
   --comfy-menu-bg:transparent;
 }
-.sg-scope.civitai-gallery-container-wrapper .civitai-cardholder,
-.sg-scope.civitai-gallery-container-wrapper .civitai-card,
-.sg-scope.civitai-gallery-container-wrapper .civitai-card-fav-tags{
+.sg-scope.lywma-civitai-gallery-container-wrapper .lywma-civitai-cardholder,
+.sg-scope.lywma-civitai-gallery-container-wrapper .lywma-civitai-card,
+.sg-scope.lywma-civitai-gallery-container-wrapper .lywma-civitai-card-fav-tags{
   background:transparent !important; background-color:transparent !important;
 }
 /* 上游插入的「Displaying the model …」提示条 */
-.sg-panel > .civitai-model-notice{ order:-1; }
+.sg-panel > .lywma-civitai-model-notice{ order:-1; }
 /* 收藏模式下上游会把筛选下拉禁用；禁用态由 .sg-* 组件统一表达 */
 /* 收藏标签多选：显示层当选择框，箭头让位给胶囊自带的 chevron */
-.sg-scope .civitai-fav-multiselect-tag{ display:inline-flex; align-items:center; min-width:0; }
-.sg-scope .civitai-fav-multiselect-tag-display{
+.sg-scope .lywma-civitai-fav-multiselect-tag{ display:inline-flex; align-items:center; min-width:0; }
+.sg-scope .lywma-civitai-fav-multiselect-tag-display{
   display:inline-flex !important; align-items:center !important;
   overflow:hidden !important; text-overflow:ellipsis !important; white-space:nowrap !important;
   max-width:220px !important;
 }
-.sg-scope .civitai-fav-multiselect-arrow{ display:none !important; }
+.sg-scope .lywma-civitai-fav-multiselect-arrow{ display:none !important; }
 /* 按用户要求隐藏「收藏标签 / 选择标签」「匹配 AND ×」整行 + 收藏标签编辑区。
    元素留在 DOM 里（上游按类名查询），只是不显示；CSS 兜底保证上游重建 DOM 后依然隐藏。 */
-.sg-scope .civitai-favorites-controls-wrapper .sg-field--fav,
-.sg-scope .civitai-favorites-controls-wrapper .sg-row,
-.sg-scope .civitai-fav-tag-editor{ display:none !important; }
-.sg-scope .civitai-fav-multiselect-tag-dropdown{
+.sg-scope .lywma-civitai-favorites-controls-wrapper .sg-field--fav,
+.sg-scope .lywma-civitai-favorites-controls-wrapper .sg-row,
+.sg-scope .lywma-civitai-fav-tag-editor{ display:none !important; }
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown{
   top:calc(100% + 6px) !important; left:0 !important; right:auto !important;
   min-width:180px !important; max-height:240px !important;
   border:0 !important; border-radius:10px !important;
   background:#3a3a3b !important; box-shadow:0 10px 26px rgba(0,0,0,.5) !important;
 }
-.sg-scope .civitai-fav-multiselect-tag-dropdown label{
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown label{
   display:flex !important; align-items:center; gap:8px;
   padding:6px 8px !important; border-radius:7px !important;
   font-size:12px !important; color:#fff !important;
 }
-.sg-scope .civitai-fav-multiselect-tag-dropdown label:hover{ background:rgba(255,255,255,.09) !important; }
-.sg-scope .civitai-fav-multiselect-tag-dropdown input[type="checkbox"]{
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown label:hover{ background:rgba(255,255,255,.09) !important; }
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown input[type="checkbox"]{
   -webkit-appearance:none; appearance:none; width:15px; height:15px; margin:0; flex:none;
   border-radius:5px; border:0; background:rgba(255,255,255,.14); position:relative; cursor:pointer;
 }
-.sg-scope .civitai-fav-multiselect-tag-dropdown input[type="checkbox"]:checked{ background:#2e6fe6; }
-.sg-scope .civitai-fav-multiselect-tag-dropdown input[type="checkbox"]:checked::after{
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown input[type="checkbox"]:checked{ background:#2e6fe6; }
+.sg-scope .lywma-civitai-fav-multiselect-tag-dropdown input[type="checkbox"]:checked::after{
   content:""; position:absolute; left:4.6px; top:1.6px; width:4px; height:8px;
   border:solid #fff; border-width:0 1.8px 1.8px 0; transform:rotate(42deg);
 }
 /* 已选收藏标签的小胶囊 */
-.sg-scope .civitai-fav-tag{
+.sg-scope .lywma-civitai-fav-tag{
   background:rgba(255,255,255,.12) !important; color:#fff !important;
   border-radius:9px !important; padding:2px 7px !important; font-size:10.5px !important;
   margin:0 !important;
 }
-.sg-scope .civitai-fav-tag:hover{ background:rgba(255,255,255,.2) !important; }
-.sg-scope .civitai-fav-tag-editor{
+.sg-scope .lywma-civitai-fav-tag:hover{ background:rgba(255,255,255,.2) !important; }
+.sg-scope .lywma-civitai-fav-tag-editor{
   background:transparent !important; padding:6px 0 0 !important;
   gap:6px !important; align-items:center !important;
 }
-.sg-scope .civitai-fav-tag-editor .remove-tag{ color:rgba(255,255,255,.6) !important; font-weight:400 !important; }
+.sg-scope .lywma-civitai-fav-tag-editor .remove-tag{ color:rgba(255,255,255,.6) !important; font-weight:400 !important; }
 /* 缩略图网格：统一由 sg_grid 负责（等缝隙 + 随容器拉伸），这里只把上游
    绝对定位瀑布流留下来的 left/top/宽度脚印压平，让卡片回到正常文档流。 */
-.sg-scope .civitai-cardholder{
+.sg-scope .lywma-civitai-cardholder{
   padding:5px 5px 6px !important;
   overflow-y:auto !important; overflow-x:hidden !important;
 }
-.sg-scope .civitai-card{
+.sg-scope .lywma-civitai-card{
   position:relative !important;
   left:0 !important; top:0 !important;
 }
 /* 上游用来撑滚动高度的隐形 sizer，在统一网格里只会占格子 */
-.sg-scope .civitai-cardholder-sizer{ display:none !important; }
-.sg-scope .civitai-card img, .sg-scope .civitai-card video{
+.sg-scope .lywma-civitai-cardholder-sizer{ display:none !important; }
+.sg-scope .lywma-civitai-card img, .sg-scope .lywma-civitai-card video{
   width:100% !important; height:auto !important; max-height:none !important;
 }
 /* 灯箱停用：只有 200px 缩略图，不弹大图 */
-#global-civitai-lightbox{ display:none !important; }
+#lywma-global-civitai-lightbox{ display:none !important; }
 /* 「按该作者筛选」按钮：已并入左上角按钮行（排在 🔗 后面），不再绝对定位到右上角 */
-.sg-scope .civitai-card{ position:relative; }
+.sg-scope .lywma-civitai-card{ position:relative; }
 .sg-scope .sg-card-author{
   width:22px; height:22px; flex:0 0 22px;
   display:inline-flex !important; align-items:center; justify-content:center; padding:0;
@@ -151,37 +152,37 @@ const EXTRA_CSS = `
 /* 卡片按钮显隐：容器常驻（不随 hover 整体出没），按钮逐个控制透明度——
    只有「已收藏」的 ★ 常驻；未收藏的 ★ 以及其它按钮（模型/链接/工作流/作者）
    仍然 hover 卡片才出现。 */
-.sg-scope .civitai-card .civitai-card-left-actions{ opacity:1 !important; }
-.sg-scope .civitai-card .civitai-card-left-actions > .civitai-card-btn,
-.sg-scope .civitai-card .civitai-card-left-actions > .sg-card-author{ opacity:0; transition:opacity .2s; }
-.sg-scope .civitai-card .civitai-card-left-actions > .civitai-card-btn.favorited{ opacity:1; }
-.sg-scope .civitai-card:hover .civitai-card-left-actions > .civitai-card-btn,
-.sg-scope .civitai-card:hover .civitai-card-left-actions > .sg-card-author{ opacity:1; }
+.sg-scope .lywma-civitai-card .lywma-civitai-card-left-actions{ opacity:1 !important; }
+.sg-scope .lywma-civitai-card .lywma-civitai-card-left-actions > .lywma-civitai-card-btn,
+.sg-scope .lywma-civitai-card .lywma-civitai-card-left-actions > .sg-card-author{ opacity:0; transition:opacity .2s; }
+.sg-scope .lywma-civitai-card .lywma-civitai-card-left-actions > .lywma-civitai-card-btn.favorited{ opacity:1; }
+.sg-scope .lywma-civitai-card:hover .lywma-civitai-card-left-actions > .lywma-civitai-card-btn,
+.sg-scope .lywma-civitai-card:hover .lywma-civitai-card-left-actions > .sg-card-author{ opacity:1; }
 /* 工作流模式改为服务端真实筛选（workflow=1），不再靠 CSS 隐藏卡片 —— 隐藏会留下空白坑 */
 /* 卡片图：圆角，无过场 */
-.sg-scope .civitai-card img, .sg-scope .civitai-card video{ border-radius:8px !important; }
-.sg-scope .civitai-card img{ max-width:100%; }
+.sg-scope .lywma-civitai-card img, .sg-scope .lywma-civitai-card video{ border-radius:8px !important; }
+.sg-scope .lywma-civitai-card img{ max-width:100%; }
 /* 选中描边贴合：上游 .selected 用 border-color 画描边（宽度继承自卡片基础
    border），而卡片外缘圆角被 sg_grid 的 .sg-gallery-grid > * 钉在 10px、
    图片圆角 8px——描边内缘圆角比图片"方"，四角露缝。
    修法：选中态统一改为 3px 描边 + 外缘圆角 11px（内缘正好 8px = 图片圆角），
    并用 inset shadow 沿内缘补一圈同色，四角无论怎么渲染都严丝合缝。 */
-.sg-scope .civitai-card.selected, .sg-gallery-grid .civitai-card.selected{
+.sg-scope .lywma-civitai-card.selected, .sg-gallery-grid .lywma-civitai-card.selected{
   border: 3px solid #00FFC9 !important;
   border-radius: 11px !important;
   /* inset 圈贴着边框内缘画，半径自动跟随，兜住四角的最后一点缝隙 */
   box-shadow: inset 0 0 0 2px #00FFC9 !important;
 }
-.sg-scope .civitai-card.selected img, .sg-gallery-grid .civitai-card.selected img{
+.sg-scope .lywma-civitai-card.selected img, .sg-gallery-grid .lywma-civitai-card.selected img{
   border-radius:8px !important;
 }
 /* NSFW 打码交给上游的 .show-nsfw 开关控制（默认开 = 不打码，点 👁️ 才模糊）。
    以前这里用 filter:blur(0px)!important 一律抹平，等于把 👁️ 按钮废掉了。 */
 /* 原生工具条在新面板接管之前不显示（没有“超时后强制显示原生工具条”的回退：老面板不允许出现） */
-.civitai-gallery-controls:not(.sg-panel){ visibility:hidden !important; }
+.lywma-civitai-gallery-controls:not(.sg-panel){ visibility:hidden !important; }
 /* 右键提示词面板（挂在 body，独立样式，不依赖 .sg-scope 祖先）
-   配色与 D 站 .danbooru-tag-tooltip 一致：#1c1d1f 深灰底 + 细白描边 */
-.civitai-prompt-tip{
+   配色与 D 站 .lywma-danbooru-tag-tooltip 一致：#1c1d1f 深灰底 + 细白描边 */
+.lywma-civitai-prompt-tip{
   display:none; position:absolute; z-index:10001;
   width:min(520px, 92vw); max-height:70vh; overflow:auto;
   background-color:#1c1d1f !important; background-image:none !important;
@@ -189,20 +190,20 @@ const EXTRA_CSS = `
   border-radius:6px; box-shadow:0 4px 15px rgba(0,0,0,.7);
   padding:8px; color:#e6e6e6; font-size:12px; line-height:1.45;
 }
-.civitai-prompt-tip-bar{ display:flex; justify-content:flex-end; margin-bottom:6px; }
-.civitai-prompt-tip-copy{
+.lywma-civitai-prompt-tip-bar{ display:flex; justify-content:flex-end; margin-bottom:6px; }
+.lywma-civitai-prompt-tip-copy{
   font-size:11px; padding:3px 10px; border-radius:12px; cursor:pointer;
   border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.08); color:#e6e6e6;
 }
-.civitai-prompt-tip-copy:hover{ background:rgba(255,255,255,.16); }
-.civitai-prompt-tip-label{ font-weight:600; color:#b0b3b8; margin:6px 0 3px; font-size:11px; }
-.civitai-prompt-tip-text{
+.lywma-civitai-prompt-tip-copy:hover{ background:rgba(255,255,255,.16); }
+.lywma-civitai-prompt-tip-label{ font-weight:600; color:#b0b3b8; margin:6px 0 3px; font-size:11px; }
+.lywma-civitai-prompt-tip-text{
   margin:0 0 4px; padding:6px 8px; white-space:pre-wrap; word-break:break-word;
   background:rgba(255,255,255,.05); border-radius:6px; font-family:inherit; font-size:12px;
 }
-.civitai-prompt-tip-neg{ color:#f0b3b3; }
+.lywma-civitai-prompt-tip-neg{ color:#f0b3b3; }
 /* 「历史」浮层以画廊根为定位基准 */
-.civitai-gallery-container-wrapper.sg-scope{ position:relative; }
+.lywma-civitai-gallery-container-wrapper.sg-scope{ position:relative; }
 /* 「C站设置」弹窗：挂在 body 上，不受节点缩放影响 */
 .sg-dialog-overlay{
   position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.45);
@@ -279,9 +280,9 @@ function syncLabel(state) {
 
 /* 再点一次齿轮 = 关闭；弹窗里的每个控件都按 civFavSync 的状态回显，状态变了就重画 */
 /* ===== C 站预加载设置（与 D 站同一套 sg_feed 引擎参数） =====
-   前端引擎级参数（滚动前瞻/触发距离/触发方式/第几张触发）沿用 D 站的 localStorage 键：
+   前端引擎级参数（滚动前瞻/触发距离/触发方式/第几张触发）沿用 D 站的 maStore 键：
    两站共用同一个 sg_feed 模块状态，同一份值才不会互相覆盖。
-   后端两项（后台预热张数 / 图片并发数）存 C 站后端 config.json（/super_civitai_gallery/preload_settings）。 */
+   后端两项（后台预热张数 / 图片并发数）存 C 站后端 config.json（/malora_civitai/preload_settings）。 */
 const CIV_PRELOAD_COUNT_KEY = "super_civ_preload_count";
 const SG_SHARED_PRELOAD_KEYS = {
   lookahead: "danbooru_gallery_lookahead_cards",
@@ -312,7 +313,7 @@ const CIV_PRELOAD_DEFAULTS = {
 
 function readStoredJson(key, def) {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = maStore.getItem(key);
     if (raw == null) return def;
     const parsed = JSON.parse(raw);
     return parsed == null ? def : parsed;
@@ -321,7 +322,7 @@ function readStoredJson(key, def) {
   }
 }
 function writeStoredJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 忽略 */ }
+  try { maStore.setItem(key, JSON.stringify(value)); } catch (e) { /* 忽略 */ }
 }
 function clampInt(value, min, max, def) {
   const n = parseInt(value, 10);
@@ -354,7 +355,7 @@ function savedPreloadValues() {
 }
 let preloadApplyRetries = 0;
 function applySavedPreloadToFeed() {
-  const feed = window.SGFeed;
+  const feed = maSpace.SGFeed;
   if (!feed) {
     /* sg_feed 可能还没被其它模块载入，稍等重试（最多 20 次，约 16 秒） */
     if (preloadApplyRetries++ < 20) setTimeout(applySavedPreloadToFeed, 800);
@@ -578,7 +579,7 @@ function openCivSettings() {
   syncTriggerModeUI();
 
   /* 后台两项：以后端 config.json 为准，打开弹窗时读一次回显 */
-  fetch("/super_civitai_gallery/preload_settings")
+  maFetch("/malora_civitai/preload_settings")
     .then((r) => r.json())
     .then((d) => {
       if (!d || d.status !== "success") return;
@@ -683,7 +684,7 @@ function openCivSettings() {
     /* 历史张数后端也要用（记录时裁剪）：把 4 项同步进 ui_settings（先读后合并，避免覆盖其它设置） */
     (async () => {
       try {
-        const j = await (await fetch("/danbooru_gallery/ui_settings")).json();
+        const j = await (await maFetch("/malora_gallery/ui_settings")).json();
         const body = Object.assign({}, j.settings || {}, {
           cache_history_count: cacheHistory, cache_workflow_count: cacheWorkflow,
           cache_favorites_count: cacheFavorites, cache_card_count: cacheCard,
@@ -694,13 +695,13 @@ function openCivSettings() {
           browser_mem_blob_max: memBlobMax,
           browser_image_cache_ttl_hours: browserCacheTtl,
         });
-        await fetch("/danbooru_gallery/ui_settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        await maFetch("/malora_gallery/ui_settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       } catch (e) { /* 忽略 */ }
     })();
     writeStoredJson("super_civ_prewarm_count", prewarm);
     writeStoredJson("super_civ_image_concurrency", concurrency);
 
-    const feed = window.SGFeed;
+    const feed = maSpace.SGFeed;
     try { feed?.setLookaheadCards?.(lookahead); } catch (e) { /* 忽略 */ }
     try { feed?.setGateRootMargin?.(margin); } catch (e) { /* 忽略 */ }
     try { feed?.setGateTriggerMode?.(mode); } catch (e) { /* 忽略 */ }
@@ -710,7 +711,7 @@ function openCivSettings() {
     try { feed?.setImageCacheConfig?.({ memBlobMax: memBlobMax, ttlHours: browserCacheTtl }); } catch (e) { /* 忽略 */ }
 
     try {
-      const response = await fetch("/super_civitai_gallery/preload_settings", {
+      const response = await maFetch("/malora_civitai/preload_settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prewarm_count: prewarm, image_concurrency: concurrency }),
@@ -859,10 +860,10 @@ const OPT_LABEL_SEED = {
 };
 
 function readOptLabels() {
-  try { return JSON.parse(localStorage.getItem(OPT_LABEL_KEY) || "{}"); } catch (e) { return {}; }
+  try { return JSON.parse(maStore.getItem(OPT_LABEL_KEY) || "{}"); } catch (e) { return {}; }
 }
 function writeOptLabels(map) {
-  try { localStorage.setItem(OPT_LABEL_KEY, JSON.stringify(map)); } catch (e) { /* 忽略 */ }
+  try { maStore.setItem(OPT_LABEL_KEY, JSON.stringify(map)); } catch (e) { /* 忽略 */ }
 }
 
 function tidyOptions(select) {
@@ -910,7 +911,7 @@ function scopeId(root) {
 
 function readMirror(root) {
   try {
-    const all = JSON.parse(localStorage.getItem(FILTER_MIRROR_KEY) || "{}");
+    const all = JSON.parse(maStore.getItem(FILTER_MIRROR_KEY) || "{}");
     /* __last 是"上一次用户设定"，跨节点/跨工作流都成立；节点 id 每次加载都会变，
        所以按 id 存的只当补充。 */
     return all.__last || all[scopeId(root)] || {};
@@ -919,7 +920,7 @@ function readMirror(root) {
 
 function snapshotFilters(controls) {
   const snap = {};
-  for (const el of controls.querySelectorAll(".civitai-filter")) {
+  for (const el of controls.querySelectorAll(".lywma-civitai-filter")) {
     const key = el.dataset.filterKey;
     if (!key) continue;
     if (el.tagName === "SELECT") snap[key] = el.value;
@@ -931,7 +932,7 @@ function snapshotFilters(controls) {
 function applyFilterMirror(root, controls) {
   const saved = readMirror(root);
   if (!saved || !Object.keys(saved).length) return;
-  for (const el of controls.querySelectorAll(".civitai-filter")) {
+  for (const el of controls.querySelectorAll(".lywma-civitai-filter")) {
     const key = el.dataset.filterKey;
     if (!key || !(key in saved)) continue;
     if (el.tagName === "SELECT") {
@@ -948,21 +949,21 @@ function watchFilterMirror(root, controls) {
   controls.__sgMirrorWatched = true;
   const save = () => {
     try {
-      const all = JSON.parse(localStorage.getItem(FILTER_MIRROR_KEY) || "{}");
+      const all = JSON.parse(maStore.getItem(FILTER_MIRROR_KEY) || "{}");
       const snap = snapshotFilters(controls);
       all[scopeId(root)] = snap;
       all.__last = snap;
-      localStorage.setItem(FILTER_MIRROR_KEY, JSON.stringify(all));
+      maStore.setItem(FILTER_MIRROR_KEY, JSON.stringify(all));
     } catch (e) { /* 忽略 */ }
   };
   controls.addEventListener("change", save, true);
   /* 用户改过才有 change；只是"打开过"，值是由上游 /get_ui_state 异步写进来的，
      所以等它落定（约 2.5s）再存一份，并在页面要关/切走时补存一次。 */
   setTimeout(save, 2500);
-  if (!window.__sgMirrorUnloadHooked) {
-    window.__sgMirrorUnloadHooked = true;
+  if (!maSpace.__sgMirrorUnloadHooked) {
+    maSpace.__sgMirrorUnloadHooked = true;
     window.addEventListener("pagehide", () => {
-      document.querySelectorAll(".civitai-gallery-controls").forEach((c) => {
+      document.querySelectorAll(".lywma-civitai-gallery-controls").forEach((c) => {
         try { c.__sgMirrorSave?.(); } catch (e) { /* 忽略 */ }
       });
     });
@@ -973,10 +974,10 @@ function watchFilterMirror(root, controls) {
 /* 上游首帧之后会去 /get_ui_state 拉真实筛选值。把这次响应顺手记进镜像，
    这样连"第一次打开"也能在下一帧就按记忆态画，不用等用户改过一次。 */
 function hookUiStateMirror() {
-  if (window.__sgUiStateHooked || typeof window.fetch !== "function") return;
-  window.__sgUiStateHooked = true;
-  const orig = window.fetch;
-  window.fetch = function (input, init) {
+  if (maSpace.__sgUiStateHooked || typeof maSpace.fetch !== "function") return;
+  maSpace.__sgUiStateHooked = true;
+  const orig = maSpace.fetch;
+  maSpace.fetch = function (input, init) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     const p = orig.apply(this, arguments);
     if (url.indexOf("/get_ui_state") !== -1 && p && typeof p.then === "function") {
@@ -988,9 +989,9 @@ function hookUiStateMirror() {
             const snap = {};
             for (const k of keys) if (k in data) snap[k] = data[k];
             if (!Object.keys(snap).length) return;
-            const all = JSON.parse(localStorage.getItem(FILTER_MIRROR_KEY) || "{}");
+            const all = JSON.parse(maStore.getItem(FILTER_MIRROR_KEY) || "{}");
             all.__last = { ...(all.__last || {}), ...snap };
-            localStorage.setItem(FILTER_MIRROR_KEY, JSON.stringify(all));
+            maStore.setItem(FILTER_MIRROR_KEY, JSON.stringify(all));
           }).catch(() => {});
         } catch (e) { /* 忽略 */ }
       }).catch(() => {});
@@ -1003,14 +1004,14 @@ function hookUiStateMirror() {
    后端 get_favorites_images 会按作者过滤。上游收藏分支本身不带 username，
    只能在 fetch 层补。 */
 function installMultifilterFetchHook() {
-  if (window.__sgMultiFilterHooked || typeof window.fetch !== "function") return;
-  window.__sgMultiFilterHooked = true;
-  const orig = window.fetch;
-  window.fetch = function (input, init) {
+  if (maSpace.__sgMultiFilterHooked || typeof maSpace.fetch !== "function") return;
+  maSpace.__sgMultiFilterHooked = true;
+  const orig = maSpace.fetch;
+  maSpace.fetch = function (input, init) {
     try {
       const url = typeof input === "string" ? input : (input && input.url) || "";
       if (url.indexOf("get_favorites_images") !== -1
-          && localStorage.getItem(MULTIFILTER_KEY) === "1") {
+          && maStore.getItem(MULTIFILTER_KEY) === "1") {
         /* 扫描所有画廊节点的作者输入，取最后一个非空值。
            （单节点场景取到的一定是它；多节点时各节点收藏相同，作者过滤取
            任一非空输入都比丢掉强。） */
@@ -1034,21 +1035,21 @@ function installMultifilterFetchHook() {
    带 username 的图片请求统一改写成 nsfw=all（全部 5 档）、period=AllTime（下拉显示值不动）；
    另外 /get_ui_state 回写值后，把禁用态再锁一遍，避免上游重置控件。 */
 function installAuthorUnlimitedHook() {
-  if (window.__sgAuthorUnlimitedHooked || typeof window.fetch !== "function") return;
-  window.__sgAuthorUnlimitedHooked = true;
-  const orig = window.fetch;
+  if (maSpace.__sgAuthorUnlimitedHooked || typeof maSpace.fetch !== "function") return;
+  maSpace.__sgAuthorUnlimitedHooked = true;
+  const orig = maSpace.fetch;
   const relock = () => {
-    document.querySelectorAll(".civitai-gallery-controls").forEach((c) => {
+    document.querySelectorAll(".lywma-civitai-gallery-controls").forEach((c) => {
       if (c.classList.contains("sg-panel")) syncAuthorLock(c);
     });
   };
-  window.fetch = function (input, init) {
+  maSpace.fetch = function (input, init) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     if (url.indexOf("/get_ui_state") !== -1) {
       setTimeout(relock, 0);
       setTimeout(relock, 800);
     }
-    if (url.indexOf("/super_civitai_gallery/images") !== -1) {
+    if (url.indexOf("/malora_civitai/images") !== -1) {
       try {
         const u = new URL(url, location.href);
         if ((u.searchParams.get("username") || "").trim()) {
@@ -1147,8 +1148,8 @@ function buildToolbar(root, controls) {
   const noPrompt = qs(controls, "showNoPrompt");
   const showVideo = qs(controls, "showVideo");
   const showFav = qs(controls, "showFavorites");
-  const editPrompt = controls.querySelector(".civitai-edit-prompt-toggle");
-  const nsfwToggle = controls.querySelector(".civitai-nsfw-toggle-btn");
+  const editPrompt = controls.querySelector(".lywma-civitai-edit-prompt-toggle");
+  const nsfwToggle = controls.querySelector(".lywma-civitai-nsfw-toggle-btn");
   // 上游在 init 末尾用 querySelector("button") 取刷新按钮，顺序不能变
   const refresh = controls.querySelector("button");
   if (!refresh) return;
@@ -1174,7 +1175,7 @@ function buildToolbar(root, controls) {
 
   /* 「同步C站收藏」按钮是上游画廊建在刷新按钮后面的（只有开了同步才显示）。
      下面会清空 controls，所以必须先把它搬进行里，否则跟着被清掉。 */
-  const syncBtn = controls.querySelector(".civitai-fav-sync-btn");
+  const syncBtn = controls.querySelector(".lywma-civitai-fav-sync-btn");
   if (syncBtn) {
     SG_UI.adopt(syncBtn, "sg-btn sg-btn--sm sg-civ-sync-btn");
     filterRow.append(syncBtn);
@@ -1184,7 +1185,7 @@ function buildToolbar(root, controls) {
 
   /* —— 第二行：开关 —— */
   const toggleRow = SG_UI.row();
-  /* 这三个控件上游要读值（按 .civitai-filter / .civitai-edit-prompt-toggle 查询），
+  /* 这三个控件上游要读值（按 .lywma-civitai-filter / .lywma-civitai-edit-prompt-toggle 查询），
      所以不能删节点，只把它们移进隐藏容器：界面不显示，行为保持原样。 */
   const hiddenHolder = document.createElement("div");
   hiddenHolder.className = "sg-hidden-controls";
@@ -1192,14 +1193,14 @@ function buildToolbar(root, controls) {
   const HIDDEN_KEYS = new Set(["showNoPrompt", "showVideo"]);
   for (const [key, input] of [["showNoPrompt", noPrompt], ["showVideo", showVideo], ["showFavorites", showFav]]) {
     if (!input) continue;
-    SG_UI.adopt(input, "civitai-filter");
+    SG_UI.adopt(input, "lywma-civitai-filter");
     if (HIDDEN_KEYS.has(key)) { hiddenHolder.append(input); continue; }
     toggleRow.append(SG_UI.check(CHECK_LABELS[key], { input, title: CHECK_LABELS[key] }));
   }
   if (editPrompt) hiddenHolder.append(editPrompt);
 
   /* 「工作流」是本插件的能力，不是上游控件：自己建，状态存本地 */
-  let onlyWorkflow = localStorage.getItem(WF_ONLY_KEY) === "1";
+  let onlyWorkflow = maStore.getItem(WF_ONLY_KEY) === "1";
   const wfLabel = document.createElement("label");
   const wfBox = document.createElement("input");
   wfBox.type = "checkbox";
@@ -1207,14 +1208,14 @@ function buildToolbar(root, controls) {
   wfBox.checked = onlyWorkflow;
   /* 互斥模式（多重筛选关闭）：图片收藏 / 工作流 / 作者 只能选一项，
      后选的会取消前面选的。激活某项时调用 exclusivePick(source) 清掉其余两项。 */
-  const multiOn = () => localStorage.getItem(MULTIFILTER_KEY) === "1";
+  const multiOn = () => maStore.getItem(MULTIFILTER_KEY) === "1";
   const fire = (node, type) => node && node.dispatchEvent(new Event(type, { bubbles: true }));
   function exclusivePick(source) {
     /* 历史是一种画廊模式：切到收藏夹/工作流/作者时退出历史（触发上游重载）。
        source==="history" 时保留历史模式本身。 */
     const HISTORY_KEY = "super_civ_history_mode";
-    if (source !== "history" && localStorage.getItem(HISTORY_KEY) === "1") {
-      try { localStorage.setItem(HISTORY_KEY, "0"); } catch (e) { /* 忽略 */ }
+    if (source !== "history" && maStore.getItem(HISTORY_KEY) === "1") {
+      try { maStore.setItem(HISTORY_KEY, "0"); } catch (e) { /* 忽略 */ }
       // 同步历史按钮变回灰色（否则会残留蓝色高亮）
       try { if (syncHistoryBtn) syncHistoryBtn(); } catch (e) { /* 忽略 */ }
       root.dispatchEvent(new CustomEvent("sg-history-change", { bubbles: true }));
@@ -1247,7 +1248,7 @@ function buildToolbar(root, controls) {
 
   wfBox.addEventListener("change", () => {
     onlyWorkflow = wfBox.checked;
-    try { localStorage.setItem(WF_ONLY_KEY, onlyWorkflow ? "1" : "0"); } catch (e) { /* 忽略 */ }
+    try { maStore.setItem(WF_ONLY_KEY, onlyWorkflow ? "1" : "0"); } catch (e) { /* 忽略 */ }
     root.classList.toggle("sg-only-workflow", onlyWorkflow);
     markWorkflowCards(root);
     if (wfBox.checked) exclusivePick("workflow");
@@ -1324,7 +1325,7 @@ function buildToolbar(root, controls) {
       style: { flex: "0 0 auto", minWidth: "72px" },
       onclick: () => {
         const on = multiOn();
-        localStorage.setItem(MULTIFILTER_KEY, on ? "0" : "1");
+        maStore.setItem(MULTIFILTER_KEY, on ? "0" : "1");
         updateMultiBtn();
       },
     });
@@ -1345,13 +1346,13 @@ function buildToolbar(root, controls) {
     });
     historyBtn.textContent = "历史";
     syncHistoryBtn = () => {
-      const on = localStorage.getItem(HISTORY_KEY) === "1";
+      const on = maStore.getItem(HISTORY_KEY) === "1";
       historyBtn.classList.toggle("is-active", on);
       historyBtn.classList.toggle("active", on);
     };
     historyBtn.addEventListener("click", () => {
-      const on = localStorage.getItem(HISTORY_KEY) !== "1";
-      try { localStorage.setItem(HISTORY_KEY, on ? "1" : "0"); } catch (e) { /* 忽略 */ }
+      const on = maStore.getItem(HISTORY_KEY) !== "1";
+      try { maStore.setItem(HISTORY_KEY, on ? "1" : "0"); } catch (e) { /* 忽略 */ }
       if (on) exclusivePick("history");
       syncHistoryBtn();
       // 通知上游画廊按新模式重新拉数据（走 loadPage 的历史分支）
@@ -1391,21 +1392,21 @@ function buildToolbar(root, controls) {
 /* ===== 收藏模式那一行 ===== */
 function buildFavorites(root, wrapper) {
   if (!wrapper || wrapper.dataset.sgBuilt === "1") return;
-  const mode = wrapper.querySelector(".civitai-fav-tag-filter-mode-btn");
-  const multi = wrapper.querySelector(".civitai-fav-multiselect-tag");
-  const clearBtn = wrapper.querySelector(".civitai-fav-clear-tags-btn");
-  const editor = wrapper.querySelector(".civitai-fav-tag-editor");
+  const mode = wrapper.querySelector(".lywma-civitai-fav-tag-filter-mode-btn");
+  const multi = wrapper.querySelector(".lywma-civitai-fav-multiselect-tag");
+  const clearBtn = wrapper.querySelector(".lywma-civitai-fav-clear-tags-btn");
+  const editor = wrapper.querySelector(".lywma-civitai-fav-tag-editor");
   const favTags = qs(wrapper, "fav_tags");
   if (!mode || !multi) return;
   wrapper.dataset.sgBuilt = "1";
 
-  const display = multi.querySelector(".civitai-fav-multiselect-tag-display");
-  const arrow = multi.querySelector(".civitai-fav-multiselect-arrow");
+  const display = multi.querySelector(".lywma-civitai-fav-multiselect-tag-display");
+  const arrow = multi.querySelector(".lywma-civitai-fav-multiselect-arrow");
   if (display) {
     SG_UI.adopt(display, "sg-select");
     display.title = "选择收藏标签";
   }
-  if (arrow) arrow.classList.add("civitai-fav-multiselect-arrow");  // 上游要 toggle 它的 class
+  if (arrow) arrow.classList.add("lywma-civitai-fav-multiselect-arrow");  // 上游要 toggle 它的 class
 
   SG_UI.adopt(mode, "sg-btn");
   mode.title = "标签匹配方式：任一 / 全部";
@@ -1432,7 +1433,7 @@ function buildFavorites(root, wrapper) {
 
   /* 编辑标签区：label 换成同款字段标签，计数节点保持原引用 */
   if (editor) {
-    const count = editor.querySelector(".civitai-fav-edit-count");
+    const count = editor.querySelector(".lywma-civitai-fav-edit-count");
     const oldLabel = editor.querySelector("label");
     if (oldLabel) {
       const label = el("span", { className: "sg-label" }, ["编辑标签 ("]);
@@ -1440,7 +1441,7 @@ function buildFavorites(root, wrapper) {
       label.append(")");
       oldLabel.replaceWith(label);
     }
-    const editorInput = editor.querySelector(".civitai-fav-tag-editor-input");
+    const editorInput = editor.querySelector(".lywma-civitai-fav-tag-editor-input");
     if (editorInput) {
       SG_UI.adopt(editorInput, "sg-input sg-input--grow");
       editorInput.placeholder = editorInput.placeholder || "输入标签后回车";
@@ -1457,8 +1458,8 @@ function buildFavorites(root, wrapper) {
 const AUTHOR_SVG = ICONS.user;
 
 function markWorkflowCards(root) {
-  root.querySelectorAll(".civitai-card").forEach((card) => {
-    const has = Array.from(card.querySelectorAll("button, .civitai-card-btn")).some((btn) => {
+  root.querySelectorAll(".lywma-civitai-card").forEach((card) => {
+    const has = Array.from(card.querySelectorAll("button, .lywma-civitai-card-btn")).some((btn) => {
       const title = btn.getAttribute("title") || "";
       const text = textOf(btn);
       /* text === "🎁" 兼容旧缓存；新卡片图标已换成 SVG，靠 sg-wf-btn class 与 title 识别。 */
@@ -1469,8 +1470,8 @@ function markWorkflowCards(root) {
 }
 
 function decorateCards(root) {
-  if (localStorage.getItem(AUTHOR_KEY) === "0") return;
-  root.querySelectorAll(".civitai-card").forEach((card) => {
+  if (maStore.getItem(AUTHOR_KEY) === "0") return;
+  root.querySelectorAll(".lywma-civitai-card").forEach((card) => {
     /* 没拿到作者名就先不标记：上游 civitaiItem 可能是异步挂上的，
        observer 下一轮还会再进来重试。标记了却没按钮的卡永远不会再被处理。 */
     if (card.dataset.sgAuthor === "1") return;
@@ -1505,10 +1506,10 @@ function decorateCards(root) {
     btn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const controls = root.querySelector(".civitai-gallery-controls") || root;
+      const controls = root.querySelector(".lywma-civitai-gallery-controls") || root;
       const input = qs(controls, "username");
       if (!input) return;
-      const multi = localStorage.getItem(MULTIFILTER_KEY) === "1";
+      const multi = maStore.getItem(MULTIFILTER_KEY) === "1";
       /* 互斥模式（默认）：点作者按钮取消「图片收藏」「工作流」，走普通 author 搜索。
          多重筛选模式：保持它们勾选，fetch 层把作者名注入收藏请求，实现叠加。 */
       if (!multi) {
@@ -1516,7 +1517,7 @@ function decorateCards(root) {
         if (favBox && favBox.checked) { favBox.checked = false; favBox.dispatchEvent(new Event("change", { bubbles: true })); }
         /* 「工作流」不是上游控件，用我们加的 class 精确查询 */
         const wfBoxLocal = controls.querySelector(".sg-only-workflow-checkbox");
-        if (localStorage.getItem(WF_ONLY_KEY) === "1" && wfBoxLocal) {
+        if (maStore.getItem(WF_ONLY_KEY) === "1" && wfBoxLocal) {
           wfBoxLocal.checked = false; wfBoxLocal.dispatchEvent(new Event("change", { bubbles: true }));
         }
       }
@@ -1537,8 +1538,8 @@ function decorateCards(root) {
     });
     /* 作者按钮放进左上角的按钮行，排在 🔗 链接按钮后面（不再单独浮在最右侧）。
        若上游还没建好按钮行，退回挂在卡片上，由 CSS 兜底定位。 */
-    const actions = card.querySelector(".civitai-card-left-actions")
-      || card.querySelector(".civitai-card-actions");
+    const actions = card.querySelector(".lywma-civitai-card-left-actions")
+      || card.querySelector(".lywma-civitai-card-actions");
     if (actions) actions.append(btn);
     else card.append(btn);
   });
@@ -1552,7 +1553,7 @@ function patchKnownText(root, controls) {
     if (node.dataset.sgNotice === "1") return;
     if (!/Displaying the model|Clear Filter/i.test(node.textContent || "")) return;
     node.dataset.sgNotice = "1";
-    node.className = "sg-notice civitai-model-notice";
+    node.className = "sg-notice lywma-civitai-model-notice";
     node.style.cssText = "";
     const clear = node.querySelector("button");
     if (clear) {
@@ -1569,16 +1570,16 @@ function patchKnownText(root, controls) {
     }
   });
 
-  root.querySelectorAll(".civitai-fav-multiselect-tag-display").forEach((display) => {
+  root.querySelectorAll(".lywma-civitai-fav-multiselect-tag-display").forEach((display) => {
     if ((display.textContent || "").trim() === "Select Tags") display.textContent = "选择标签";
   });
 }
 
 /* 面板状态：与 D 站同一套状态条，仅位置不同（C 站放在网格上方） */
 function syncStatus(root) {
-  const holder = root.querySelector(".civitai-cardholder");
+  const holder = root.querySelector(".lywma-civitai-cardholder");
   if (!holder) return;
-  const hasCard = !!holder.querySelector(".civitai-card");
+  const hasCard = !!holder.querySelector(".lywma-civitai-card");
   if (hasCard) { setBarStatus(root, null); return; }
   const raw = (holder.innerText || "").trim();
   if (/error|failed|失败|出错/i.test(raw)) setBarStatus(root, "error", raw.slice(0, 120) || "加载失败");
@@ -1589,7 +1590,7 @@ function syncStatus(root) {
    上游核心会把 lightbox.style.display 写成 flex，并把原图地址塞进 img/video，
    所以在元素上把这几个写入点变成空操作：既弹不出来，也不会再拉大图。 */
 function disableLightbox() {
-  const el = document.getElementById("global-civitai-lightbox");
+  const el = document.getElementById("lywma-global-civitai-lightbox");
   if (!el) return false;
   if (el.dataset.sgOff === "1") return true;
   el.dataset.sgOff = "1";
@@ -1624,11 +1625,11 @@ function ensurePromptTip() {
   /* 不带 sg-scope：.sg-scope{ background:transparent !important } 会把面板
      自己的深灰底打穿，露出浅灰半透明、文字发白难读。字体等继承来自 body
      级的全局字体栈（super_skin），不依赖 sg-scope。 */
-  const tip = el("div", { className: "civitai-prompt-tip" });
-  const bar = el("div", { className: "civitai-prompt-tip-bar" });
-  const copyBtn = el("button", { type: "button", className: "civitai-prompt-tip-copy", textContent: "复制" });
+  const tip = el("div", { className: "lywma-civitai-prompt-tip" });
+  const bar = el("div", { className: "lywma-civitai-prompt-tip-bar" });
+  const copyBtn = el("button", { type: "button", className: "lywma-civitai-prompt-tip-copy", textContent: "复制" });
   bar.append(copyBtn);
-  const body = el("div", { className: "civitai-prompt-tip-body" });
+  const body = el("div", { className: "lywma-civitai-prompt-tip-body" });
   tip.append(bar, body);
   document.body.appendChild(tip);
 
@@ -1670,15 +1671,15 @@ function showPromptTip(card, x, y) {
   const neg = (meta.negativePrompt || "").toString().trim();
   if (!pos && !neg) return false;
   const tip = ensurePromptTip();
-  const body = tip.querySelector(".civitai-prompt-tip-body");
+  const body = tip.querySelector(".lywma-civitai-prompt-tip-body");
   body.innerHTML = "";
   if (pos) {
-    body.append(el("div", { className: "civitai-prompt-tip-label", textContent: "正向提示词" }));
-    body.append(el("pre", { className: "civitai-prompt-tip-text", textContent: pos }));
+    body.append(el("div", { className: "lywma-civitai-prompt-tip-label", textContent: "正向提示词" }));
+    body.append(el("pre", { className: "lywma-civitai-prompt-tip-text", textContent: pos }));
   }
   if (neg) {
-    body.append(el("div", { className: "civitai-prompt-tip-label", textContent: "负向提示词" }));
-    body.append(el("pre", { className: "civitai-prompt-tip-text civitai-prompt-tip-neg", textContent: neg }));
+    body.append(el("div", { className: "lywma-civitai-prompt-tip-label", textContent: "负向提示词" }));
+    body.append(el("pre", { className: "lywma-civitai-prompt-tip-text lywma-civitai-prompt-tip-neg", textContent: neg }));
   }
   tip.__copyText = pos;   // 只复制正向提示词（负向仅供参考，不进剪贴板）
   tip.style.display = "block";
@@ -1706,7 +1707,7 @@ function bindPromptContextMenu(root) {
   if (root.__sgPromptCtxBound) return;
   root.__sgPromptCtxBound = true;
   root.addEventListener("contextmenu", (e) => {
-    const card = e.target && e.target.closest ? e.target.closest(".civitai-card") : null;
+    const card = e.target && e.target.closest ? e.target.closest(".lywma-civitai-card") : null;
     if (!card) return;              // 只接管卡片右键，其它区域保留浏览器默认菜单
     e.preventDefault();
     e.stopPropagation();
@@ -1721,7 +1722,7 @@ function bindPromptContextMenu(root) {
 export function mount(root) {
   if (!root) return false;
   ensureStyle();
-  const controls = root.querySelector(".civitai-gallery-controls");
+  const controls = root.querySelector(".lywma-civitai-gallery-controls");
   if (!controls) return false;
 
   root.classList.add("sg-scope");
@@ -1733,13 +1734,13 @@ export function mount(root) {
   const needsBuild = !controls.classList.contains("sg-panel");
   if (needsBuild) {
     buildToolbar(root, controls);
-    buildFavorites(root, root.querySelector(".civitai-favorites-controls-wrapper"));
+    buildFavorites(root, root.querySelector(".lywma-civitai-favorites-controls-wrapper"));
   }
   patchKnownText(root, controls);
   markWorkflowCards(root);
   decorateCards(root);
   /* 卡片区接统一网格（等缝隙 + 拉伸），幂等 */
-  const holder = root.querySelector(".civitai-cardholder");
+  const holder = root.querySelector(".lywma-civitai-cardholder");
   /* C 站上游自带瀑布流摆位（周期性写 left/top），我们只补圆角和统一样式，
      不接管摆位，否则两边互相覆盖会摆乱。 */
   if (holder) bindGrid(holder, "sg-scope-grid", { mode: "abs" });
@@ -1754,16 +1755,16 @@ export function mount(root) {
       timer = null;
       if (!root.isConnected) { root.__sgPanelObserver?.disconnect(); return; }
       // 控件若被上游重建（丢了 sg-panel），重新接管，避免露出原生面板
-      const c = root.querySelector(".civitai-gallery-controls");
+      const c = root.querySelector(".lywma-civitai-gallery-controls");
       if (c && !c.classList.contains("sg-panel")) {
         buildToolbar(root, c);
-        buildFavorites(root, root.querySelector(".civitai-favorites-controls-wrapper"));
+        buildFavorites(root, root.querySelector(".lywma-civitai-favorites-controls-wrapper"));
       }
       patchKnownText(root, c || controls);
       syncAuthorLock(c || controls);
       markWorkflowCards(root);
       decorateCards(root);
-      const h = root.querySelector(".civitai-cardholder");
+      const h = root.querySelector(".lywma-civitai-cardholder");
       if (h) bindGrid(h, "sg-scope-grid", { mode: "abs" });
       syncStatus(root);
       /* 这一轮自己写进去的 DOM 变更（状态条文案、作者按钮、换肤类名）
@@ -1787,7 +1788,7 @@ export function mount(root) {
         if (!controls.isConnected) return;
         if (!controls.classList.contains("sg-panel")) {
           buildToolbar(root, controls);
-          buildFavorites(root, root.querySelector(".civitai-favorites-controls-wrapper"));
+          buildFavorites(root, root.querySelector(".lywma-civitai-favorites-controls-wrapper"));
         }
       });
       root.__sgPanelClassObserver.observe(controls, { attributes: true, attributeFilter: ["class"] });
@@ -1797,7 +1798,7 @@ export function mount(root) {
 }
 
 export function scan() {
-  document.querySelectorAll(".civitai-gallery-container-wrapper").forEach(mount);
+  document.querySelectorAll(".lywma-civitai-gallery-container-wrapper").forEach(mount);
 }
 
 export function boot() {
@@ -1815,9 +1816,9 @@ export function boot() {
     for (const rec of records) {
       for (const node of rec.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.classList?.contains("civitai-gallery-container-wrapper")) mount(node);
-        else if (node.querySelector?.(".civitai-gallery-container-wrapper")) {
-          node.querySelectorAll(".civitai-gallery-container-wrapper").forEach(mount);
+        if (node.classList?.contains("lywma-civitai-gallery-container-wrapper")) mount(node);
+        else if (node.querySelector?.(".lywma-civitai-gallery-container-wrapper")) {
+          node.querySelectorAll(".lywma-civitai-gallery-container-wrapper").forEach(mount);
         }
       }
     }

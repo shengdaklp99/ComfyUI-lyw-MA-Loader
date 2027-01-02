@@ -265,35 +265,19 @@ def _save_json_file(path, data, label):
 
 def load_config():
     cfg = _load_json_file(CONFIG_FILE, "config")
-    # 与 MA-Loader 共用同一份 Civitai API Key（一处填写，两边同步生效）
-    try:
-        from ..utils import load_shared_civitai_api_key
-        shared_key = load_shared_civitai_api_key()
-        cfg["civitai_api_key"] = shared_key or ""
-    except Exception:
-        pass
-    # 都没配 API Key 时，继续兼容自动复用 LoRA-Manager 已保存的 Civitai Key
-    try:
-        if not str(cfg.get("civitai_api_key") or "").strip():
-            lm_path = os.path.join(os.environ.get("LOCALAPPDATA", ""), "ComfyUI-LoRA-Manager", "settings.json")
-            if lm_path and os.path.isfile(lm_path):
-                with open(lm_path, "r", encoding="utf-8") as f:
-                    lm = json.load(f)
-                k = str((lm or {}).get("civitai_api_key") or "").strip()
-                if k:
-                    cfg["civitai_api_key"] = k
-    except Exception:
-        pass
+    # 画廊只用明确保存的共享值。不得复制外部管理器的凭据。
+    from ..utils import load_shared_civitai_api_key
+    cfg["civitai_api_key"] = load_shared_civitai_api_key() or ""
     return cfg
 
-def save_config(data):
-    try:
-        if isinstance(data, dict) and "civitai_api_key" in data:
-            from ..utils import save_shared_civitai_api_key
-            save_shared_civitai_api_key(data.get("civitai_api_key") or "")
-    except Exception:
-        pass
-    _save_json_file(CONFIG_FILE, data, "config")
+def save_config(data, *, new_key=None):
+    # 普通设置保存只写公开选项。不得把运行时回退值复制进两个文件。
+    public = dict(data)
+    public.pop("civitai_api_key", None)
+    if new_key is not None:
+        from ..utils import save_shared_civitai_api_key
+        save_shared_civitai_api_key(new_key)
+    _save_json_file(CONFIG_FILE, public, "config")
 
 # --- 预加载设置：界面「预加载」分区可改，存 config.json，动态读取即时生效 ---
 def get_prewarm_count():
@@ -490,7 +474,7 @@ def _civitai_history_limit():
     except Exception:
         return 100
 
-@prompt_server.routes.get("/super_civitai_gallery/get_history")
+@prompt_server.routes.get("/malora_civitai/get_history")
 async def get_civitai_history(request):
     """某个画廊节点的「历史」：只返回该节点自己运行时加载过的图，按时间倒序，最多 100 条。"""
     try:
@@ -789,7 +773,7 @@ async def _civitai_search_images(query, limit, browsing_level, adult_only, curso
     return {"items": items, "metadata": {"nextCursor": next_cursor}}
 
 
-@prompt_server.routes.get("/super_civitai_gallery/images")
+@prompt_server.routes.get("/malora_civitai/images")
 async def get_civitai_images(request):
     # 三档见上方 _CIV_NSFW_MODES；老值由 _CIV_NSFW_ALIASES 归一
     raw_nsfw = (request.query.get('nsfw') or 'safe').strip()
@@ -1064,7 +1048,7 @@ async def get_civitai_images(request):
         _trim_list_cache()
         return web.json_response(result_data, headers={"X-Lyw-List-Cache": "miss"})
 
-@prompt_server.routes.get("/super_civitai_gallery/image_proxy")
+@prompt_server.routes.get("/malora_civitai/image_proxy")
 async def civitai_image_proxy(request):
     """图片代理 + 200px WebP 磁盘缓存（24h / 500MB）。
     浏览器直连 image.civitai.com 无缓存头；这里转发一次并落盘，
@@ -1145,7 +1129,7 @@ async def civitai_image_proxy(request):
     })
 
 
-@prompt_server.routes.post("/super_civitai_gallery/set_ui_state")
+@prompt_server.routes.post("/malora_civitai/set_ui_state")
 async def set_civitai_ui_state(request):
     try:
         data = await request.json()
@@ -1162,7 +1146,7 @@ async def set_civitai_ui_state(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_ui_state")
+@prompt_server.routes.get("/malora_civitai/get_ui_state")
 async def get_civitai_ui_state(request):
     try:
         node_id = request.query.get('node_id')
@@ -1175,7 +1159,7 @@ async def get_civitai_ui_state(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_favorites_version")
+@prompt_server.routes.get("/malora_civitai/get_favorites_version")
 async def get_favorites_version(request):
     """收藏版本号：前端每次加载收藏列表前先查它，只有版本没变才用本地缓存。"""
     try:
@@ -1183,12 +1167,12 @@ async def get_favorites_version(request):
     except Exception as e:
         return web.json_response({"version": "", "error": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_all_favorites_data")
+@prompt_server.routes.get("/malora_civitai/get_all_favorites_data")
 async def get_all_favorites_data(request):
     favorites = load_favorites()
     return web.json_response(favorites)
 
-@prompt_server.routes.post("/super_civitai_gallery/toggle_favorite")
+@prompt_server.routes.post("/malora_civitai/toggle_favorite")
 async def toggle_favorite(request):
     try:
         data = await request.json()
@@ -1230,7 +1214,7 @@ async def toggle_favorite(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.post("/super_civitai_gallery/add_or_update_favorite")
+@prompt_server.routes.post("/malora_civitai/add_or_update_favorite")
 async def add_or_update_favorite(request):
     try:
         data = await request.json()
@@ -1261,7 +1245,7 @@ async def add_or_update_favorite(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_favorites_images")
+@prompt_server.routes.get("/malora_civitai/get_favorites_images")
 async def get_favorites_images(request):
     try:
         page = int(request.query.get('page', '1'))
@@ -1347,7 +1331,7 @@ async def get_favorites_images(request):
         print(f"CivitaiGallery: get_favorites_images error: {e}")
         return web.json_response({"error": str(e)}, status=500)
 
-@prompt_server.routes.post("/super_civitai_gallery/download_model")
+@prompt_server.routes.post("/malora_civitai/download_model")
 async def download_model(request):
     try:
         config = load_config()
@@ -1553,7 +1537,7 @@ async def _fetch_tk_generation_resources(image_id):
         return None
 
 
-@prompt_server.routes.post("/super_civitai_gallery/get_resource_info")
+@prompt_server.routes.post("/malora_civitai/get_resource_info")
 async def get_resource_info(request):
     try:
         data = await request.json()
@@ -1713,9 +1697,8 @@ async def get_resource_info(request):
                 url = (f"https://{base_domain}/api/v1/models?query={urllib.parse.quote(q)}"
                        f"&types={urllib.parse.quote(civ_types)}&limit=10&nsfw=true") if civ_types else (
                        f"https://{base_domain}/api/v1/models?query={urllib.parse.quote(q)}&limit=10&nsfw=true")
-                if api_key:
-                    url += f"&token={urllib.parse.quote(api_key)}"
-                async with session.get(url, proxy=proxy, timeout=aiohttp.ClientTimeout(total=20)) as response:
+                auth_headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+                async with session.get(url, headers=auth_headers, proxy=proxy, timeout=aiohttp.ClientTimeout(total=20)) as response:
                     if response.status == 200:
                         data = await response.json(content_type=None)
                         items = data.get("items") if isinstance(data, dict) else data
@@ -1811,16 +1794,15 @@ async def get_resource_info(request):
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
 
-@prompt_server.routes.post("/super_civitai_gallery/save_api_key")
+@prompt_server.routes.post("/malora_civitai/save_api_key")
 async def save_api_key(request):
     try:
         data = await request.json()
-        api_key = data.get("api_key")
+        api_key = str(data.get("api_key") or "").strip()
         if not api_key:
             return web.json_response({"status": "error", "message": "No API key provided"}, status=400)
         config = load_config()
-        config["civitai_api_key"] = api_key
-        save_config(config)
+        save_config(config, new_key=api_key)
         return web.json_response({"status": "success"})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
@@ -2135,7 +2117,7 @@ async def upload_local_favorites():
     return {"uploaded": uploaded, "skipped": skipped, "failed": failed, "error": None, "collection": cname}
 
 
-@prompt_server.routes.post("/super_civitai_gallery/upload_local_favorites")
+@prompt_server.routes.post("/malora_civitai/upload_local_favorites")
 async def upload_local_favorites_api(request):
     """手动上传：把本地收藏里还没进 C 站收藏夹的图片补上去。"""
     if _civ_auth() is None:
@@ -2189,7 +2171,7 @@ async def civ_sync_favorite(item, item_id, add):
     return "写入 C 站收藏失败"
 
 
-@prompt_server.routes.get("/super_civitai_gallery/get_sync_settings")
+@prompt_server.routes.get("/malora_civitai/get_sync_settings")
 async def get_sync_settings(request):
     config = load_config()
     out = {
@@ -2216,15 +2198,18 @@ async def get_sync_settings(request):
     return web.json_response(out)
 
 
-@prompt_server.routes.post("/super_civitai_gallery/save_sync_settings")
+@prompt_server.routes.post("/malora_civitai/save_sync_settings")
 async def save_sync_settings(request):
     try:
         data = await request.json()
-        sync_enabled = bool(data.get("sync_enabled"))
+        clear_key = data.get("clear_api_key") is True
+        sync_enabled = False if clear_key else bool(data.get("sync_enabled"))
         # 前端只在 Key 变化时带上 api_key；留空表示沿用已保存的
         api_key = str(data.get("api_key") or "").strip()
         config = load_config()
-        if api_key:
+        if clear_key:
+            config["civitai_api_key"] = ""
+        elif api_key:
             config["civitai_api_key"] = api_key
         if "collection_id" in data:
             try:
@@ -2235,13 +2220,13 @@ async def save_sync_settings(request):
             return web.json_response({"status": "error", "message": "需要先保存 Civitai API Key",
                                       "reason": "API_KEY_MISSING"}, status=400)
         config["civitai_sync_favorites"] = sync_enabled
-        save_config(config)
+        save_config(config, new_key="" if clear_key else (api_key or None))
         return web.json_response({"status": "success", "has_api_key": bool(config.get("civitai_api_key"))})
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
 
-@prompt_server.routes.get("/super_civitai_gallery/preload_settings")
+@prompt_server.routes.get("/malora_civitai/preload_settings")
 async def get_preload_settings(request):
     """读取 C 站预加载设置（后台预热张数 / 图片并发数）。"""
     try:
@@ -2255,7 +2240,7 @@ async def get_preload_settings(request):
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
 
-@prompt_server.routes.post("/super_civitai_gallery/preload_settings")
+@prompt_server.routes.post("/malora_civitai/preload_settings")
 async def save_preload_settings(request):
     """保存 C 站预加载设置；保存后并发数在下次取图时重建会话生效，预热张数下次列表返回生效。"""
     try:
@@ -2281,7 +2266,7 @@ async def save_preload_settings(request):
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
 
-@prompt_server.routes.post("/super_civitai_gallery/sync_civitai_favorites")
+@prompt_server.routes.post("/malora_civitai/sync_civitai_favorites")
 async def sync_civitai_favorites(request):
     """手动同步：强制回源拉一次 C 站收藏夹。"""
     if _civ_auth() is None:
@@ -2290,7 +2275,7 @@ async def sync_civitai_favorites(request):
     return web.json_response(await pull_civitai_favorites_locked(force=True))
 
 
-@prompt_server.routes.post("/super_civitai_gallery/update_favorite_tags")
+@prompt_server.routes.post("/malora_civitai/update_favorite_tags")
 async def update_favorite_tags(request):
     try:
         data = await request.json()
@@ -2309,7 +2294,7 @@ async def update_favorite_tags(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_all_favorite_tags")
+@prompt_server.routes.get("/malora_civitai/get_all_favorite_tags")
 async def get_all_favorite_tags(request):
     try:
         favorites = load_favorites()
@@ -2325,7 +2310,7 @@ async def get_all_favorite_tags(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/download_progress")
+@prompt_server.routes.get("/malora_civitai/download_progress")
 async def get_download_progress(request):
     task_id = request.query.get('task_id')
     if not task_id or task_id not in download_tasks:
@@ -2342,7 +2327,7 @@ async def get_download_progress(request):
         
     return web.json_response(task)
 
-@prompt_server.routes.post("/super_civitai_gallery/cancel_download")
+@prompt_server.routes.post("/malora_civitai/cancel_download")
 async def cancel_download(request):
     try:
         data = await request.json()
@@ -2356,7 +2341,7 @@ async def cancel_download(request):
     except Exception as e:
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
-@prompt_server.routes.post("/super_civitai_gallery/check_video_workflow")
+@prompt_server.routes.post("/malora_civitai/check_video_workflow")
 async def check_video_workflow(request):
     data = await request.json()
     video_url = data.get("url")
@@ -2378,7 +2363,7 @@ async def check_video_workflow(request):
     except Exception as e:
         return web.json_response({"has_workflow": False, "error": str(e)}, status=500)
 
-@prompt_server.routes.get("/super_civitai_gallery/get_video_for_workflow")
+@prompt_server.routes.get("/malora_civitai/get_video_for_workflow")
 async def get_video_for_workflow(request):
     video_url = request.query.get('url')
     if not video_url:

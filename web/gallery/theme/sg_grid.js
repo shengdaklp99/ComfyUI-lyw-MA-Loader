@@ -1,3 +1,4 @@
+import { maSpace } from "./sg_state.js";
 /**
  * lyw Super Gallery — 统一网格
  *
@@ -109,7 +110,7 @@ const CSS = `
   overflow-x:hidden !important;
 }
 /* 父级成了滚动视口后，工具条要吸顶，否则一滚就跟着跑掉 */
-.sg-abs-host > .danbooru-controls,
+.sg-abs-host > .lywma-danbooru-controls,
 .sg-abs-host > .sg-panel{
   position:sticky !important;
   top:0 !important;
@@ -287,9 +288,9 @@ function scheduleCanvasViewportCull() {
 }
 (function installCanvasViewportCull() {
   if (typeof window === "undefined" || typeof document === "undefined") return;
-  if (window.__sgCanvasViewportCullInstalled) return;
-  window.__sgCanvasViewportCullInstalled = 1;
-  if (window.__LYW_SG_CANVAS_VIEWPORT_CULL === false) return;
+  if (maSpace.__sgCanvasViewportCullInstalled) return;
+  maSpace.__sgCanvasViewportCullInstalled = 1;
+  if (maSpace.__LYW_SG_CANVAS_VIEWPORT_CULL === false) return;
   const INTERACTIVE_SEL = "input,textarea,select,button,[contenteditable='true'],.dom-widget,.litecontextmenu,.comfy-modal,.p-dialog,.sg-panel,.sg-toast,.litegraph.litecontextmenu";
   const isCanvasBackground = (target) => target instanceof Element && !target.closest(INTERACTIVE_SEL);
   let down = null;

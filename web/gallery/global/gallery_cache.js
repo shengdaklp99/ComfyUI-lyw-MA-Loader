@@ -1,3 +1,4 @@
+import { maSpace, maFetch, maStore } from "../theme/sg_state.js";
 /**
  * Gallery Cache — 浏览器侧 IndexedDB 缓存（C站 / D站画廊共用）
  *
@@ -12,12 +13,12 @@
  *
  * 参考 ComfyUI-lyw-MA-Loader 的 IndexedDB 模板（web/load_image_gallery.js:1714+）。
  * 本模块不拦截 fetch —— fetch 拦截仍在 gallery_view_keeper.js，那边通过
- * window.GalleryCache 调用这里的 getResponse/putResponse。
+ * maSpace.GalleryCache 调用这里的 getResponse/putResponse。
  */
 (function () {
   "use strict";
 
-  var DB_NAME = "lyw_gallery_cache";
+  var DB_NAME = "lyw_ma_gallery_cache";
   var DB_VERSION = 2;
   var RESP_STORE = "responses";
   var VIEW_STORE = "views";
@@ -29,7 +30,7 @@
   var FAV_TTL = 24 * 60 * 60 * 1000;
 
   /* 缓存张数（统一设置、各站独立计数）：
-     跟 sg_feed 共用 localStorage 键 danbooru_gallery_cache_limits，由设置面板写入。
+     跟 sg_feed 共用 maStore 键 danbooru_gallery_cache_limits，由设置面板写入。
         responses store：workflow = 工作流模式列表页，normal = 普通卡片（含作者）
         favResponses store：favorites = 收藏夹列表页
      每类按页面里的卡片张数累计，超过本站该类上限时淘汰本站最旧的页。 */
@@ -39,7 +40,7 @@
   function getCacheLimits() {
     var src = cacheLimitsOverride;
     if (!src) {
-      try { src = JSON.parse(localStorage.getItem(CACHE_LIMITS_KEY) || "null"); } catch (e) { src = null; }
+      try { src = JSON.parse(maStore.getItem(CACHE_LIMITS_KEY) || "null"); } catch (e) { src = null; }
     }
     var out = {};
     for (var k in DEFAULT_CACHE_LIMITS) {
@@ -63,8 +64,8 @@
     var m = /[?&]source=([a-z]+)/i.exec(u);
     if (m && /^(danbooru|gelbooru|pixiv|civitai)$/i.test(m[1])) return m[1].toLowerCase();
     if (u.indexOf("/pixiv/") !== -1) return "pixiv";
-    if (u.indexOf("/super_civitai_gallery/") !== -1 || u.indexOf("/civitai_gallery/") !== -1) return "civitai";
-    if (u.indexOf("/danbooru_gallery/") !== -1) return "danbooru";
+    if (u.indexOf("/malora_civitai/") !== -1 || u.indexOf("/civitai_gallery/") !== -1) return "civitai";
+    if (u.indexOf("/malora_gallery/") !== -1) return "danbooru";
     return "other";
   }
   function inferCat(url, isFav) {
@@ -390,7 +391,7 @@
   /* ---------------------------------------------------------------- */
   /* <img> 的直接请求无法用 fetch 拦截，所以图片改走 fetch -> Cache API
      -> blob URL。同一 URL 24h 内只下载一次，刷新/切工作流零网络请求。 */
-  var IMG_CACHE_NAME = "lyw_gallery_images_v1";
+  var IMG_CACHE_NAME = "lyw_ma_gallery_images_v1";
   var imgCachePromise = null;
   var blobUrls = new Map();   // 原始 url -> blob:xxx（同一会话复用，避免重复 createObjectURL）
 
@@ -418,18 +419,18 @@
       }
       if (!cache) {
         // 无 Cache API：退化成直接 fetch（至少 blob 化不影响功能）
-        return fetch(url, { mode: "cors" }).then(function (r) {
+        return maFetch(url, { mode: "cors" }).then(function (r) {
           return r.ok ? toBlobUrl(r) : null;
         }).catch(function () { return null; });
       }
       return cache.match(url).then(function (hit) {
         if (hit) {
-          if (window.__galleryCacheStats) window.__galleryCacheStats.imageHits++;
+          if (maSpace.__galleryCacheStats) maSpace.__galleryCacheStats.imageHits++;
           return toBlobUrl(hit);
         }
-        return fetch(url, { mode: "cors" }).then(function (resp) {
+        return maFetch(url, { mode: "cors" }).then(function (resp) {
           if (!resp || !resp.ok) return null;
-          if (window.__galleryCacheStats) window.__galleryCacheStats.imageMisses++;
+          if (maSpace.__galleryCacheStats) maSpace.__galleryCacheStats.imageMisses++;
           // 写缓存（克隆，因为 body 只能读一次）
           cache.put(url, resp.clone()).catch(function () {});
           return toBlobUrl(resp);
@@ -445,7 +446,7 @@
     return openImgCache().then(function (cache) {
       if (!cache) return null;
       return cache.match(url).then(function (hit) {
-        if (hit && window.__galleryCacheStats) window.__galleryCacheStats.imageHits++;
+        if (hit && maSpace.__galleryCacheStats) maSpace.__galleryCacheStats.imageHits++;
         return hit || null;
       });
     }).catch(function () { return null; });
@@ -490,13 +491,13 @@
     var next = normalizeImageCfg(Object.assign({}, getImageCacheConfig(), v || {}));
     MEM_BLOB_MAX = next.memBlobMax;
     IMG_TTL = next.ttlHours * 60 * 60 * 1000;
-    try { localStorage.setItem(IMG_CFG_KEY, JSON.stringify(next)); } catch (e) { /* 忽略 */ }
+    try { maStore.setItem(IMG_CFG_KEY, JSON.stringify(next)); } catch (e) { /* 忽略 */ }
     trimMemBlobs();
     return getImageCacheConfig();
   }
   (function () {
     var saved = null;
-    try { saved = JSON.parse(localStorage.getItem(IMG_CFG_KEY) || "null"); } catch (e) { saved = null; }
+    try { saved = JSON.parse(maStore.getItem(IMG_CFG_KEY) || "null"); } catch (e) { saved = null; }
     var init = normalizeImageCfg(saved);
     MEM_BLOB_MAX = init.memBlobMax;
     IMG_TTL = init.ttlHours * 60 * 60 * 1000;
@@ -514,7 +515,7 @@
   function matchImageBlob(url) {
     if (!url) return null;
     var v = memBlobUrls.get(url);
-    if (v && window.__galleryCacheStats) window.__galleryCacheStats.imageHits++;
+    if (v && maSpace.__galleryCacheStats) maSpace.__galleryCacheStats.imageHits++;
     return v || null;
   }
 
@@ -534,8 +535,8 @@
     return openImgCache().then(function (cache) {
       if (!cache) return false;
       return cache.put(url, resp.clone()).then(function () {
-        if (window.__galleryCacheStats) window.__galleryCacheStats.imageStored =
-          (window.__galleryCacheStats.imageStored || 0) + 1;
+        if (maSpace.__galleryCacheStats) maSpace.__galleryCacheStats.imageStored =
+          (maSpace.__galleryCacheStats.imageStored || 0) + 1;
         return true;
       });
     }).catch(function () { return false; });
@@ -559,7 +560,7 @@
     }).catch(function () { return 0; });
   }
 
-  window.GalleryCache = {
+  maSpace.GalleryCache = {
     getResponse: getResponse,
     putResponse: putResponse,
     getFavResponse: getFavResponse,
@@ -583,11 +584,11 @@
     setImageCacheConfig: setImageCacheConfig,
   };
 
-  if (typeof window.__galleryCacheStats === "undefined") {
-    window.__galleryCacheStats = { served: 0, stored: 0, viewsRestored: 0, imageHits: 0, imageMisses: 0 };
+  if (typeof maSpace.__galleryCacheStats === "undefined") {
+    maSpace.__galleryCacheStats = { served: 0, stored: 0, viewsRestored: 0, imageHits: 0, imageMisses: 0 };
   } else {
-    if (typeof window.__galleryCacheStats.imageHits !== "number") window.__galleryCacheStats.imageHits = 0;
-    if (typeof window.__galleryCacheStats.imageMisses !== "number") window.__galleryCacheStats.imageMisses = 0;
+    if (typeof maSpace.__galleryCacheStats.imageHits !== "number") maSpace.__galleryCacheStats.imageHits = 0;
+    if (typeof maSpace.__galleryCacheStats.imageMisses !== "number") maSpace.__galleryCacheStats.imageMisses = 0;
   }
 
   // 空闲时清理过期图片

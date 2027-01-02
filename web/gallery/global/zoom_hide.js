@@ -1,3 +1,4 @@
+import { maSpace } from "../theme/sg_state.js";
 /* ============================================================================
  * 画布低缩放时不再渲染画廊的 DOM 面板（C 站 / D 站共用）
  *
@@ -12,8 +13,8 @@
  * 缩放只在 250ms 的轮询里看一眼，跨阈值时才 toggle 一次 class，不参与每帧逻辑。
  *
  * 开关（浏览器控制台，刷新生效）：
- *   window.__LYW_SG_ZOOM_HIDE = false        关闭本功能
- *   window.__LYW_SG_ZOOM_HIDE_LIMIT = 0.22   阈值（严格小于才收起面板）
+ *   maSpace.__LYW_SG_ZOOM_HIDE = false        关闭本功能
+ *   maSpace.__LYW_SG_ZOOM_HIDE_LIMIT = 0.22   阈值（严格小于才收起面板）
  * ========================================================================== */
 "use strict";
 
@@ -31,7 +32,7 @@ const CSS =
     "html." + HTML_CLASS + " .dom-widget:has(> ." + PANEL_CLASS + ") { display: none !important; pointer-events: none !important; }\n";
 
 function limit() {
-    const v = Number(window.__LYW_SG_ZOOM_HIDE_LIMIT);
+    const v = Number(maSpace.__LYW_SG_ZOOM_HIDE_LIMIT);
     return Number.isFinite(v) && v > 0 && v < 1 ? v : DEFAULT_LIMIT;
 }
 
@@ -55,7 +56,7 @@ function ensureStyle() {
 let state = null;
 
 function apply() {
-    const want = window.__LYW_SG_ZOOM_HIDE !== false && currentScale() < limit();
+    const want = maSpace.__LYW_SG_ZOOM_HIDE !== false && currentScale() < limit();
     if (want === state) return; // 只在跨阈值时动一次 DOM
     /* 用户正在面板里输入（搜索框）时别把面板抽走，否则直接失焦。
        保持原状态，等失焦后的下一次轮询再收。 */
@@ -79,8 +80,8 @@ function boot() {
 }
 
 export function installZoomHide() {
-    if (typeof document === "undefined" || window[FLAG]) return;
-    window[FLAG] = true;
+    if (typeof document === "undefined" || maSpace[FLAG]) return;
+    maSpace[FLAG] = true;
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", boot, { once: true });
     } else {

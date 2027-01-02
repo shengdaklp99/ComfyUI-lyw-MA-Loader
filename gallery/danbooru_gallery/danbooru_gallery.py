@@ -247,10 +247,6 @@ def load_settings():
             "weibo_watermark", "censored", "mosaic_censoring", "artist_name", "twitter_username"
         ],
         "filter_enabled": True,
-        "danbooru_username": "",
-        "danbooru_api_key": "",
-        "gelbooru_user_id": "",
-        "gelbooru_api_key": "",
         "gelbooru_display_all_site_content": False,
         "favorites": [],
         "debug_mode": False,
@@ -269,6 +265,8 @@ def load_settings():
         if os.path.exists(SETTINGS_FILE):
             with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
+                for field in _AUTH_KEYS:
+                    data.pop(field, None)
                 for key, value in default_settings.items():
                     if key not in data:
                         data[key] = value
@@ -319,36 +317,59 @@ def load_autocomplete_config():
 def save_settings(settings):
     """保存所有设置到本地文件"""
     try:
-        with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
+        if not os.path.exists(_AUTH_PATH):
+            existing = _load_gallery_accounts()
+            if any(existing.values()):
+                _save_gallery_accounts(existing)
+        _write_private(SETTINGS_FILE, {k: v for k,v in settings.items() if k not in _AUTH_KEYS})
         return True
     except Exception as e:
         logger.error(f"保存设置失败: {e}")
         return False
 
+# 只迁移本插件早期配置，不扫描其他插件。私有文件存在后，空值也优先。
+from ...utils import USER_DIR as _MA_USER_DIR, _write_json_atomic as _write_private
+_AUTH_PATH = os.path.join(_MA_USER_DIR, "gallery_auth.json")
+_AUTH_KEYS = ("danbooru_username", "danbooru_api_key", "gelbooru_user_id", "gelbooru_api_key")
+
+
+def _load_gallery_accounts():
+    path = _AUTH_PATH if os.path.exists(_AUTH_PATH) else SETTINGS_FILE
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8-sig") as stream:
+        data = json.load(stream)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid account settings")
+    return {key: str(data.get(key) or "") for key in _AUTH_KEYS}
+
+
+def _save_gallery_accounts(settings):
+    _write_private(_AUTH_PATH, {key: str(settings.get(key) or "") for key in _AUTH_KEYS})
+    return True
+
+
 def load_user_auth():
-    """从统一设置文件加载用户认证信息"""
-    settings = load_settings()
+    settings = _load_gallery_accounts()
     return settings.get("danbooru_username", ""), settings.get("danbooru_api_key", "")
 
+
 def save_user_auth(username, api_key):
-    """保存用户认证信息到统一设置文件"""
-    settings = load_settings()
-    settings["danbooru_username"] = username
-    settings["danbooru_api_key"] = api_key
-    return save_settings(settings)
+    settings = _load_gallery_accounts()
+    settings.update(danbooru_username=username, danbooru_api_key=api_key)
+    return _save_gallery_accounts(settings)
+
 
 def load_gelbooru_auth():
-    """从统一设置文件加载Gelbooru API认证信息"""
-    settings = load_settings()
+    settings = _load_gallery_accounts()
     return settings.get("gelbooru_user_id", ""), settings.get("gelbooru_api_key", "")
 
+
 def save_gelbooru_auth(user_id, api_key):
-    """保存Gelbooru API认证信息到统一设置文件"""
-    settings = load_settings()
-    settings["gelbooru_user_id"] = user_id
-    settings["gelbooru_api_key"] = api_key
-    return save_settings(settings)
+    settings = _load_gallery_accounts()
+    settings.update(gelbooru_user_id=user_id, gelbooru_api_key=api_key)
+    return _save_gallery_accounts(settings)
+
 
 def get_site_credentials(adapter):
     """返回站点适配器需要的认证参数。Danbooru 使用 HTTP Basic Auth，Gelbooru 使用 query 参数。"""
@@ -809,7 +830,7 @@ def verify_danbooru_auth(username, api_key):
     if not username or not api_key:
         return False, False
     try:
-        test_url = f"{BASE_URL}/profile.json?login={username}&api_key={api_key}"
+        test_url = f"{BASE_URL}/profile.json"
         response = _danbooru_request("GET", test_url, auth=HTTPBasicAuth(username, api_key), timeout=15)
         is_valid = response.status_code == 200
         return is_valid, False
@@ -820,7 +841,7 @@ def verify_danbooru_auth(username, api_key):
 def get_user_favorites(username, api_key):
     """获取用户的收藏列表"""
     try:
-        favorites_url = f"{BASE_URL}/favorites.json?login={username}&api_key={api_key}"
+        favorites_url = f"{BASE_URL}/favorites.json"
         response = _danbooru_request("GET", favorites_url, auth=HTTPBasicAuth(username, api_key), timeout=15)
         if response.status_code == 200:
             return response.json()
@@ -935,7 +956,7 @@ def remove_gelbooru_favorite(post_id, user_id, api_key):
     response.raise_for_status()
     return True, "取消收藏成功"
 
-@PromptServer.instance.routes.post("/danbooru_gallery/favorites/add")
+@PromptServer.instance.routes.post("/malora_gallery/favorites/add")
 async def add_favorite(request):
     """添加收藏"""
     try:
@@ -984,7 +1005,7 @@ async def add_favorite(request):
             return web.json_response({"success": False, "error": "认证无效，请检查用户名和API Key"})
 
         try:
-            favorite_url = f"{BASE_URL}/favorites.json?login={username}&api_key={api_key}"
+            favorite_url = f"{BASE_URL}/favorites.json"
             response = await _run_http_request(
                 _danbooru_request,
                 "POST",
@@ -1049,7 +1070,7 @@ async def add_favorite(request):
         logger.error(f"添加收藏接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)}, status=500)
 
-@PromptServer.instance.routes.post("/danbooru_gallery/favorites/remove")
+@PromptServer.instance.routes.post("/malora_gallery/favorites/remove")
 async def remove_favorite(request):
     """移除收藏"""
     try:
@@ -1099,7 +1120,7 @@ async def remove_favorite(request):
         
         try:
             # 直接使用帖子ID删除收藏
-            delete_url = f"{BASE_URL}/favorites/{post_id}.json?login={username}&api_key={api_key}"
+            delete_url = f"{BASE_URL}/favorites/{post_id}.json"
             delete_response = await _run_http_request(
                 _danbooru_request,
                 "DELETE",
@@ -1164,7 +1185,7 @@ async def remove_favorite(request):
         logger.error(f"移除收藏接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)}, status=500)
 
-@PromptServer.instance.routes.get("/danbooru_gallery/user_auth")
+@PromptServer.instance.routes.get("/malora_gallery/user_auth")
 async def get_user_auth_route(request):
     """获取用户认证信息"""
     try:
@@ -1174,17 +1195,16 @@ async def get_user_auth_route(request):
         return web.json_response({
             "success": True,
             "username": username,
-            "api_key": api_key,
+            "api_key": "",
             "has_auth": has_auth,
             "gelbooru_user_id": gelbooru_user_id,
-            "gelbooru_api_key": gelbooru_api_key,
+            "gelbooru_api_key": "",
             "gelbooru_has_auth": bool(gelbooru_user_id and gelbooru_api_key)
         })
     except Exception as e:
-        logger.error(f"获取用户认证接口错误: {e}")
-        return web.json_response({"success": False, "error": str(e)}, status=500)
+        return web.json_response({"success": False, "error": "无法读取画廊账户"}, status=500)
 
-@PromptServer.instance.routes.get("/danbooru_gallery/favorites")
+@PromptServer.instance.routes.get("/malora_gallery/favorites")
 async def get_favorites_route(request):
     """获取收藏列表"""
     try:
@@ -1272,24 +1292,38 @@ async def get_favorites_route(request):
         logger.error(f"获取收藏列表接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)}, status=500)
 
-@PromptServer.instance.routes.post("/danbooru_gallery/user_auth")
+def _update_booru_accounts(settings, fields):
+    # 同账号留空沿用；换账号不沿用旧值；显式清空用户名时一并清除。
+    for user, key, setting_user, setting_key in (
+        ("username", "api_key", "danbooru_username", "danbooru_api_key"),
+        ("gelbooru_user_id", "gelbooru_api_key", "gelbooru_user_id", "gelbooru_api_key"),
+    ):
+        erase = fields.get("clear_" + key) is True
+        if user not in fields and key not in fields and not erase:
+            continue
+        previous = str(settings.get(setting_user) or "").strip()
+        current = str(fields.get(user, previous) or "").strip()
+        entered = str(fields.get(key) or "").strip()
+        if erase or not current or current != previous or entered:
+            settings[setting_key] = entered if current and not erase else ""
+        settings[setting_user] = current
+
+
+@PromptServer.instance.routes.post("/malora_gallery/user_auth")
 async def save_user_auth_route(request):
     """保存用户认证信息"""
     try:
         data = await request.json()
-        username = data.get("username", "")
-        api_key = data.get("api_key", "")
-        gelbooru_user_id = data.get("gelbooru_user_id", "")
-        gelbooru_api_key = data.get("gelbooru_api_key", "")
-        if save_user_auth(username, api_key) and save_gelbooru_auth(gelbooru_user_id, gelbooru_api_key):
-            return web.json_response({"success": True})
+        settings = _load_gallery_accounts()
+        _update_booru_accounts(settings, data)
+        if _save_gallery_accounts(settings):
+            return await get_user_auth_route(request)
         else:
             return web.json_response({"success": False, "error": "无法保存用户认证信息"}, status=500)
     except Exception as e:
-        logger.error(f"保存用户认证接口错误: {e}")
-        return web.json_response({"success": False, "error": str(e)}, status=500)
+        return web.json_response({"success": False, "error": "无法保存画廊账户"}, status=500)
 
-@PromptServer.instance.routes.get("/danbooru_gallery/check_network")
+@PromptServer.instance.routes.get("/malora_gallery/check_network")
 async def check_network(request):
     """检测网络连接状态"""
     try:
@@ -1314,7 +1348,7 @@ async def check_network(request):
         payload.update(build_gallery_error_payload("danbooru", "network check", exc=e))
         return web.json_response(payload, status=500)
 
-@PromptServer.instance.routes.post("/danbooru_gallery/verify_auth")
+@PromptServer.instance.routes.post("/malora_gallery/verify_auth")
 async def verify_auth(request):
     """验证用户认证"""
     try:
@@ -1821,7 +1855,7 @@ def _prewarm_thumbs(urls, width=None, host=None):
         logger.debug(f"[Prewarm] 调度失败: {e}")
 
 
-@PromptServer.instance.routes.get("/danbooru_gallery/image_proxy")
+@PromptServer.instance.routes.get("/malora_gallery/image_proxy")
 async def image_proxy(request):
     # 浏览器直连 cdn.donmai.us 会被 Cloudflare 按 cross-site <img> 请求挑战并返回 403，
     # 而 Danbooru 客户端使用描述性 UA 能过 CF。转发一次即可让前端拿到缩略图。
@@ -1924,7 +1958,7 @@ async def image_proxy(request):
     )
 
 # --- 保留文件中剩余的其他部分 ---
-@PromptServer.instance.routes.get("/danbooru_gallery/history")
+@PromptServer.instance.routes.get("/malora_gallery/history")
 async def get_danbooru_history(request):
     """某个画廊节点的「历史」：只返回该节点自己运行时加载过的图，按时间倒序，最多 100 条。"""
     try:
@@ -1946,7 +1980,7 @@ async def get_danbooru_history(request):
         return web.json_response({"items": [], "error": str(e)}, status=500)
 
 
-@PromptServer.instance.routes.get("/danbooru_gallery/posts")
+@PromptServer.instance.routes.get("/malora_gallery/posts")
 async def get_posts_for_front(request):
     query = request.query
     tags = query.get("search[tags]", "")
@@ -2008,7 +2042,7 @@ async def get_posts_for_front(request):
         "Expires": "0"
     })
 
-@PromptServer.instance.routes.get("/danbooru_gallery/autocomplete")
+@PromptServer.instance.routes.get("/malora_gallery/autocomplete")
 async def get_autocomplete(request):
     """三层查询机制：数据库 → API → 空结果"""
     try:
@@ -2122,12 +2156,12 @@ async def get_autocomplete(request):
         logger.error(f"[Autocomplete] 处理请求时发生错误: {e}")
         return web.json_response([])
 
-@PromptServer.instance.routes.get("/danbooru_gallery/blacklist")
+@PromptServer.instance.routes.get("/malora_gallery/blacklist")
 async def get_blacklist(request):
     blacklist = load_blacklist()
     return web.json_response({"blacklist": blacklist})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/blacklist")
+@PromptServer.instance.routes.post("/malora_gallery/blacklist")
 async def save_blacklist_route(request):
     try:
         data = await request.json()
@@ -2138,12 +2172,12 @@ async def save_blacklist_route(request):
         logger.error(f"保存黑名单接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.get("/danbooru_gallery/language")
+@PromptServer.instance.routes.get("/malora_gallery/language")
 async def get_language(request):
     language = load_language()
     return web.json_response({"language": language})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/language")
+@PromptServer.instance.routes.post("/malora_gallery/language")
 async def save_language_route(request):
     try:
         data = await request.json()
@@ -2154,12 +2188,12 @@ async def save_language_route(request):
         logger.error(f"保存语言设置接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.get("/danbooru_gallery/filter_tags")
+@PromptServer.instance.routes.get("/malora_gallery/filter_tags")
 async def get_filter_tags(request):
     filter_tags, filter_enabled = load_filter_tags()
     return web.json_response({"filter_tags": filter_tags, "filter_enabled": filter_enabled})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/filter_tags")
+@PromptServer.instance.routes.post("/malora_gallery/filter_tags")
 async def save_filter_tags_route(request):
     try:
         data = await request.json()
@@ -2171,7 +2205,7 @@ async def save_filter_tags_route(request):
         logger.error(f"保存提示词过滤设置接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.get("/danbooru_gallery/ui_settings")
+@PromptServer.instance.routes.get("/malora_gallery/ui_settings")
 async def get_ui_settings(request):
     try:
         ui_settings = load_ui_settings()
@@ -2183,7 +2217,7 @@ async def get_ui_settings(request):
         logger.error(f"[UI_SETTINGS] 获取UI设置接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/ui_settings")
+@PromptServer.instance.routes.post("/malora_gallery/ui_settings")
 async def save_ui_settings_route(request):
     try:
         data = await request.json()
@@ -2217,7 +2251,7 @@ async def save_ui_settings_route(request):
         logger.error(f"保存UI设置接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/selection_queue_push")
+@PromptServer.instance.routes.post("/malora_gallery/selection_queue_push")
 async def selection_queue_push(request):
     """Deprecated compatibility endpoint; selection state now travels in the prompt."""
     try:
@@ -2228,7 +2262,7 @@ async def selection_queue_push(request):
         logger.error(f"[SelectionQueue] push error: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/selection_queue_pop")
+@PromptServer.instance.routes.post("/malora_gallery/selection_queue_pop")
 async def selection_queue_pop(request):
     """Deprecated compatibility endpoint; no server-side queue is retained."""
     try:
@@ -2240,27 +2274,27 @@ async def selection_queue_pop(request):
         return web.json_response({"success": False, "error": str(e)})
 
 # ================================
-# JS 日志转发：前端 logger_client 通过 POST /danbooru/logs/batch
+# JS 日志转发：前端 logger_client 通过 POST /malora_gallery/logs/batch
 # 将浏览器日志发到后端，用 Python logger 打印出来，这样用户在
 # ComfyUI 控制台（终端）也能看到画廊的日志。
 # 独立插件环境下可能与本节点之外也想要该端点的插件共存，用进程级集合
 # 保证同一路径只注册一次，避免 aiohttp 启动期重复路由报错。
 # ================================
 
-def _register_js_log_batch_route(log_path="/danbooru/logs/batch"):
+def _register_js_log_batch_route(log_path="/malora_gallery/logs/batch"):
     """在指定路径尚未注册时注册之（跨插件去重）。
 
     同时注册两个路径：
-      /danbooru_gallery/logs/batch —— 本插件自有前缀，稳定可用（首选）
-      /danbooru/logs/batch         —— 旧前端/参考插件的路径（兼容）
+      /malora_gallery/logs/batch —— 本插件自有前缀，稳定可用（首选）
+      /malora_gallery/logs/batch         —— 旧前端/参考插件的路径（兼容）
     """
     import server as _server_mod
     _LOG_PATH = log_path
-    reg = getattr(_server_mod, "_danbooru_registered_routes", None)
+    reg = getattr(_server_mod, "_malora_gallery_registered_routes", None)
     if reg is None:
         reg = set()
         try:
-            _server_mod._danbooru_registered_routes = reg
+            _server_mod._malora_gallery_registered_routes = reg
         except Exception:
             pass
     if _LOG_PATH in reg:
@@ -2310,8 +2344,8 @@ def _register_js_log_batch_route(log_path="/danbooru/logs/batch"):
 
 
 try:
-    _register_js_log_batch_route("/danbooru_gallery/logs/batch")
-    _register_js_log_batch_route("/danbooru/logs/batch")
+    _register_js_log_batch_route("/malora_gallery/logs/batch")
+    # 独立画廊保留原来的旧路径。
 except Exception as _e:
     logger.warning(f"[Danbooru-Gallery] JS 日志端点注册跳过: {_e}")
 
@@ -2319,7 +2353,7 @@ except Exception as _e:
 # Tag翻译API接口
 # ================================
 
-@PromptServer.instance.routes.get("/danbooru_gallery/translate_tag")
+@PromptServer.instance.routes.get("/malora_gallery/translate_tag")
 async def translate_tag_route(request):
     """翻译单个tag"""
     try:
@@ -2337,7 +2371,7 @@ async def translate_tag_route(request):
         logger.error(f"翻译tag接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.post("/danbooru_gallery/translate_tags_batch")
+@PromptServer.instance.routes.post("/malora_gallery/translate_tags_batch")
 async def translate_tags_batch_route(request):
     """批量翻译tags"""
     try:
@@ -2356,7 +2390,7 @@ async def translate_tags_batch_route(request):
         logger.error(f"批量翻译tags接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.get("/danbooru_gallery/search_chinese")
+@PromptServer.instance.routes.get("/malora_gallery/search_chinese")
 async def search_chinese_route(request):
     """中文搜索匹配 - 优先使用FTS5数据库搜索"""
     try:
@@ -2418,7 +2452,7 @@ async def search_chinese_route(request):
         logger.error(f"中文搜索接口错误: {e}")
         return web.json_response({"success": False, "error": str(e)})
 
-@PromptServer.instance.routes.get("/danbooru_gallery/autocomplete_with_translation")
+@PromptServer.instance.routes.get("/malora_gallery/autocomplete_with_translation")
 async def get_autocomplete_with_translation(request):
     """带翻译的自动补全API - 三层查询机制：数据库 → API → 空结果"""
     try:

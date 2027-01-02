@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """P站（Pixiv AI 作品聚合）站源后端 —— 数据来源 aitag.win 公开接口。
 
-为 SuperGalleryNode（D站画廊）新增 "pixiv" 站源，前端以 /danbooru_gallery/pixiv/* 取数：
+为 SuperGalleryNode（D站画廊）新增 "pixiv" 站源，前端以 /malora_gallery/pixiv/* 取数：
 
-  GET  /danbooru_gallery/pixiv/works                  列表（最新 / 月榜 / 搜索 / 作者 / 时间范围）
-  GET  /danbooru_gallery/pixiv/work/{work_id}         详情（多图 + 提示词 / ComfyUI 工作流 ai_json）
-  GET  /danbooru_gallery/pixiv/get_all_favorites_data 本地收藏全量 {work_id: post}
-  GET  /danbooru_gallery/pixiv/get_favorites_version  收藏版本号（sg_feed 收藏缓存用）
-  GET  /danbooru_gallery/pixiv/get_favorites_images   收藏分页（支持 author / q 过滤）
-  POST /danbooru_gallery/pixiv/toggle_favorite        收藏 / 取消收藏
-  GET  /danbooru_gallery/pixiv/config                 站点配置（asset_base_url / 可用月份 / 可用排序）
+  GET  /malora_gallery/pixiv/works                  列表（最新 / 月榜 / 搜索 / 作者 / 时间范围）
+  GET  /malora_gallery/pixiv/work/{work_id}         详情（多图 + 提示词 / ComfyUI 工作流 ai_json）
+  GET  /malora_gallery/pixiv/get_all_favorites_data 本地收藏全量 {work_id: post}
+  GET  /malora_gallery/pixiv/get_favorites_version  收藏版本号（sg_feed 收藏缓存用）
+  GET  /malora_gallery/pixiv/get_favorites_images   收藏分页（支持 author / q 过滤）
+  POST /malora_gallery/pixiv/toggle_favorite        收藏 / 取消收藏
+  GET  /malora_gallery/pixiv/config                 站点配置（asset_base_url / 可用月份 / 可用排序）
 
 同时向 danbooru_gallery.py 暴露：
   is_media_host(host)            图片代理 / 节点出图的域名白名单
@@ -1687,7 +1687,7 @@ def fetch_work_detail(work_id):
 
 
 # ---------------------------------------------------------------------------
-# 本地收藏（py/danbooru_gallery/pixiv_favorites.json）
+# 本地收藏（py/malora_gallery/pixiv_favorites.json）
 # ---------------------------------------------------------------------------
 _fav_lock = threading.RLock()
 
@@ -2092,8 +2092,19 @@ def _pixiv_fetch_bookmark_works(ctx, uid):
 # ---------------------------------------------------------------------------
 # Pixiv 官方 OAuth 授权登录（PKCE + 默认浏览器 + pixiv:// 回调桥）
 # ---------------------------------------------------------------------------
-_PIXIV_OAUTH_CLIENT_ID = "MOBrBDS8blbauoSck0ZfDbtuzpyT"
-_PIXIV_OAUTH_CLIENT_SECRET = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"
+_PIXIV_OAUTH_CLIENT_ID = os.environ.get("LYW_PIXIV_OAUTH_CLIENT_ID", "").strip()
+_PIXIV_OAUTH_CLIENT_SECRET = os.environ.get("LYW_PIXIV_OAUTH_CLIENT_SECRET", "").strip()
+_OAUTH_APP_NOTICE = (
+    "Pixiv OAuth 登录和刷新需要应用配置。请设置 LYW_PIXIV_OAUTH_CLIENT_ID 与 "
+    "LYW_PIXIV_OAUTH_CLIENT_SECRET 后重启 ComfyUI。其他站点和现有可用的登录方式不受影响。"
+)
+
+
+def _require_pixiv_oauth_client():
+    if not (_PIXIV_OAUTH_CLIENT_ID and _PIXIV_OAUTH_CLIENT_SECRET):
+        raise PixivError(_OAUTH_APP_NOTICE, 400)
+
+
 _PIXIV_OAUTH_LOGIN_URL = "https://app-api.pixiv.net/web/v1/login"
 _PIXIV_OAUTH_REDIRECT_URI = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback"
 _PIXIV_OAUTH_TOKEN_URL = "https://oauth.secure.pixiv.net/auth/token"
@@ -2207,6 +2218,7 @@ def _pixiv_oauth_refresh(force=False):
         now = time.time()
         if not force and st["access_token"] and st["expires_at"] > now + 120:
             return st["access_token"], st["user_id"], st["user_name"]
+        _require_pixiv_oauth_client()
         resp = _pixiv_app_http(
             "POST", _PIXIV_OAUTH_TOKEN_URL,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -2281,7 +2293,7 @@ def _register_pixiv_protocol(callback_base):
         base = str(callback_base or "").strip().rstrip("/")
         if not re.match(r"^https?://[A-Za-z0-9_.\-]+(?::\d+)?(?:/[A-Za-z0-9_.\-/]*)?$", base):
             base = "http://127.0.0.1:8188"
-        callback_url = base + "/danbooru_gallery/pixiv/oauth/callback"
+        callback_url = base + "/malora_gallery/pixiv/oauth/callback"
         script = os.path.join(_THIS_DIR, "pixiv_oauth_bridge.py")
         exe = sys.executable
         pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
@@ -2325,6 +2337,7 @@ def _unregister_pixiv_protocol():
 
 
 def pixiv_oauth_start(base_url=None):
+    _require_pixiv_oauth_client()
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     with _oauth_state_lock:
@@ -2344,6 +2357,7 @@ def pixiv_oauth_start(base_url=None):
 
 
 def _pixiv_oauth_exchange_code(code, verifier):
+    _require_pixiv_oauth_client()
     resp = _pixiv_app_http(
         "POST", _PIXIV_OAUTH_TOKEN_URL,
         headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -2379,6 +2393,7 @@ def _pixiv_oauth_exchange_code(code, verifier):
 
 
 def pixiv_oauth_complete(raw):
+    _require_pixiv_oauth_client()
     code = _oauth_extract_code(raw)
     if not code:
         err = "未找到授权码，请重新登录 Pixiv 授权"
@@ -2565,7 +2580,10 @@ def _app_illust_to_post(illust):
 
 def _pixiv_oauth_app_available():
     try:
-        return bool(_oauth_read().get("refresh_token"))
+        st = _oauth_read()
+        ready = bool(_PIXIV_OAUTH_CLIENT_ID and _PIXIV_OAUTH_CLIENT_SECRET)
+        valid = bool(st.get("access_token")) and st.get("expires_at", 0) > time.time() + 120
+        return bool(st.get("refresh_token")) and (ready or valid)
     except Exception:
         return False
 
@@ -2601,6 +2619,8 @@ def pixiv_cloud_status():
         return out
     if last_err and (now - last_ts) < 300:
         out["error"] = last_err
+    elif not (_PIXIV_OAUTH_CLIENT_ID and _PIXIV_OAUTH_CLIENT_SECRET) and _oauth_read().get("refresh_token"):
+        out["error"] = _OAUTH_APP_NOTICE
     return out
 
 
@@ -2862,7 +2882,7 @@ def _prewarm_pixiv_thumbs(items):
         logger.debug(f"[Pixiv] 预热跳过: {exc}")
 
 
-@routes.get("/danbooru_gallery/pixiv/works")
+@routes.get("/malora_gallery/pixiv/works")
 async def get_pixiv_works(request):
     q = (request.query.get("q") or "").strip()
     sort = (request.query.get("sort") or "new").strip().lower()
@@ -2896,7 +2916,7 @@ async def get_pixiv_works(request):
     })
 
 
-@routes.get("/danbooru_gallery/pixiv/work/{work_id}")
+@routes.get("/malora_gallery/pixiv/work/{work_id}")
 async def get_pixiv_work(request):
     work_id = request.match_info.get("work_id", "")
     if not re.match(r"^(?:px_)?[0-9A-Za-z_]+$", work_id or ""):
@@ -2917,7 +2937,7 @@ async def get_pixiv_work(request):
     })
 
 
-@routes.get("/danbooru_gallery/pixiv/config")
+@routes.get("/malora_gallery/pixiv/config")
 async def get_pixiv_config(request):
     try:
         loop = asyncio.get_running_loop()
@@ -2927,7 +2947,7 @@ async def get_pixiv_config(request):
         return web.json_response({"success": False, "error": str(exc), "config": {"asset_base_url": DEFAULT_ASSET_BASE, "available_months": []}})
 
 
-@routes.get("/danbooru_gallery/pixiv/get_all_favorites_data")
+@routes.get("/malora_gallery/pixiv/get_all_favorites_data")
 async def get_pixiv_favorites_all(request):
     try:
         loop = asyncio.get_running_loop()
@@ -2938,7 +2958,7 @@ async def get_pixiv_favorites_all(request):
         return web.json_response({}, status=500)
 
 
-@routes.get("/danbooru_gallery/pixiv/get_favorites_version")
+@routes.get("/malora_gallery/pixiv/get_favorites_version")
 async def get_pixiv_favorites_version(request):
     try:
         loop = asyncio.get_running_loop()
@@ -2948,7 +2968,7 @@ async def get_pixiv_favorites_version(request):
         return web.json_response({"version": "", "error": str(exc)}, status=500)
 
 
-@routes.get("/danbooru_gallery/pixiv/get_favorites_images")
+@routes.get("/malora_gallery/pixiv/get_favorites_images")
 async def get_pixiv_favorites_images(request):
     try:
         page = max(1, int(request.query.get("page", "1")))
@@ -2972,7 +2992,7 @@ async def get_pixiv_favorites_images(request):
     return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
-@routes.get("/danbooru_gallery/pixiv/cloud_status")
+@routes.get("/malora_gallery/pixiv/cloud_status")
 async def get_pixiv_cloud_status(request):
     try:
         loop = asyncio.get_running_loop()
@@ -2982,7 +3002,7 @@ async def get_pixiv_cloud_status(request):
         return web.json_response({"configured": False, "loggedIn": False, "private": False, "pending": False, "error": str(exc)}, status=200)
 
 
-@routes.post("/danbooru_gallery/pixiv/oauth/start")
+@routes.post("/malora_gallery/pixiv/oauth/start")
 async def post_pixiv_oauth_start(request):
     base = ""
     try:
@@ -3000,12 +3020,14 @@ async def post_pixiv_oauth_start(request):
         loop = asyncio.get_running_loop()
         data = await loop.run_in_executor(None, lambda: pixiv_oauth_start(base))
         return web.json_response({"success": True, **data}, headers={"Cache-Control": "no-store"})
+    except PixivError as exc:
+        return web.json_response({"success": False, "error": str(exc)}, status=exc.status or 400, headers={"Cache-Control": "no-store"})
     except Exception as exc:  # noqa: BLE001
         logger.error(f"[Pixiv] 启动 OAuth 授权失败: {exc}")
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-@routes.get("/danbooru_gallery/pixiv/oauth/callback")
+@routes.get("/malora_gallery/pixiv/oauth/callback")
 async def get_pixiv_oauth_callback(request):
     raw = request.query.get("url") or request.query.get("code") or ""
     if not raw:
@@ -3031,7 +3053,7 @@ async def get_pixiv_oauth_callback(request):
         return web.Response(text=_page(str(exc), ok=False), content_type="text/html", charset="utf-8", status=500)
 
 
-@routes.post("/danbooru_gallery/pixiv/oauth/exchange")
+@routes.post("/malora_gallery/pixiv/oauth/exchange")
 async def post_pixiv_oauth_exchange(request):
     try:
         body = await request.json()
@@ -3053,7 +3075,7 @@ async def post_pixiv_oauth_exchange(request):
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-@routes.post("/danbooru_gallery/pixiv/oauth/logout")
+@routes.post("/malora_gallery/pixiv/oauth/logout")
 async def post_pixiv_oauth_logout(request):
     try:
         _oauth_write(refresh_token="", access_token="", expires_at=0.0, user_id="", user_name="")
@@ -3066,7 +3088,7 @@ async def post_pixiv_oauth_logout(request):
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-@routes.post("/danbooru_gallery/pixiv/cloud_config")
+@routes.post("/malora_gallery/pixiv/cloud_config")
 async def post_pixiv_cloud_config(request):
     try:
         body = await request.json()
@@ -3100,7 +3122,7 @@ async def post_pixiv_cloud_config(request):
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-@routes.post("/danbooru_gallery/pixiv/sync_favorites")
+@routes.post("/malora_gallery/pixiv/sync_favorites")
 async def post_pixiv_sync_favorites(request):
     try:
         loop = asyncio.get_running_loop()
@@ -3114,7 +3136,7 @@ async def post_pixiv_sync_favorites(request):
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-@routes.post("/danbooru_gallery/pixiv/toggle_favorite")
+@routes.post("/malora_gallery/pixiv/toggle_favorite")
 async def post_pixiv_toggle_favorite(request):
     try:
         body = await request.json()
@@ -3132,4 +3154,4 @@ async def post_pixiv_toggle_favorite(request):
         return web.json_response({"success": False, "error": str(exc)}, status=500)
 
 
-logger.info("[Pixiv] P站站源路由已注册 (/danbooru_gallery/pixiv/*)")
+logger.info("[Pixiv] P站站源路由已注册 (/malora_gallery/pixiv/*)")

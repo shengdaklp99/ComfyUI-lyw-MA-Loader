@@ -14,7 +14,6 @@ function maMarkNoTranslate(el) {
 
 function maLang() {
     try {
-        try { localStorage.removeItem("MPL_LANG"); localStorage.removeItem("SG_LANG"); } catch (e) { /* ignore */ }
         let locale = "";
         const settings = app?.ui?.settings;
         if (settings && typeof settings.getSettingValue === "function") locale = settings.getSettingValue("Comfy.Locale") || "";

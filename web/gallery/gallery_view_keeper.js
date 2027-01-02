@@ -1,3 +1,4 @@
+import { maSpace, maStore } from "./theme/sg_state.js";
 /**
  * Gallery View Keeper
  *
@@ -12,52 +13,16 @@ import { installFetchCache, grantReuse } from "./theme/sg_feed.js";
 
 installFetchCache();
 
-/* ------------------------------------------------------------------ */
-/* 队列数据清洗：部分工作流里节点的 properties.aux_id 存成了 null，      */
-/* ComfyUI 新版校验要求 string，整张图就直接拒绝提交。这里在提交前把     */
-/* null/undefined 的 aux_id 换成空串，别的字段一概不动。                 */
-/* ------------------------------------------------------------------ */
-(function sanitizePromptPayload() {
-    if (window.__sgAuxIdFix || typeof window.fetch !== "function") return;
-    window.__sgAuxIdFix = 1;
-    const orig = window.fetch;
-    window.fetch = function (input, init) {
-        try {
-            const url = typeof input === "string" ? input : (input && input.url) || "";
-            const body = init && typeof init.body === "string" ? init.body : "";
-            if (body && /\/prompt(\?|$)/.test(url) && body.charAt(0) === "{") {
-                const payload = JSON.parse(body);
-                let changed = false;
-                const prompt = payload && payload.prompt;
-                if (prompt && typeof prompt === "object") {
-                    for (const id of Object.keys(prompt)) {
-                        const props = prompt[id] && prompt[id].properties;
-                        if (props && typeof props === "object" && "aux_id" in props) {
-                            if (props.aux_id === null || props.aux_id === undefined) {
-                                props.aux_id = "";
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if (changed) {
-                    return orig.call(this, input, Object.assign({}, init, { body: JSON.stringify(payload) }));
-                }
-            }
-        } catch (e) { /* 解析失败就原样放行 */ }
-        return orig.call(this, input, init);
-    };
-})();
-
+// 仅由 super_skin.js 在本画廊序列化时处理自己的 aux_id，避免重写整张工作流。
 const ADAPTERS = [
     {
         id: "civitai",
-        root: ".civitai-cardholder",
-        selected: ".civitai-card.selected",
+        root: ".lywma-civitai-cardholder",
+        selected: ".lywma-civitai-card.selected",
     },
     {
         id: "danbooru",
-        root: ".danbooru-image-grid",
+        root: ".lywma-danbooru-image-grid",
         selected: null,
     },
 ];
@@ -72,18 +37,18 @@ const viewMemory = new Map();          // key -> { scrollTop, savedAt }
 const saveTimers = new Map();          // key -> timer
 
 function idb() {
-    return (typeof window !== "undefined") ? window.GalleryCache || null : null;
+    return (typeof window !== "undefined") ? maSpace.GalleryCache || null : null;
 }
 
 
 
-// 同步从 localStorage 预加载：刷新后立刻能拿到位置（不依赖异步 IDB）
+// 同步从 maStore 预加载：刷新后立刻能拿到位置（不依赖异步 IDB）
 (function preloadViews() {
     try {
-        for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
+        for (let i = 0; i < maStore.length; i++) {
+            const k = maStore.key(i);
             if (!k || !k.startsWith(LS_PREFIX)) continue;
-            const v = JSON.parse(localStorage.getItem(k));
+            const v = JSON.parse(maStore.getItem(k));
             if (v && typeof v.scrollTop === "number" && Date.now() - (v.savedAt || 0) < VIEW_TTL) {
                 viewMemory.set(k.slice(LS_PREFIX.length), v);
             }
@@ -95,12 +60,12 @@ function saveView(key, scrollTop) {
     if (!key) return;
     const v = { scrollTop: Math.max(0, scrollTop), savedAt: Date.now() };
     viewMemory.set(key, v);
-    // 防抖写盘，避免滚动时频繁写 localStorage 造成卡顿
+    // 防抖写盘，避免滚动时频繁写 maStore 造成卡顿
     const prev = saveTimers.get(key);
     if (prev) clearTimeout(prev);
     saveTimers.set(key, setTimeout(() => {
         saveTimers.delete(key);
-        try { localStorage.setItem(LS_PREFIX + key, JSON.stringify(v)); } catch (e) {}
+        try { maStore.setItem(LS_PREFIX + key, JSON.stringify(v)); } catch (e) {}
         const store = idb();
         if (store && typeof store.setView === "function") store.setView(key, v);
     }, 250));
@@ -172,9 +137,9 @@ const SNAP_NODE_SITES = { SuperCivitaiGalleryNode: "civitai", SuperGalleryNode: 
 /* 记录画布最近是否在被拖动/缩放：拖动期间跳过视图快照的全量 getBoundingClientRect 扫描，
    避免几十毫秒一次的强制布局和画布每帧平移抢主线程。 */
 (function trackCanvasBusy() {
-    if (typeof window === "undefined" || window.__sgCanvasBusyTracked) return;
-    window.__sgCanvasBusyTracked = 1;
-    const mark = () => { window.__sgCanvasBusyUntil = performance.now() + 160; };
+    if (typeof window === "undefined" || maSpace.__sgCanvasBusyTracked) return;
+    maSpace.__sgCanvasBusyTracked = 1;
+    const mark = () => { maSpace.__sgCanvasBusyUntil = performance.now() + 160; };
     for (const evt of ["pointerdown", "pointermove", "wheel", "touchmove"]) {
         window.addEventListener(evt, mark, { passive: true, capture: true });
     }
@@ -194,11 +159,11 @@ function solidBg(el) {
 /* 采集可见区图片（容器 attached 时调用）。坐标为"相对容器视口"的像素。 */
 function captureTiles(el, key) {
     if (!el.isConnected) return;
-    if (document.hidden || performance.now() < (window.__sgCanvasBusyUntil || 0)) return;
+    if (document.hidden || performance.now() < (maSpace.__sgCanvasBusyUntil || 0)) return;
     let r = el.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const tiles = [];
-    const imgs = el.querySelectorAll("img:not(.sg-nsfw-blur-thumb):not(.civitai-nsfw-mosaic)");
+    const imgs = el.querySelectorAll("img:not(.sg-nsfw-blur-thumb):not(.lywma-civitai-nsfw-mosaic)");
     for (const img of imgs) {
         const src = img.currentSrc || img.src;
         if (!src || (!src.startsWith("blob:") && !/^https?:/i.test(src))) continue;
@@ -212,13 +177,13 @@ function captureTiles(el, key) {
         try { radius = getComputedStyle(img).borderRadius || radius; } catch (e) { /* 忽略 */ }
         /* C站 NSFW 卡片：隐藏状态现在也是预生成的 5px 马赛克缩略图。
            覆盖层优先贴这张缩略图，避免切工作流时先清晰后马赛克。 */
-        const civCard = img.closest(".civitai-card.civitai-card-nsfw");
-        const civHolder = img.closest(".civitai-cardholder");
+        const civCard = img.closest(".lywma-civitai-card.lywma-civitai-card-nsfw");
+        const civHolder = img.closest(".lywma-civitai-cardholder");
         const civConcealed = !!(civCard && civHolder
             && !civHolder.classList.contains("show-nsfw")
             && !civCard.matches(":hover"));
         if (civConcealed) {
-            const thumb = civCard.querySelector("img.civitai-nsfw-mosaic");
+            const thumb = civCard.querySelector("img.lywma-civitai-nsfw-mosaic");
             const thumbSrc = thumb && (thumb.currentSrc || thumb.src);
             if (thumbSrc) {
                 tiles.push({
@@ -233,7 +198,7 @@ function captureTiles(el, key) {
                 });
                 continue;
             }
-            if (civCard.classList.contains("civitai-nsfw-fallback")) {
+            if (civCard.classList.contains("lywma-civitai-nsfw-fallback")) {
                 tiles.push({
                     src,
                     x: ir.left - r.left,
@@ -249,8 +214,8 @@ function captureTiles(el, key) {
         }
         /* NSFW 模糊中的卡片：快照覆盖层也必须保持模糊，且按卡片内框裁切，
            否则切回工作流时先在覆盖层里露出清晰原图，几百毫秒后撤层才变模糊。 */
-        const blurCard = img.closest(".danbooru-image-wrapper.sg-nsfw-blur-item");
-        const galleryRoot = img.closest(".danbooru-gallery");
+        const blurCard = img.closest(".lywma-danbooru-image-wrapper.sg-nsfw-blur-item");
+        const galleryRoot = img.closest(".lywma-danbooru-gallery");
         const isBlurred = !!(blurCard && galleryRoot && !galleryRoot.classList.contains("sg-nsfw-blur-off"));
         if (isBlurred) {
             const cr = blurCard.getBoundingClientRect();
@@ -292,7 +257,7 @@ function captureTiles(el, key) {
         if (!src) continue;
         /* blob: URL 每次刷新都重新生成，不能直接比；用其对应的稳定锚点：
            data-src / 代理 URL 参数里的原始 url。取不到就用 post-id 之类的卡片键。 */
-        const card = img.closest(".danbooru-image-wrapper, .civitai-card") || img.parentElement;
+        const card = img.closest(".lywma-danbooru-image-wrapper, .lywma-civitai-card") || img.parentElement;
         const stable = (card && (card.dataset.postId || card.dataset.id || card.dataset.versionId))
             || img.getAttribute("data-src") || "";
         identity.push(stable || src);
@@ -316,7 +281,7 @@ function takeSnapshot(el) {
     const st = el.scrollTop;
     const prev = viewMemory.get(key);
     if (st > 0 || !prev || prev.scrollTop <= 0) {
-        try { localStorage.setItem(LS_PREFIX + key, JSON.stringify({ scrollTop: st, savedAt: Date.now() })); } catch (e) {}
+        try { maStore.setItem(LS_PREFIX + key, JSON.stringify({ scrollTop: st, savedAt: Date.now() })); } catch (e) {}
         viewMemory.set(key, { scrollTop: st, savedAt: Date.now() });
     }
     /* 被摘除中几何可能已归零：优先用滚动时存的 __gvkRect 兜底 */
@@ -351,11 +316,11 @@ function ensureSnapCss() {
 /* 当前网格前几张图的「身份签名」，口径与 captureTiles 里 identity 一致。 */
 function currentIdentity(el) {
     const out = [];
-    const imgs = el.querySelectorAll("img:not(.sg-nsfw-blur-thumb):not(.civitai-nsfw-mosaic)");
+    const imgs = el.querySelectorAll("img:not(.sg-nsfw-blur-thumb):not(.lywma-civitai-nsfw-mosaic)");
     for (const img of imgs) {
         const src = img.currentSrc || img.src;
         if (!src) continue;
-        const card = img.closest(".danbooru-image-wrapper, .civitai-card") || img.parentElement;
+        const card = img.closest(".lywma-danbooru-image-wrapper, .lywma-civitai-card") || img.parentElement;
         const stable = (card && (card.dataset.postId || card.dataset.id || card.dataset.versionId))
             || img.getAttribute("data-src") || "";
         out.push(stable || src);
